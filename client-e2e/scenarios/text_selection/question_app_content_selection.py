@@ -29,8 +29,8 @@ _QUESTIONS = [
 
 # Drag across the title row inside the box (1-based SGR coordinates), then a
 # plain click on the second option row: the drag selects, the click navigates.
-_DRAG_TITLE = "\x1b[<0;3;32M\x1b[<32;45;32M\x1b[<0;45;32m"
-_CLICK_NORD = "\x1b[<0;10;35M\x1b[<0;10;35m"
+_DRAG_TITLE = "\x1b[<0;3;30M\x1b[<32;45;30M\x1b[<0;45;30m"
+_CLICK_NORD = "\x1b[<0;10;33M\x1b[<0;10;33m"
 
 timeline: Timeline = [
     "pick a color\r",

@@ -41,6 +41,7 @@ async def serve_with(
     multiplex: bool,
     additional_builtin_plugin_roots: Sequence[Path],
     agent_socket: AgentSocketMount | None,
+    launch_secret: bytes | None = None,
 ) -> None:
     if multiplex:
 
@@ -78,6 +79,7 @@ async def serve_with(
                 list_on_own_channel=list_left_on_own_channel,
                 request_on_own_channel=request_on_own_session_channel,
                 left_turn_session=left_turn_session,
+                launch_secret=launch_secret,
             )
 
         async def serve_own_channel(channel: JsonRpcTransport, session_id: str) -> None:
@@ -130,7 +132,10 @@ async def serve_with(
         )
         process.start_connector_warm_up()
         harness = await create_harness_server(
-            transport, transport_kind="stdio", process=process
+            transport,
+            transport_kind="stdio",
+            process=process,
+            launch_secret=launch_secret,
         )
     else:
         harness = await create_harness_server(
@@ -141,5 +146,6 @@ async def serve_with(
                 additional_builtin_plugin_roots=additional_builtin_plugin_roots,
                 agent_socket=agent_socket,
             ),
+            launch_secret=launch_secret,
         )
     await harness.serve()

@@ -1,0 +1,246 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from vibe.core.tools.base import ToolPermission
+from vibe.core.tools.permissions import (
+    ApprovedRule,
+    PermissionScope,
+    PermissionStore,
+    RequiredPermission,
+    grants_file_for,
+)
+from vibe.permissions import PathGrantScope, path_grant_pattern
+
+
+class TestPermissionStore:
+    def test_covers_returns_false_when_empty(self):
+        store = PermissionStore()
+        rp = RequiredPermission(
+            scope=PermissionScope.COMMAND_PATTERN,
+            invocation_pattern="npm install foo",
+            session_pattern="npm install *",
+            label="npm install *",
+        )
+
+        assert not store.covers("bash", rp)
+
+    def test_covers_returns_true_after_matching_rule_added(self):
+        store = PermissionStore()
+        store.add_rule(
+            ApprovedRule(
+                tool_name="bash",
+                scope=PermissionScope.COMMAND_PATTERN,
+                session_pattern="npm install *",
+            )
+        )
+        rp = RequiredPermission(
+            scope=PermissionScope.COMMAND_PATTERN,
+            invocation_pattern="npm install foo",
+            session_pattern="npm install *",
+            label="npm install *",
+        )
+
+        assert store.covers("bash", rp)
+
+    def test_covers_isolates_by_tool_name(self):
+        store = PermissionStore()
+        store.add_rule(
+            ApprovedRule(
+                tool_name="bash",
+                scope=PermissionScope.COMMAND_PATTERN,
+                session_pattern="npm install *",
+            )
+        )
+        rp = RequiredPermission(
+            scope=PermissionScope.COMMAND_PATTERN,
+            invocation_pattern="npm install foo",
+            session_pattern="npm install *",
+            label="npm install *",
+        )
+
+        assert not store.covers("read", rp)
+
+    def test_tool_permission_round_trip(self):
+        store = PermissionStore()
+        assert store.get_tool_permission("bash") is None
+
+        store.set_tool_permission("bash", ToolPermission.ALWAYS)
+
+        assert store.get_tool_permission("bash") == ToolPermission.ALWAYS
+
+    @pytest.mark.parametrize(
+        ("scope", "covered", "not_covered"),
+        [
+            (
+                PathGrantScope.EXACT,
+                "/outside/shared/config[prod].json",
+                "/outside/shared/other.json",
+            ),
+            (
+                PathGrantScope.DIRECTORY_RECURSIVE,
+                "/outside/shared/private/notes.txt",
+                "/outside/sibling/notes.txt",
+            ),
+        ],
+    )
+    def test_outside_path_scopes_do_not_overgrant(
+        self, scope: PathGrantScope, covered: str, not_covered: str
+    ) -> None:
+        store = PermissionStore()
+        grant_path = (
+            "/outside/shared/config[prod].json"
+            if scope is PathGrantScope.EXACT
+            else "/outside/shared"
+        )
+        store.add_rule(
+            ApprovedRule(
+                tool_name="read_file",
+                scope=PermissionScope.OUTSIDE_DIRECTORY,
+                session_pattern=path_grant_pattern(grant_path, scope),
+            )
+        )
+
+        def permission(path: str) -> RequiredPermission:
+            return RequiredPermission(
+                scope=PermissionScope.OUTSIDE_DIRECTORY,
+                invocation_pattern=path,
+                session_pattern=path_grant_pattern(path, PathGrantScope.EXACT),
+                label=path,
+            )
+
+        assert store.covers("read_file", permission(covered))
+        assert not store.covers("read_file", permission(not_covered))
+        assert not store.covers("write_file", permission(covered))
+
+    def test_outside_path_scope_normalizes_traversal_and_windows_case(self) -> None:
+        store = PermissionStore()
+        store.add_rule(
+            ApprovedRule(
+                tool_name="read_file",
+                scope=PermissionScope.OUTSIDE_DIRECTORY,
+                session_pattern=path_grant_pattern(
+                    r"C:\Users\Me\Shared", PathGrantScope.DIRECTORY_RECURSIVE
+                ),
+            )
+        )
+        permission = RequiredPermission(
+            scope=PermissionScope.OUTSIDE_DIRECTORY,
+            invocation_pattern=r"c:\users\me\shared\private\..\notes.txt",
+            session_pattern="unused",
+            label="unused",
+        )
+
+        assert store.covers("read_file", permission)
+
+    def test_reset_drops_path_scope_rules(self) -> None:
+        store = PermissionStore()
+        permission = RequiredPermission(
+            scope=PermissionScope.OUTSIDE_DIRECTORY,
+            invocation_pattern="/outside/file.txt",
+            session_pattern=path_grant_pattern(
+                "/outside/file.txt", PathGrantScope.EXACT
+            ),
+            label="unused",
+        )
+        store.add_rule(
+            ApprovedRule(
+                tool_name="read_file",
+                scope=permission.scope,
+                session_pattern=permission.session_pattern,
+            )
+        )
+
+        store.reset()
+
+        assert not store.covers("read_file", permission)
+
+    def test_timed_grant_survives_a_new_store_and_stops_after_expiry(
+        self, tmp_path: Path
+    ) -> None:
+        grants_file = grants_file_for("/workspace", tmp_path)
+        now = [1_000.0]
+        store = PermissionStore(grants_file, clock=lambda: now[0])
+        rule = ApprovedRule(
+            tool_name="bash",
+            scope=PermissionScope.COMMAND_PATTERN,
+            session_pattern="tail *",
+            expires_at=now[0] + 8 * 3600,
+            directory="/workspace",
+        )
+        rp = RequiredPermission(
+            scope=PermissionScope.COMMAND_PATTERN,
+            invocation_pattern="tail -f /var/log/syslog",
+            session_pattern="tail *",
+            label="tail *",
+        )
+        store.add_rule(rule)
+
+        # A new store over the same workspace file loads the timed grant.
+        reloaded = PermissionStore(grants_file, clock=lambda: now[0])
+        assert reloaded.covers("bash", rp)
+
+        # Past the expiry it stops covering, and the purge is written back.
+        now[0] += 8 * 3600 + 1
+        assert not reloaded.covers("bash", rp)
+        assert not store.covers("bash", rp)
+        assert not PermissionStore(grants_file, clock=lambda: now[0]).covers("bash", rp)
+
+    def test_expired_entries_are_purged_on_load(self, tmp_path: Path) -> None:
+        grants_file = grants_file_for("/workspace", tmp_path)
+        grants_file.parent.mkdir(parents=True, exist_ok=True)
+        expired = ApprovedRule(
+            tool_name="bash",
+            scope=PermissionScope.COMMAND_PATTERN,
+            session_pattern="tail *",
+            expires_at=500.0,
+            directory="/workspace",
+        )
+        grants_file.write_text(
+            json.dumps({"version": 1, "rules": [expired.model_dump(mode="json")]}),
+            encoding="utf-8",
+        )
+
+        store = PermissionStore(grants_file, clock=lambda: 1_000.0)
+
+        assert json.loads(grants_file.read_text(encoding="utf-8"))["rules"] == []
+        assert store._rules == []
+
+    def test_corrupt_grant_file_counts_as_empty(self, tmp_path: Path) -> None:
+        grants_file = grants_file_for("/workspace", tmp_path)
+        grants_file.parent.mkdir(parents=True, exist_ok=True)
+        grants_file.write_text("not json", encoding="utf-8")
+        rp = RequiredPermission(
+            scope=PermissionScope.COMMAND_PATTERN,
+            invocation_pattern="tail -f /var/log/syslog",
+            session_pattern="tail *",
+            label="tail *",
+        )
+
+        store = PermissionStore(grants_file, clock=lambda: 1_000.0)
+
+        assert not store.covers("bash", rp)
+
+    def test_plain_session_grants_stay_in_memory(self, tmp_path: Path) -> None:
+        grants_file = grants_file_for("/workspace", tmp_path)
+        store = PermissionStore(grants_file, clock=lambda: 1_000.0)
+        store.add_rule(
+            ApprovedRule(
+                tool_name="bash",
+                scope=PermissionScope.COMMAND_PATTERN,
+                session_pattern="npm test *",
+            )
+        )
+
+        assert not grants_file.exists()
+        reloaded = PermissionStore(grants_file, clock=lambda: 1_000.0)
+        rp = RequiredPermission(
+            scope=PermissionScope.COMMAND_PATTERN,
+            invocation_pattern="npm test",
+            session_pattern="npm test *",
+            label="npm test *",
+        )
+        assert not reloaded.covers("bash", rp)

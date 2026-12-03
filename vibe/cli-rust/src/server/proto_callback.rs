@@ -56,15 +56,28 @@ pub enum CallbackOutput {
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ApprovalDecision {
     #[serde(rename = "type")]
     pub kind: ApprovalDecisionType,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path_scope: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grant_ttl_hours: Option<f64>,
 }
 
 impl CallbackOutput {
-    pub fn approval(decision: ApprovalDecisionType) -> Self {
+    pub fn approval(
+        decision: ApprovalDecisionType,
+        path_scope: Option<&'static str>,
+        grant_ttl_hours: Option<f64>,
+    ) -> Self {
         Self::Approval {
-            decision: ApprovalDecision { kind: decision },
+            decision: ApprovalDecision {
+                kind: decision,
+                path_scope,
+                grant_ttl_hours,
+            },
             feedback: None,
         }
     }
@@ -72,7 +85,7 @@ impl CallbackOutput {
     /// The headless answer to a callback of `kind`, or `None` for an unadvertised kind.
     pub fn denial(kind: &str) -> Option<Self> {
         match kind {
-            "approval" => Some(Self::approval(ApprovalDecisionType::Deny)),
+            "approval" => Some(Self::approval(ApprovalDecisionType::Deny, None, None)),
             "user_input" => Some(Self::UserInput {
                 result: UserQuestionResult {
                     answers: Vec::new(),

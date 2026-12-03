@@ -157,6 +157,16 @@ pub(crate) enum CompactionTrigger {
     Automatic,
 }
 
+/// The reason a compaction attempt failed (, ported from 2.x).
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CompactionFailureReason {
+    /// The summary contained disallowed tool calls.
+    ToolCall,
+    /// The summary was empty or otherwise unusable.
+    EmptySummary,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

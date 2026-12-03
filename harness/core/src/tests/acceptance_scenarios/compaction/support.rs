@@ -133,8 +133,13 @@ pub(super) fn context_compacted(turn_id: &str, action: &Value, summary: &str) ->
     })
 }
 
-pub(super) fn context_compaction_failed(turn_id: &str, action: &Value, error: Value) -> Value {
-    json!({
+pub(super) fn context_compaction_failed(
+    turn_id: &str,
+    action: &Value,
+    error: Value,
+    reason: Option<&str>,
+) -> Value {
+    let mut observation = json!({
         "type": "context_compaction_failed",
         "turn_id": turn_id,
         "action_id": action_id(action),
@@ -142,11 +147,20 @@ pub(super) fn context_compaction_failed(turn_id: &str, action: &Value, error: Va
         "attempt": action["attempt"],
         "trigger": "automatic",
         "error": error,
-    })
+    });
+    // The Core skips the field when there is no reason, so None adds nothing.
+    if let Some(reason) = reason {
+        observation["reason"] = json!(reason);
+    }
+    observation
 }
 
-pub(super) fn manual_context_compaction_failed(action: &Value, error: Value) -> Value {
-    json!({
+pub(super) fn manual_context_compaction_failed(
+    action: &Value,
+    error: Value,
+    reason: Option<&str>,
+) -> Value {
+    let mut observation = json!({
         "type": "context_compaction_failed",
         "turn_id": null,
         "action_id": action_id(action),
@@ -154,7 +168,11 @@ pub(super) fn manual_context_compaction_failed(action: &Value, error: Value) -> 
         "attempt": action["attempt"],
         "trigger": "manual",
         "error": error,
-    })
+    });
+    if let Some(reason) = reason {
+        observation["reason"] = json!(reason);
+    }
+    observation
 }
 
 pub(super) fn failed_candidate(turn_id: &str, action: &Value, error: Value) -> Value {

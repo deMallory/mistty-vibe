@@ -236,6 +236,10 @@ enum CheckpointProgramExternalExecution {
         grant_key: String,
         programmatic_name: CheckpointProgrammaticName,
         call: CheckpointExternalTool,
+        /// Set when a pre-tool hook asked for this approval. Earlier V1
+        /// checkpoints do not record it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hook_reason: Option<Vec<ContentBlock>>,
     },
     Pending {
         call: CheckpointExternalTool,
@@ -281,7 +285,10 @@ impl CheckpointProgramExternalExecution {
                 call,
             },
             ExternalCallStage::AwaitingApproval {
-                grant_key, name, ..
+                grant_key,
+                name,
+                hook_reason,
+                ..
             } => {
                 let ApprovalName::Programmatic(programmatic_name) = name else {
                     return Err("program approval must use a programmatic name".to_string());
@@ -290,6 +297,7 @@ impl CheckpointProgramExternalExecution {
                     grant_key: grant_key.as_str().to_owned(),
                     programmatic_name: CheckpointProgrammaticName::capture(programmatic_name),
                     call,
+                    hook_reason: hook_reason.clone(),
                 }
             }
             ExternalCallStage::Pending {
@@ -373,11 +381,13 @@ impl CheckpointProgramExternalExecution {
                 grant_key,
                 programmatic_name,
                 call,
+                hook_reason,
             } => (
                 PendingExternalCall::awaiting_approval(
                     restore_call(call),
                     GrantKey::try_from(grant_key)?,
                     ApprovalName::Programmatic(programmatic_name.restore()),
+                    hook_reason,
                 ),
                 None,
             ),

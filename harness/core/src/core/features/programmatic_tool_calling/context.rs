@@ -1,6 +1,7 @@
 use serde_json::Value;
 
 use crate::core::error::CoreError;
+use crate::core::features::permissions::GrantKey;
 use crate::core::tools::execution::external_call::Admission;
 use crate::core::tools::external::{ExternalTool, ExternalToolCall};
 use crate::core::tools::resolved::EffectiveCall;
@@ -42,6 +43,7 @@ pub(crate) struct ProgramContext<'a> {
     post_hook_binding_ids: &'a dyn Fn(&ExternalToolCall) -> Vec<String>,
     effective_call: &'a dyn Fn(&ExternalToolCall, Value) -> Result<EffectiveCall, CoreError>,
     admit: &'a dyn Fn(&ExternalToolCall) -> Admission,
+    grant_key: &'a dyn Fn(&ExternalToolCall) -> GrantKey,
 }
 
 impl<'a> ProgramContext<'a> {
@@ -55,6 +57,7 @@ impl<'a> ProgramContext<'a> {
         post_hook_binding_ids: &'a dyn Fn(&ExternalToolCall) -> Vec<String>,
         effective_call: &'a dyn Fn(&ExternalToolCall, Value) -> Result<EffectiveCall, CoreError>,
         admit: &'a dyn Fn(&ExternalToolCall) -> Admission,
+        grant_key: &'a dyn Fn(&ExternalToolCall) -> GrantKey,
     ) -> Self {
         Self {
             descriptors,
@@ -65,6 +68,7 @@ impl<'a> ProgramContext<'a> {
             post_hook_binding_ids,
             effective_call,
             admit,
+            grant_key,
         }
     }
 
@@ -106,6 +110,10 @@ impl<'a> ProgramContext<'a> {
 
     pub(crate) fn admit(self, call: &ExternalToolCall) -> Admission {
         (self.admit)(call)
+    }
+
+    pub(crate) fn grant_key(self, call: &ExternalToolCall) -> GrantKey {
+        (self.grant_key)(call)
     }
 
     pub(crate) fn resolve_programmatic_name(

@@ -1,0 +1,28 @@
+{
+  "call": "wrap_command",
+  "bin": [
+    "sandbox-exec"
+  ],
+  "args": {
+    "command": "git status",
+    "cwd": "/repo",
+    "policy": {
+      "enabled": true,
+      "network": "allow",
+      "writable": [
+        "/nowhere/work"
+      ]
+    },
+    "platform": "darwin"
+  },
+  "expect": {
+    "result": {
+      "command": "/fake-bin/sandbox-exec -f /vibe-home/mistty-hub/sandbox/profiles/7c7f4ba3f6be0078a8d164e0d97bbb9c47b8b9214a22e0b67d16a564f4718f7a.sb /bin/bash -c 'git status'",
+      "notice": "sandboxed: writes limited to the worktree",
+      "sandboxed": true
+    }
+  },
+  "expect_files": {
+    "mistty-hub/sandbox/profiles/7c7f4ba3f6be0078a8d164e0d97bbb9c47b8b9214a22e0b67d16a564f4718f7a.sb": "(version 1)\n(deny default)\n(allow process*)\n(allow signal)\n(allow sysctl-read)\n(allow mach*)\n(allow ipc*)\n(allow system-socket)\n(allow file-read*)\n(allow file-map-executable)\n(allow file-ioctl)\n(allow file-write* (subpath \"/dev\"))\n(allow file-write* (subpath \"/nowhere/work\"))\n(allow network*)"
+  }
+}

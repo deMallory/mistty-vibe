@@ -1,0 +1,11 @@
+{
+  "call": "load_config",
+  "args": {},
+  "expect": {
+    "result": {
+      "enabled": false,
+      "writable_paths": [],
+      "network": "allow"
+    }
+  }
+}

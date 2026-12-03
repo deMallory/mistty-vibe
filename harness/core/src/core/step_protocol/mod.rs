@@ -271,6 +271,27 @@ pub(crate) enum HarnessCommand {
         #[serde(default)]
         reason: Option<String>,
     },
+    /// ADR 0033: the user asked to talk to the busy agent. The Core opens the
+    /// hold at the turn's next tool boundary: no model step and no tool call
+    /// until a `talk_resume` or an interrupt answers it. A turn that ends
+    /// before its next boundary dissolves the request.
+    TalkHoldRequested {
+        expected_turn_id: String,
+    },
+    /// ADR 0033: one user message inside an open hold. The Core appends it to
+    /// the turn's context and issues an agent completion with no tools, so
+    /// the agent answers the talk and nothing else.
+    TalkMessage {
+        expected_turn_id: String,
+        content: Vec<ContentBlock>,
+    },
+    /// ADR 0033: release an open hold. The turn's next model step carries the
+    /// talk in its context and the full tool catalog returns. The app server
+    /// also sends this when the hold outlives the pause budget, after telling
+    /// the user.
+    TalkResume {
+        expected_turn_id: String,
+    },
 }
 
 impl HarnessCommand {
@@ -300,6 +321,9 @@ impl HarnessCommand {
             Self::FilesystemFailed { .. } => "filesystem_failed",
             Self::FailTurn { .. } => "fail_turn",
             Self::Interrupt { .. } => "interrupt",
+            Self::TalkHoldRequested { .. } => "talk_hold_requested",
+            Self::TalkMessage { .. } => "talk_message",
+            Self::TalkResume { .. } => "talk_resume",
         }
     }
 
@@ -326,7 +350,10 @@ impl HarnessCommand {
             | Self::Notification { .. }
             | Self::Compact { .. }
             | Self::Reconfigure { .. }
-            | Self::Interrupt { .. } => None,
+            | Self::Interrupt { .. }
+            | Self::TalkHoldRequested { .. }
+            | Self::TalkMessage { .. }
+            | Self::TalkResume { .. } => None,
         }
     }
 }
@@ -403,6 +430,12 @@ pub(crate) enum Turn {
     },
     Running {
         turn_id: String,
+        /// ADR 0033: the talk hold is open, so the turn runs no step and owns
+        /// no Runtime action until a resume or an interrupt answers it.
+        /// Absent on the wire while false, so pre-talk journals and their
+        /// readers see the old shape.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        held: bool,
     },
     Completed {
         turn_id: String,

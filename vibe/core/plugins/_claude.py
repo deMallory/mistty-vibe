@@ -4,6 +4,7 @@ from collections.abc import Mapping
 import json
 from pathlib import Path
 import re
+import shlex
 from types import MappingProxyType
 from typing import Literal
 
@@ -782,6 +783,12 @@ def _adapt_claude_hook_action(
         )
         return None
     name = f"claude-{str(event_name).lower()}-{rule_index}-{action_index}"
+    if hook_type is HookType.PRE_TOOL:
+        # Claude PreToolUse hooks answer with permissionDecision; the shim runs
+        # the command itself so "ask" maps to the runtime's ask outcome and a
+        # non-zero exit still blocks. Other hook types keep their command.
+        shim = Path(__file__).resolve().parent / "_claude_hook_shim.py"
+        command = f'python3 "{shim}" -- {shlex.quote(command)}'
     return AdaptedHook(
         config=HookConfig(
             name=name,

@@ -289,6 +289,8 @@ fn validate_restored_state(state: &HarnessState) -> Result<(), String> {
                     );
                 }
             }
+            // ADR 0033: the held turn waits for the user and owns no action.
+            ActivePhase::Held => {}
         }
     }
     Ok(())

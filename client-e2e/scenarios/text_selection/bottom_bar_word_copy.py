@@ -11,10 +11,10 @@ handshake = {
     "runtime/read": {"runtime": {"config": {"autocopyToClipboard": False}}},
 }
 
-# The bottom bar is the last terminal row (40); "workdir" sits at columns 20-26
-# of "← sessions · /test/workdir", so a click at column 22 lands inside the word.
-_ROW = 40
-_CLICK = f"\x1b[<0;22;{_ROW}M\x1b[<0;22;{_ROW}m"
+# Without a git feed the bar is 3 rows, so the session row is terminal
+# row 39; it reads "MISTTy · /test/workdir", so "workdir" spans columns 16-22.
+_ROW = 39
+_CLICK = f"\x1b[<0;18;{_ROW}M\x1b[<0;18;{_ROW}m"
 _DOUBLE_CLICK = _CLICK * 2
 _COMMAND_C = "\x1b[99;9u"
 

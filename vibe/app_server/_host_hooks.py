@@ -176,32 +176,47 @@ class SessionStartResult:
     # ``(hook name, message)`` for each hook that returned a ``system_message``.
     system_messages: tuple[tuple[str, str], ...] = ()
     failures: tuple[tuple[str, str], ...] = ()
+    # ``(hook name, raw governance object)`` for each hook that reported one
+    #. A malformed object drops with a warning and is absent.
+    governance: tuple[tuple[str, dict[str, Any]], ...] = ()
 
 
-def _session_start_output(stdout: str) -> tuple[str | None, str | None, str | None]:
-    """``(additional_context, system_message, failure)`` from a hook's stdout."""
+def _session_start_output(
+    stdout: str,
+) -> tuple[str | None, str | None, str | None, dict[str, Any] | None]:
+    """``(additional_context, system_message, failure, governance)`` from a
+    hook's stdout.
+    """
     text = stdout.strip()
     if not text:
-        return None, None, None
+        return None, None, None, None
     try:
         parsed = json.loads(text)
     except json.JSONDecodeError:
-        return None, None, "stdout is not valid JSON"
+        return None, None, "stdout is not valid JSON", None
     if not isinstance(parsed, dict):
         return (
             None,
             None,
             "stdout did not match the hook response schema: not an object",
+            None,
         )
     hook_output = parsed.get("hook_specific_output")
     extra = (
         hook_output.get("additional_context") if isinstance(hook_output, dict) else None
     )
     message = parsed.get("system_message")
+    governance = parsed.get("governance")
+    if governance is not None and not isinstance(governance, dict):
+        # a malformed governance object drops alone with a warning;
+        # the hook's decision still applies.
+        logger.warning("hook reported a governance object that is not an object")
+        governance = None
     return (
         extra if isinstance(extra, str) and extra else None,
         message if isinstance(message, str) and message else None,
         None,
+        governance,
     )
 
 
@@ -322,12 +337,15 @@ class HostHooks:
         contexts: list[str] = []
         messages: list[tuple[str, str]] = []
         failures: list[tuple[str, str]] = []
+        governance: list[tuple[str, dict[str, Any]]] = []
         for hook in _selected(hooks, source):
             outcome = await _run_safely(run, hook, payload)
             if outcome.failure is not None:
                 failures.append((hook.name, outcome.failure))
                 continue
-            extra, message, failure = _session_start_output(outcome.stdout)
+            extra, message, failure, hook_governance = _session_start_output(
+                outcome.stdout
+            )
             if failure is not None:
                 failures.append((hook.name, failure))
                 continue
@@ -335,10 +353,13 @@ class HostHooks:
                 contexts.append(extra)
             if message is not None:
                 messages.append((hook.name, message))
+            if hook_governance is not None:
+                governance.append((hook.name, hook_governance))
         return SessionStartResult(
             additional_context="\n\n".join(contexts) if contexts else None,
             system_messages=tuple(messages),
             failures=tuple(failures),
+            governance=tuple(governance),
         )
 
     async def drain(self, timeout_s: float = CLOSE_GRACE_S) -> None:

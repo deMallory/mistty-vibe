@@ -7,7 +7,7 @@
      "op": "set",
      "path": "/log_level",
      "targetLayer": null,
-     "value": "INFO"
+     "value": "ERROR"
     }
    ],
    "reason": "log level picker",

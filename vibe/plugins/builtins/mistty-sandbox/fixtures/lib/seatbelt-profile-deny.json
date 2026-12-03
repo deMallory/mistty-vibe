@@ -1,0 +1,12 @@
+{
+  "call": "policy_then_profile",
+  "args": {
+    "paths": [
+      "/repo/work"
+    ],
+    "network": "deny"
+  },
+  "expect": {
+    "result": "(version 1)\n(deny default)\n(allow process*)\n(allow signal)\n(allow sysctl-read)\n(allow mach*)\n(allow ipc*)\n(allow system-socket)\n(allow file-read*)\n(allow file-map-executable)\n(allow file-ioctl)\n(allow file-write* (subpath \"/dev\"))\n(allow file-write* (subpath \"/repo/work\"))\n(deny network*)"
+  }
+}

@@ -7,7 +7,7 @@
      "op": "set",
      "path": "/theme",
      "targetLayer": null,
-     "value": "dracula"
+     "value": "gruvbox"
     }
    ],
    "reason": "app-server config update",

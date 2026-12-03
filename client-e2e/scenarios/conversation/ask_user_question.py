@@ -15,15 +15,15 @@ from e2e.app_server.scenario import Timeline
 env = {"VIBE_TYPING_GRACE_PERIOD_MS": "0"}
 handshake = {"callback/result": {"accepted": True}}
 expected_titles = (
-    "Vibe",
-    ">> Vibe",
-    "? Vibe",
-    "? Vibe",
-    "? Vibe",
-    "? Vibe",
-    "? Vibe",
-    "? Vibe",
-    "? Vibe",
+    "MISTTy",
+    ">> MISTTy",
+    "? MISTTy",
+    "? MISTTy",
+    "? MISTTy",
+    "? MISTTy",
+    "? MISTTy",
+    "? MISTTy",
+    "? MISTTy",
 )
 
 _DOWN = "\x1b[B"

@@ -1,0 +1,16 @@
+# Every tool call, in root sessions and subagents alike: a child edits the same
+# folder, so it meets the same gate.
+[[hooks]]
+name = "gate"
+type = "pre_tool"
+timeout = 20
+description = "Refuses edits, secrets and staged conflict markers the project's mode forbids"
+command = "python3 \"${PLUGIN_ROOT}/hooks/gate.py\""
+
+# Once per user message: tells the model the mode and what the user must run.
+[[hooks]]
+name = "mode-banner"
+type = "pre_agent"
+timeout = 10
+description = "Adds the current mode and gates as context only the model sees"
+command = "python3 \"${PLUGIN_ROOT}/hooks/banner.py\""

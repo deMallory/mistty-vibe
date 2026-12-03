@@ -104,18 +104,25 @@ class _RecordingPermissions:
     """Stands in for the resolver so the assertion is about what the adapter records."""
 
     def __init__(self) -> None:
-        self.grants: list[tuple[str, tuple[str, ...], bool]] = []
+        self.grants: list[tuple[str, tuple[str, ...], bool, float | None]] = []
 
     def follow_widened_roots(self, roots: Any) -> None:
         return None
 
     async def grant(
-        self, builtin: str, required_permissions: Any, *, permanent: bool
+        self,
+        builtin: str,
+        required_permissions: Any,
+        *,
+        permanent: bool,
+        expires_at: float | None = None,
+        directory: str | None = None,
     ) -> None:
         self.grants.append((
             builtin,
             tuple(rp.session_pattern for rp in required_permissions),
             permanent,
+            expires_at,
         ))
 
 
@@ -301,8 +308,8 @@ async def test_unified_adapter_adds_path_scope_choices_to_approval_callbacks(
     ("decision", "expected"),
     [
         ("approve", []),
-        ("approve_for_session", [("file_system.bash", ("npm test *",), False)]),
-        ("approve_permanently", [("file_system.bash", ("npm test *",), True)]),
+        ("approve_for_session", [("file_system.bash", ("npm test *",), False, None)]),
+        ("approve_permanently", [("file_system.bash", ("npm test *",), True, None)]),
         ("deny", []),
     ],
 )
@@ -384,6 +391,9 @@ async def test_unified_adapter_forwards_an_unoffered_path_scope_without_granting
 ) -> None:
     """An invalid sticky scope must not leave the Harness callback open."""
     pytest.importorskip("mistralai_vibe_local_harness.vibe")
+    from mistralai_vibe_local_harness.session_api.app_server.session.procedures import (
+        AuthoredCallbackResultParams,
+    )
     from mistralai_vibe_local_harness.vibe._session import _approval_callback
     from vibe.app_server.protocol import CallbackResult, CallbackResultParams
 
@@ -444,10 +454,17 @@ async def test_unified_adapter_forwards_an_unoffered_path_scope_without_granting
         ),
     )
 
-    response = await adapter.respond_to_callback(params)
+    # The owner connection: the server stamps its stdio pipe as "user".
+    response = await adapter.respond_to_callback(params, answered_by="user")
 
     assert response.response.accepted
-    assert session.received == params
+    received = cast(Any, session.received)
+    assert isinstance(received, AuthoredCallbackResultParams)
+    assert received.session_id == params.session_id
+    assert received.result.callback_id == params.result.callback_id
+    assert received.result.output == params.result.output
+    assert received.result.error == params.result.error
+    assert received.answered_by == "user"
     assert permissions.grants == []
 
 

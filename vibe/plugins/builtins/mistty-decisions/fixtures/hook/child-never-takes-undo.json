@@ -1,0 +1,15 @@
+{
+  "target": "hook",
+  "input": { "hook_event_name": "pre_agent", "session_id": "child-1", "parent_session_id": "root", "prompt": "go" },
+  "stage": {
+    "mistty-hub/decisions/roots.json": "@state/roots-child.json",
+    "mistty-hub/decisions/root/decisions.json": "@state/store-pending-undo.json"
+  },
+  "expect": {
+    "exit_code": 0,
+    "reply": null,
+    "files": {
+      "mistty-hub/decisions/root/decisions.json": "@state/store-pending-undo.json"
+    }
+  }
+}

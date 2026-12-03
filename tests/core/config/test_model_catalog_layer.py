@@ -258,20 +258,23 @@ async def test_the_catalog_threshold_becomes_the_models_own(
 @pytest.mark.asyncio
 async def test_a_catalog_threshold_above_the_windows_maximum_is_capped() -> None:
     from vibe.app_server._completion_facts import compile_agent_route_facts
+    from vibe.core.config._defaults import AUTO_COMPACT_CONTEXT_WINDOW_FRACTION
 
     config = await _config(_catalog(_large(1_048_576)))
     model = config.models[_LARGE]
+    window = 1_048_576
+    capped = int(window * AUTO_COMPACT_CONTEXT_WINDOW_FRACTION)
 
     facts = compile_agent_route_facts(config.get_provider_for_model(model), model)
 
     # Kept as sent: the session, not the catalog, fits it into the window.
     assert model.auto_compact_threshold == 1_048_576
-    assert facts.compaction_threshold == 1_024_576
+    assert facts.compaction_threshold == capped
     assert facts.threshold_warning == (
-        f"Model '{_LARGE}': auto_compact_threshold 1048576 is too high for "
-        "max_context_length 1048576 (allowed: 50000 to 1024576), so it was "
-        "capped automatically to 1024576. "
-        "Set auto_compact_threshold within that range or remove it."
+        f"Model '{_LARGE}': auto_compact_threshold 1048576 is above "
+        f"{AUTO_COMPACT_CONTEXT_WINDOW_FRACTION:.0%} of max_context_length {window}, "
+        f"so it was capped automatically to {capped}. "
+        "Set auto_compact_threshold at or below that value or remove it."
     )
 
 

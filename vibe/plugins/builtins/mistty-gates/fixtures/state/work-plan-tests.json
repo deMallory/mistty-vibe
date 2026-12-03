@@ -1,0 +1,6 @@
+{
+  "project": "/repo",
+  "mode": "work",
+  "approved": ["plan", "tests"],
+  "root_cause": ""
+}

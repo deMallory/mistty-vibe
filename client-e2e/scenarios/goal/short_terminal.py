@@ -16,7 +16,7 @@ timeline: Timeline = [
     "e",
     ESCAPE,
     "c",
-    resize(8, 80),
+    resize(11, 80),
     take_snapshot(),
 ]
 

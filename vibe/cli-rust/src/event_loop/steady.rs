@@ -181,6 +181,10 @@ impl EventLoop {
                     self.app.apply_voice_event(ev);
                     state.redraw_pending = true;
                 }
+                Some(event) = sources.explain.recv() => {
+                    crate::explain::apply_event(&mut self.app, event);
+                    state.redraw_pending = true;
+                }
                 // Draws nothing and settles nothing: analytics never alter the UI.
                 // Pre-session events are held until `set_session_id` flushes them.
                 Some(event) = sources.telemetry.recv() => {

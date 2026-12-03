@@ -420,6 +420,7 @@ class MCPRegistry:
                     env=server.env or None,
                     cwd=server.cwd,
                     startup_timeout_sec=server.startup_timeout_sec,
+                    server=server.name,
                 )
             )
         except Exception as exc:

@@ -5,7 +5,9 @@ from typing import Annotated, Literal
 from pydantic import Field
 
 AUTO_THEME = "auto"
-DEFAULT_THEME = AUTO_THEME
+# MISTTy's default: the al-pit theme, so a fresh 3.x home starts in the fork's
+# own palette. `auto` remains a valid value; the picker still offers it first.
+DEFAULT_THEME = "mistty-al-pit"
 DEFAULT_LOG_LEVEL = "WARNING"
 
 type AudioClient = Literal["mistral"]

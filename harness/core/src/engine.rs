@@ -228,6 +228,8 @@ mod tests {
                     max_iterations: Some(8),
                     max_identical_tool_failures: None,
                     output_limit_recovery: Default::default(),
+                    provider_retry: None,
+                    reasoning_guard: None,
                 },
                 context: ContextSettings {
                     compaction: CompactionPolicy::Disabled,

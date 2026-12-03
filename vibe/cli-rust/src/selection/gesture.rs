@@ -34,11 +34,17 @@ pub struct ClickChain {
 }
 
 impl ClickChain {
+    /// Whether a press on `target` at `now` continues the chain.
+    pub fn chains_on(&self, target: (u16, u16), now: UiInstant) -> bool {
+        !self.consumed
+            && self.last_target == Some(target)
+            && self.last_at.is_some_and(|at| chained(at, now))
+    }
+
     /// Advance the chain for a press on `target` and return its granularity.
     pub fn press(&mut self, target: (u16, u16), now: UiInstant) -> Granularity {
-        let within =
-            self.last_target == Some(target) && self.last_at.is_some_and(|at| chained(at, now));
-        self.count = if within && !self.consumed {
+        let within = self.chains_on(target, now);
+        self.count = if within {
             self.count.saturating_add(1)
         } else {
             1

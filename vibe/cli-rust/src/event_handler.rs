@@ -19,9 +19,9 @@ use crate::transcript::local;
 use crate::utils::startup_cache;
 use crate::utils::text::bounded_message;
 use crate::{
-    agents, approval, artifacts, completion_manager, config, feedback, mcp, message_queue,
-    model_picker, notices, observability, post_ready, question_app, session_exit, sessions_page,
-    startup, subagents, todo_tracker, turn_summary, ui,
+    agents, approval, artifacts, completion_manager, config, feedback, input_resources, mcp,
+    message_queue, model_picker, notices, observability, post_ready, question_app, session_exit,
+    sessions_page, startup, subagents, todo_tracker, turn_summary, ui,
 };
 
 /// Returns true if a deferred `/exit` was replayed during the Ready event.
@@ -234,6 +234,8 @@ fn apply_ready(
     {
         app.session.session_persisted |= app.session.session_log_enabled;
     }
+    // The governance watch, even when the client handle landed late.
+    crate::governance::subscribe(app, client);
     crate::background_work::adopt_state(app, &state);
     crate::loops::adopt_state(app, &state);
     app.subagents.seed_snapshot(state.child_sessions.clone());
@@ -261,6 +263,7 @@ fn apply_ready(
     // Snapshot the usage baseline once the session attaches.
     app.session.usage_baseline = Some(session_exit::current_usage(app));
     app.completion.skills = startup::read_skills(&runtime);
+    input_resources::load(app, client, &state.session.id);
     app.voice.mode_enabled = config.voice_mode_enabled;
     app.voice.transcription = config.transcription;
     crate::narrator_manager::apply_runtime(app, &runtime);
@@ -292,6 +295,8 @@ fn apply_ready(
     sessions_page::leases::subscribe(app, client);
     sessions_page::server_ready(app, client);
     crate::storage_panel::startup::read(app, client);
+    crate::workflow_dock::watch(app, client);
+    crate::git_status::watch(app, client);
     completion_manager::refresh(app);
     adopt_active_turn(app, &state);
     approval::show_pending(app);
@@ -555,10 +560,17 @@ fn sync_loading_label(app: &mut App, params: &EntryParams) {
                             .set_label(ui::loading::DEFAULT_LOADING_STATUS);
                     }
                 }
-                None => app
-                    .view
-                    .loading
-                    .set_label(ui::loading::DEFAULT_LOADING_STATUS),
+                None => {
+                    if app.view.transcript.has_live_reasoning() {
+                        app.view
+                            .loading
+                            .set_label(ui::loading::THINKING_LOADING_STATUS);
+                    } else {
+                        app.view
+                            .loading
+                            .set_label(ui::loading::DEFAULT_LOADING_STATUS);
+                    }
+                }
             }
         }
     }
@@ -649,6 +661,18 @@ pub fn apply_notification(app: &mut App, client: &Arc<Client>, event: &Notificat
         crate::storage_panel::on_updated(app, &event.params);
         return true;
     }
+    if event.method == notification::WORKFLOWS_RUNS_UPDATED {
+        crate::workflow_dock::on_updated(app, &event.params);
+        return true;
+    }
+    if event.method == notification::WORKSPACE_GIT_STATUS_UPDATED {
+        crate::git_status::apply(app, &event.params);
+        return true;
+    }
+    if event.method == notification::GOVERNANCE_STATUS_UPDATED {
+        crate::governance::on_updated(app, &event.params);
+        return true;
+    }
     if event.method == notification::SESSION_LEASE_ENDED {
         sessions_page::leases::on_ended(app);
         return true;
@@ -715,12 +739,14 @@ pub fn apply_notification(app: &mut App, client: &Arc<Client>, event: &Notificat
             message_queue::steering_history_added(app, client, &event.params);
             retry::on_entry_added(app, entry);
             app.view.transcript.add(&event.params);
+            crate::thinking_progress::sync(app, entry.id.as_deref());
             crate::program_status::shell_history_updated(app);
             crate::worktree::track_entry(app, &event.params);
             record_todos(app, event.params.get("entry"));
             expand_live_foldable(app, entry);
             sync_loading_label(app, &params);
             turn_summary::track_narrator_added(app, &event.params, entry);
+            crate::explain::record_shell_description(app, &event.params);
             if let Some(entry) = event.params.get("entry") {
                 subagents::remember_parent_instruction_from_entry(app, entry);
             }
@@ -728,6 +754,7 @@ pub fn apply_notification(app: &mut App, client: &Arc<Client>, event: &Notificat
         notification::HISTORY_ENTRY_UPDATED => {
             let params = EntryParams::read(&event.params);
             app.view.transcript.update(&event.params);
+            crate::thinking_progress::sync(app, params.entry_id.as_deref());
             crate::program_status::shell_history_updated(app);
             crate::worktree::track_entry(app, &event.params);
             // The wire patch carries no entry; the stored one is post-patch.
@@ -742,6 +769,9 @@ pub fn apply_notification(app: &mut App, client: &Arc<Client>, event: &Notificat
         notification::SESSION_SNAPSHOT => {
             if let Some(state) = event.params.get("state") {
                 if let Ok(state) = crate::server::PublicSessionState::deserialize(state) {
+                    // ADR 0033: the snapshot's held flag is the one truth about
+                    // the talk hold; turn boundaries only clear it.
+                    crate::commands::talk::sync_held(app, &state);
                     message_queue::reconcile_snapshot(app, client, &state);
                     // ADR 0009: a live same-session snapshot retains the loaded
                     // contiguous prefix and merges the page into it; a
@@ -769,6 +799,7 @@ pub fn apply_notification(app: &mut App, client: &Arc<Client>, event: &Notificat
                         subagents::reset_views(app);
                     }
                     subagents::refresh(app);
+                    crate::thinking_progress::sync(app, None);
                 }
             }
         }
@@ -794,6 +825,8 @@ pub fn apply_notification(app: &mut App, client: &Arc<Client>, event: &Notificat
             app.set_status(Status::Generating {
                 since: crate::clock::now(),
             });
+            // ADR 0033: a fresh turn starts unheld; the previous hold is gone.
+            crate::commands::talk::turn_boundary(app);
             // An unsolicited turn ends the previous turn's open data, drops
             // whatever summary it still had in flight, and opens a fresh one.
             turn_summary::on_turn_end(app, client);
@@ -822,8 +855,11 @@ pub fn apply_notification(app: &mut App, client: &Arc<Client>, event: &Notificat
                 app.view.transcript.finalize_tool_group();
             }
             app.view.transcript.settle_reasoning();
+            crate::thinking_progress::clear(app);
             app.view.transcript.settle_compactions(None);
             app.session.active_turn_id = None;
+            // ADR 0033: a settled turn releases any talk hold it carried.
+            crate::commands::talk::turn_boundary(app);
             crate::rewind::turn_settled(app, client, turn.id.as_deref(), status);
             if retry::auto_continue_incomplete_stream(app, client, &turn) {
                 return true;

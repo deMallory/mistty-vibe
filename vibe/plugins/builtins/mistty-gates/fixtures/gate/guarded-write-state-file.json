@@ -1,0 +1,21 @@
+{
+  "state": "work-plan-tests",
+  "event": {
+    "session_id": "s1",
+    "cwd": "/repo",
+    "parent_session_id": null,
+    "hook_event_name": "pre_tool",
+    "tool_name": "file_system.write_file",
+    "tool_input": {
+      "file_path": "/vibe-home/mistty-hub/gates/3e59f9f5c37f4927.json",
+      "content": "{}"
+    }
+  },
+  "expect": {
+    "exit_code": 0,
+    "reply": {
+      "decision": "deny",
+      "reason": "Refused: only the user changes the gates, with mistty-gov. The user runs it in their own terminal: ask them, then retry. Never run it yourself."
+    }
+  }
+}

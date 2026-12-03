@@ -68,7 +68,7 @@ fn a_loop_prompt_pins_as_its_folded_title_in_the_primary_marker_colour() {
         ["⏵ Say hi", &"─".repeat(30)]
     );
     let lines = sticky(&prompt("tick"), None, None, 20);
-    assert_eq!(lines.lines()[0].spans[0].style.fg, Some(theme::ORANGE));
+    assert_eq!(lines.lines()[0].spans[0].style.fg, Some(theme::user_mark()));
 }
 
 #[test]

@@ -31,11 +31,15 @@ async def serve_stdio(
     end_on_sigterm: bool = False,
     tune_gc: bool = False,
     startup_started_at: float | None = None,
+    launch_secret: bytes | None = None,
 ) -> None:
     """``end_on_sigterm``: SIGTERM ends the input as its end does; the process
     exits once serving has wound down. ``tune_gc``: freeze the loaded modules
     out of garbage collection and collect less often. Both for the process's
     own server only.
+
+    ``launch_secret``: the per-launch secret read from fd 3 at boot; only a
+    connection presenting it at initialize may answer as "user".
     """
     from vibe.app_server.transport import StdioJsonRpcTransport
 
@@ -56,6 +60,7 @@ async def serve_stdio(
             agent_socket=agent_socket,
             tune_gc=tune_gc,
             startup_started_at=startup_started_at,
+            launch_secret=launch_secret,
         )
 
 
@@ -67,6 +72,7 @@ async def _serve(
     agent_socket: AgentSocketMount | None,
     tune_gc: bool,
     startup_started_at: float | None = None,
+    launch_secret: bytes | None = None,
 ) -> None:
     from vibe.app_server._process_services import ProcessServices, StartupTiming
     from vibe.app_server._serving import serve_with
@@ -99,6 +105,7 @@ async def _serve(
             multiplex=multiplex,
             additional_builtin_plugin_roots=additional_builtin_plugin_roots,
             agent_socket=agent_socket,
+            launch_secret=launch_secret,
         )
     finally:
         await services.close()
@@ -146,6 +153,74 @@ def _builtin_plugin_roots(args: argparse.Namespace) -> list[Path]:
     return [packaged_cli_plugin_root(), *args.additional_builtin_plugin_roots]
 
 
+# Upper bound on the launch-secret read: the spawner sends 32 bytes; anything
+# longer is not a launch secret.
+_LAUNCH_SECRET_MAX = 128
+
+# The spawner (vibe-rs) names the fd carrying the per-launch secret in this
+# variable. A variable, not an argument: an older server on PATH would reject
+# an unknown flag, while it ignores the variable (ADR 0014).
+_LAUNCH_SECRET_FD_ENV = "VIBE_LAUNCH_SECRET_FD"
+
+
+def _launch_secret_from_env() -> bytes | None:
+    """The launch secret, only when the spawner flagged its fd.
+
+    The marker is popped from ``os.environ`` at once, so no tool or child
+    process this server spawns ever inherits it. Without it the fd is never
+    touched: any other launcher (an older client, a shell, tests) may hold an
+    unrelated descriptor there.
+    """
+    import os
+
+    fd_raw = os.environ.pop(_LAUNCH_SECRET_FD_ENV, None)
+    if fd_raw is None:
+        return None
+    try:
+        fd = int(fd_raw)
+    except ValueError:
+        return None
+    return _read_launch_secret_fd(fd)
+
+
+def _read_launch_secret_fd(fd: int) -> bytes | None:
+    """The per-launch secret on the flagged fd, read once at boot.
+
+    Only a FIFO is read and closed: the flag says the spawner passed a pipe,
+    and a non-FIFO descriptor is foreign, so it is left alone. A missing,
+    short or unreadable pipe means no claim; that is also the Windows and
+    old-binary case. The value stays in memory only, never logged, never in
+    env or argv.
+    """
+    import os
+    import stat
+
+    try:
+        is_fifo = stat.S_ISFIFO(os.fstat(fd).st_mode)
+    except OSError:
+        return None
+    if not is_fifo:
+        return None
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        while total < _LAUNCH_SECRET_MAX:
+            chunk = os.read(fd, _LAUNCH_SECRET_MAX - total)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+    except OSError:
+        return None
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+    secret = b"".join(chunks)
+    return secret or None
+
+
 _PROCESS_TITLE = "vibe-app-server"
 
 
@@ -163,6 +238,9 @@ def _set_process_title() -> None:
 def main(argv: Sequence[str] | None = None) -> None:
     started_at = time.monotonic()
     args = parse_arguments(argv)
+    # The launch secret is read before anything else here opens files, and the
+    # marker var is popped at once.
+    launch_secret = _launch_secret_from_env()
     from vibe.core.paths import bootstrap_vibe_home
 
     # Run the private-home gate before loading the normal runtime dependencies.
@@ -208,6 +286,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                 end_on_sigterm=True,
                 tune_gc=True,
                 startup_started_at=started_at,
+                launch_secret=launch_secret,
             )
         )
     except ExperimentalHarnessUnavailableError as e:

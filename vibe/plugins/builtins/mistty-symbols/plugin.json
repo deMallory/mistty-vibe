@@ -1,0 +1,15 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mistty-symbols",
+  "version": "0.1.0",
+  "description": "Search Python and Rust symbols by name and answer code-navigation questions through a language server.",
+  "author": {
+    "name": "deMallory"
+  },
+  "extensions": {
+    "ai.mistral.vibe": {
+      "schemaVersion": 1,
+      "toolNamespace": "mistty_symbols"
+    }
+  }
+}

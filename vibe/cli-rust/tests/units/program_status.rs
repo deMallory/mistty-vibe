@@ -128,7 +128,7 @@ fn completed_failed_and_interrupted_turns_report_distinct_states() {
                     _ => ProgramState::Idle,
                 },
                 match state {
-                    "done" => "Vibe",
+                    "done" => "MISTTy",
                     "error" => "Turn failed",
                     _ => "",
                 }
@@ -226,7 +226,7 @@ fn failure_reports_keep_the_existing_completion_title_and_bell() {
     n.set_focus(false);
     let state = ProgramState::Error;
     n.notify(NotificationContext::Failed, vibe_rs::clock::now());
-    assert_eq!(n.title(ProgramState::Error), "Vibe - Task Complete");
+    assert_eq!(n.title(ProgramState::Error), "MISTTy - Task Complete");
     assert!(n.take_bell());
     assert_eq!(
         n.take_program_report(state, ""),

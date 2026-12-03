@@ -217,6 +217,7 @@ fn direct_skill_schema_is_identical_for_different_non_empty_catalogs() {
 /// *Do*: Decode and restore that fixture, then return the skill instructions through the serialized Step Protocol.
 /// *Assert*: The V1 route reconstructs the pending action, accepts its result, and resumes model completion.
 ///
+#[cfg(feature = "upstream-fixtures")]
 #[test]
 fn frozen_skill_checkpoint_restores_and_resumes() {
     // Prepare

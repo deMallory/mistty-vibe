@@ -1,0 +1,9 @@
+# Once per user message, in root sessions only: a subagent writes for its
+# parent, not for the person, so it does not get the reminder.
+[[hooks]]
+name = "style-reminder"
+type = "pre_agent"
+match = "main"
+timeout = 10
+description = "Adds the voice rules as context only the model sees"
+command = "python3 \"${PLUGIN_ROOT}/hooks/style_reminder.py\""

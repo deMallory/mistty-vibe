@@ -1,0 +1,11 @@
+{
+  "event": { "hook_event_name": "notification", "notification_type": "question_asked" },
+  "expect": {
+    "exit_code": 0,
+    "stdout": "",
+    "calls": [
+      [ "pane", "report-agent", "pane-1", "--source", "mistty", "--agent", "vibe", "--state", "blocked", "--seq", "<seq>" ]
+    ],
+    "state_text": "{\"seq\": <seq>, \"status\": \"blocked\"}"
+  }
+}

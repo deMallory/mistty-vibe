@@ -35,7 +35,7 @@ from mistralai_vibe_local_harness.session_api.app_server.session.models import (
     ToolDefinition,
 )
 from mistralai_vibe_local_harness.session_api.app_server.session.procedures import (
-    CallbackResultParams as ApiCallbackResultParams,
+    AuthoredCallbackResultParams,
     CallbackResultResponse as ApiCallbackResultResponse,
     CatalogDeleteParams,
     CatalogDeleteResponse,
@@ -86,6 +86,7 @@ from mistralai_vibe_local_harness.vibe._session_api_transport import (
 )
 from vibe.app_server._config_writer import SessionConfigWriter
 from vibe.app_server._session_api_projection import INJECTED
+from vibe.app_server._session_backend_port import ProtocolErrorCode, SessionBackendError
 from vibe.app_server._session_commands import (
     Accepted,
     CommandResult,
@@ -109,6 +110,9 @@ from vibe.app_server.protocol import (
     TurnInterruptParams,
     TurnStartParams,
     TurnSteerParams,
+    TurnTalkMessageParams,
+    TurnTalkOpenParams,
+    TurnTalkResumeParams,
 )
 from vibe.user_content import UserBlobResource, UserResourceLink, UserTextResource
 
@@ -317,8 +321,30 @@ class SessionApiCommands(SessionCommands):
             )
         return _ACCEPTED
 
+    async def talk_open(self, params: TurnTalkOpenParams) -> CommandResult[Accepted]:
+        raise self._talk_unsupported()
+
+    async def talk_message(
+        self, params: TurnTalkMessageParams
+    ) -> CommandResult[Accepted]:
+        raise self._talk_unsupported()
+
+    async def talk_resume(
+        self, params: TurnTalkResumeParams
+    ) -> CommandResult[Accepted]:
+        raise self._talk_unsupported()
+
+    def _talk_unsupported(self) -> SessionBackendError:
+        """The Session API has no talk RPCs (ADR 0033): only the local Runtime
+        path holds a busy turn for the user to talk to.
+        """
+        return SessionBackendError(
+            ProtocolErrorCode.NOT_IMPLEMENTED,
+            "The Session API path does not support talking to a busy agent",
+        )
+
     async def respond_to_callback(
-        self, params: CallbackResultParams
+        self, params: AuthoredCallbackResultParams
     ) -> CommandResult[Accepted]:
         """Answer a callback of this Session or of one of its subagents."""
         self._require_known_session(params.session_id)
@@ -326,9 +352,10 @@ class SessionApiCommands(SessionCommands):
         async with self.refusals(self._active_turn_id):
             await self.transport.request(
                 "app_server/session/callback/result",
-                ApiCallbackResultParams.model_validate({
+                AuthoredCallbackResultParams.model_validate({
                     "sessionId": params.session_id,
                     "result": params.result.model_dump(mode="json", by_alias=True),
+                    "answeredBy": params.answered_by,
                 }),
                 ApiCallbackResultResponse,
             )

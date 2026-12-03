@@ -669,3 +669,48 @@ async def test_enable_mcp_default_allows_operations(
 
     assert result.created is True
     assert result.server.name == "example"
+
+
+def test_stdio_env_reference_kept_in_config_and_loads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MISTTY_FAKE_TOKEN", "fake-value-123")
+    server = MCPStdio(
+        name="fake",
+        transport="stdio",
+        command="python",
+        env={"TOKEN": "$MISTTY_FAKE_TOKEN"},
+    )
+
+    # The authored reference stays in config; expansion happens at spawn.
+    assert server.env == {"TOKEN": "$MISTTY_FAKE_TOKEN"}
+
+
+def test_stdio_env_reference_to_unset_variable_still_loads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # An unset or empty variable fails that server's start, not the config
+    # load.
+    monkeypatch.delenv("MISTTY_UNSET_FAKE", raising=False)
+    server = MCPStdio(
+        name="fake",
+        transport="stdio",
+        command="python",
+        env={"TOKEN": "$MISTTY_UNSET_FAKE"},
+    )
+
+    assert server.env == {"TOKEN": "$MISTTY_UNSET_FAKE"}
+
+
+def test_stdio_env_reference_to_empty_variable_still_loads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MISTTY_EMPTY_FAKE", "")
+    server = MCPStdio(
+        name="fake",
+        transport="stdio",
+        command="python",
+        env={"TOKEN": "${MISTTY_EMPTY_FAKE}"},
+    )
+
+    assert server.env == {"TOKEN": "${MISTTY_EMPTY_FAKE}"}

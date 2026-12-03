@@ -2,9 +2,9 @@
  {
   "method": "loops/update",
   "params": {
-   "interval": "1h",
+   "cron": "0 9 * * 1-5",
    "loopId": "weekdays",
-   "prompt": "Morning review\nReview yesterday's CI and flaky tests.",
+   "prompt": "1 and flaky tests.\nReview yesterday's CI.",
    "sessionId": "00000000-0000-4000-8000-000000000001"
   }
  }

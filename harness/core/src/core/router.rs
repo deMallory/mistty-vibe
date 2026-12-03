@@ -219,6 +219,27 @@ pub(crate) fn reduce(
             },
             determinism,
         ),
+        HarnessCommand::TalkHoldRequested { expected_turn_id } => dispatch(
+            state,
+            TurnEvent::TalkHoldRequested { expected_turn_id },
+            determinism,
+        ),
+        HarnessCommand::TalkMessage {
+            expected_turn_id,
+            content,
+        } => dispatch(
+            state,
+            TurnEvent::TalkMessage {
+                expected_turn_id,
+                content,
+            },
+            determinism,
+        ),
+        HarnessCommand::TalkResume { expected_turn_id } => dispatch(
+            state,
+            TurnEvent::TalkResume { expected_turn_id },
+            determinism,
+        ),
     }
 }
 

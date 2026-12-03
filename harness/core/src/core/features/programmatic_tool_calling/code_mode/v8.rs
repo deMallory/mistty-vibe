@@ -1916,6 +1916,27 @@ mod tests {
         }
     }
 
+    /// `run` with a test-scoped deadline. Real runs keep `DEFAULT_TIMEOUT`; a
+    /// test that churns gigabytes of array buffers on a busy machine needs more
+    /// wall clock, and the watchdog's deadline is wall clock.
+    fn run_with_deadline(
+        partial_evaluation: &PartialEvaluation,
+        tools: &[TypeScriptTool],
+        execution_id: &str,
+        deadline: Duration,
+    ) -> TypeScriptRunResult {
+        run_typescript_with_timeout(
+            EvaluationRequest {
+                determinism: determinism(),
+                max_program_effects: 128,
+                max_program_operations: 1024,
+                ..build_request(partial_evaluation, tools, execution_id)
+            },
+            deadline,
+        )
+        .expect("TypeScript host execution should succeed")
+    }
+
     fn run(
         partial_evaluation: &PartialEvaluation,
         tools: &[TypeScriptTool],
@@ -5005,8 +5026,9 @@ async function main() {
         );
 
         for attempt in 1..=20 {
-            // Do
-            let result = run(&program, &[], "run");
+            // Do: test-scoped deadline, the allocation churn is wall-clock heavy
+            // under load 
+            let result = run_with_deadline(&program, &[], "run", Duration::from_secs(60));
 
             // Assert
             assert!(

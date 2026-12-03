@@ -1,0 +1,5 @@
+{
+  "target": "hook",
+  "input": { "hook_event_name": "pre_agent", "prompt": "go" },
+  "expect": { "exit_code": 0, "reply": null }
+}

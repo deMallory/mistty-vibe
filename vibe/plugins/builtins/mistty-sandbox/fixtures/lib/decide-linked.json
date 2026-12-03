@@ -1,0 +1,24 @@
+{
+  "call": "decide",
+  "args": {
+    "cwd": "/repo/linked"
+  },
+  "expect": {
+    "contains": [
+      "/repo/linked",
+      "/repo/primary/.git/worktrees/linked",
+      "/repo/primary/.git/objects"
+    ],
+    "absent": [
+      "/repo/primary/.git/config",
+      "/repo/primary/.git/hooks",
+      "/repo/primary/.git/refs",
+      "/repo/primary/.git/worktrees/other"
+    ]
+  },
+  "bin": [
+    "git"
+  ],
+  "config": "enabled = true\n",
+  "git_repo": "linked"
+}

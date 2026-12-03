@@ -29,12 +29,12 @@ timeline: Timeline = [
 ]
 
 expected_titles = (
-    "Vibe",
-    ">> Vibe",
-    ">> Vibe",
-    ">> Vibe",
-    "Vibe - Action Required",
-    "? Vibe",
-    "? Vibe",
-    ">> Vibe",
+    "MISTTy",
+    ">> MISTTy",
+    ">> MISTTy",
+    ">> MISTTy",
+    "MISTTy - Action Required",
+    "? MISTTy",
+    "? MISTTy",
+    ">> MISTTy",
 )

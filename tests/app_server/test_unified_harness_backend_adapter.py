@@ -228,6 +228,8 @@ from vibe.app_server.protocol import (
     ExistingWorktreeInput,
     LocalProjectCloudOwner,
     ModelConfigWriteParams,
+    NarrationExplainParams,
+    NarrationExplainResponse,
     NarrationSummarizeParams,
     NarrationSummarizeResponse,
     NewWorktreeInput,
@@ -2473,6 +2475,29 @@ async def test_unified_harness_session_start_records_the_unified_harness(
     assert recorded == [("unified", started.state.session.id)]
     assert started.state.history == []
     assert started.state.session.cwd is not None
+
+
+@pytest.mark.asyncio
+async def test_unified_harness_session_start_resolves_the_session_project(
+    process_services: ProcessServices,
+) -> None:
+    # Regression: the host's storage_root is an async method, so attaching a
+    # session must await it, not build a path out of the bound method.
+    client, server = _connect_harness_host(process_services=process_services)
+    await client.initialize(ClientInfo(name="test", version="0"))
+    await client.notify("initialized")
+    try:
+        started = SessionReadResponse.model_validate(
+            await client.request("session/start", SessionStartParams())
+        )
+        session_id = started.state.session.id
+        # The fake runtime persists no metadata, so the store read finds no
+        # entry; the point is the async storage_root read runs without the
+        # old TypeError failing the start.
+        assert await server._session_project(session_id) is None
+        assert await server._session_title(session_id) == ""
+    finally:
+        await server.close()
 
 
 @pytest.mark.asyncio
@@ -5347,6 +5372,45 @@ async def test_unified_adapter_routes_child_callback_through_the_local_host(
     root_session_id, routed = host.routed
     assert root_session_id == "session-root"
     assert cast(Any, routed).session_id == "session-child"
+
+
+@pytest.mark.asyncio
+async def test_respond_to_callback_stamps_the_connection_author(tmp_path: Path) -> None:
+    class FakeSession:
+        session_id = "session-1"
+        received: object | None = None
+
+        def configure_turn_settlement(self, settle: object) -> None:
+            pass
+
+        def configure_waiting_turn_steer(self, steered: object) -> None:
+            pass
+
+        async def respond_to_callback(self, params: object) -> object:
+            self.received = params
+            return SimpleNamespace(
+                response={"accepted": True, "last_event_id": 1},
+                after_response=None,
+                on_response_abandoned=None,
+            )
+
+    from vibe.app_server.protocol import CallbackResult, CallbackResultParams
+
+    session = FakeSession()
+    adapter = _inert_adapter(session, None, str(tmp_path))
+    params = CallbackResultParams(
+        session_id="session-1",
+        result=CallbackResult(
+            callback_id="q-1", output={"result": {"answers": [], "cancelled": True}}
+        ),
+    )
+
+    await adapter.respond_to_callback(params, answered_by="user")
+    assert cast(Any, session.received).answered_by == "user"
+
+    await adapter.respond_to_callback(params)
+    # No connection author fails closed, never as the user.
+    assert cast(Any, session.received).answered_by == "unclaimed"
 
 
 @pytest.mark.asyncio
@@ -8231,7 +8295,8 @@ async def test_unified_runtime_fits_a_threshold_past_the_window(
     assert failures == []
     model_facts = derivation.core_config.settings.context.model_facts
     assert model_facts.context_window == 262_144
-    assert model_facts.compaction_threshold == 238_144
+    # 80 percent of the window, the retained-text cap, replaces the old bounds fit.
+    assert model_facts.compaction_threshold == 209_715
 
 
 @pytest.mark.asyncio
@@ -10478,12 +10543,11 @@ async def test_unified_model_pick_fits_a_threshold_past_the_window_with_a_warnin
     saved = tomllib.loads(config_file.read_text(encoding="utf-8"))
     assert saved["active_model"] == "x"
     view = project_config_view(context.config_orchestrator.config)
-    assert view.active_model.auto_compact_threshold == 238_144
+    assert view.active_model.auto_compact_threshold == 209_715
     assert (
-        "Model 'x': auto_compact_threshold 800000 is too high for "
-        "max_context_length 262144 (allowed: 50000 to 238144), so it was capped "
-        "automatically to 238144. Set auto_compact_threshold within that range "
-        "or remove it."
+        "Model 'x': auto_compact_threshold 800000 is above 80% of "
+        "max_context_length 262144, so it was capped automatically to 209715. "
+        "Set auto_compact_threshold at or below that value or remove it."
     ) in view.validation_warnings
 
 
@@ -29083,6 +29147,76 @@ async def test_unified_diagnostics_logs_read_returns_vibe_logs(
 
 
 @pytest.mark.asyncio
+async def test_unified_diagnostics_memory_snapshot_reports_the_retained_history(
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("mistralai_vibe_local_harness.vibe")
+    from vibe.app_server.protocol import DiagnosticsMemorySnapshotParams
+    from vibe.utils.tool_presentation import EffectCallDisplay, EffectResultDisplay
+
+    adapter = _inert_adapter(_RecordingSession(), str(tmp_path), str(tmp_path))
+    adapter._translated_state = PublicSessionState(
+        event_id=0,
+        session=PublicSession(
+            id=_RecordingSession.session_id,
+            status=IdleSessionStatus(),
+            created_at=0,
+            updated_at=0,
+        ),
+        history=[
+            PublicEffectEntry(
+                id="e1",
+                session_id=_RecordingSession.session_id,
+                created_at=0,
+                updated_at=0,
+                generation_status=PublicEntryGenerationStatus.COMPLETED,
+                title="bash",
+                detail=GenericEffectDetail(
+                    tool_name="bash",
+                    display=EffectCallDisplay(
+                        summary="bash", status_text="Running bash"
+                    ),
+                ),
+                state=CompletedEffectState(
+                    output_text="a" * 10,
+                    display=EffectResultDisplay(success=True, message="done"),
+                ),
+            ),
+            PublicEffectEntry(
+                id="e2",
+                session_id=_RecordingSession.session_id,
+                created_at=0,
+                updated_at=0,
+                generation_status=PublicEntryGenerationStatus.COMPLETED,
+                title="bash",
+                detail=GenericEffectDetail(
+                    tool_name="bash",
+                    display=EffectCallDisplay(
+                        summary="bash", status_text="Running bash"
+                    ),
+                ),
+                state=CompletedEffectState(
+                    output_text="b" * 20,
+                    display=EffectResultDisplay(success=True, message="done"),
+                ),
+            ),
+        ],
+    )
+
+    result = await adapter.dispatch_extension(
+        "diagnostics/memory/snapshot",
+        DiagnosticsMemorySnapshotParams(
+            session_id=_RecordingSession.session_id
+        ).model_dump(mode="json"),
+    )
+
+    assert result.response.object_count > 0
+    assert result.response.tracemalloc_running is False
+    assert result.response.session_history_entries == 2
+    assert result.response.session_retained_output_chars == 30
+
+
+@pytest.mark.asyncio
 async def test_unified_narration_summary_passes_session_metadata(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -29243,6 +29377,85 @@ async def test_unified_suggest_prompt_rejects_another_session(
 
     # Assert
     assert error.value.code is ProtocolErrorCode.NOT_FOUND
+
+
+@pytest.mark.asyncio
+async def test_unified_narration_explain_returns_explanation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("mistralai_vibe_local_harness.vibe")
+
+    config = build_test_vibe_config()
+    completion = FakeUtilityCompletion("Lists the directory.").install(monkeypatch)
+    adapter = _inert_adapter(_RecordingSession(), str(tmp_path), str(tmp_path))
+    adapter._context = SimpleNamespace(
+        config_orchestrator=SimpleNamespace(config=config), provider_credentials=None
+    )
+    params = NarrationExplainParams(
+        session_id=_RecordingSession.session_id,
+        kind="bash",
+        input='{"command": "ls"}',
+        output="file-a\nfile-b",
+    )
+
+    result = await adapter.dispatch_extension(
+        "narration/explain", params.model_dump(mode="json")
+    )
+
+    assert result.response == NarrationExplainResponse(
+        explanation="Lists the directory."
+    )
+    metadata = completion.requests[0].metadata
+    assert metadata is not None
+    assert metadata["session_id"] == _RecordingSession.session_id
+
+
+@pytest.mark.asyncio
+async def test_unified_narration_explain_refuses_unknown_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("mistralai_vibe_local_harness.vibe")
+
+    completion = FakeUtilityCompletion("Lists the directory.").install(monkeypatch)
+    adapter = _inert_adapter(_RecordingSession(), str(tmp_path), str(tmp_path))
+    adapter._context = SimpleNamespace(
+        config_orchestrator=SimpleNamespace(config=build_test_vibe_config()),
+        provider_credentials=None,
+    )
+    params = NarrationExplainParams(
+        session_id="some-other-session", kind="bash", input='{"command": "ls"}'
+    )
+
+    with pytest.raises(SessionBackendError) as exc_info:
+        await adapter.dispatch_extension(
+            "narration/explain", params.model_dump(mode="json")
+        )
+
+    assert exc_info.value.code is ProtocolErrorCode.NOT_FOUND
+    assert completion.requests == []
+
+
+@pytest.mark.asyncio
+async def test_unified_narration_explain_returns_null_when_model_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("mistralai_vibe_local_harness.vibe")
+
+    FakeUtilityCompletion(error=RuntimeError("provider down")).install(monkeypatch)
+    adapter = _inert_adapter(_RecordingSession(), str(tmp_path), str(tmp_path))
+    adapter._context = SimpleNamespace(
+        config_orchestrator=SimpleNamespace(config=build_test_vibe_config()),
+        provider_credentials=None,
+    )
+    params = NarrationExplainParams(
+        session_id=_RecordingSession.session_id, kind="bash", input='{"command": "ls"}'
+    )
+
+    result = await adapter.dispatch_extension(
+        "narration/explain", params.model_dump(mode="json")
+    )
+
+    assert result.response == NarrationExplainResponse(explanation=None)
 
 
 def _priced_runtime(**config: Any) -> RuntimeSnapshot:

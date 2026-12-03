@@ -1,0 +1,8 @@
+{
+  "target": "cli",
+  "input": [],
+  "expect": {
+    "exit_code": 2,
+    "stdout": "usage: decisions.py [--session ID] list [all] | ratify <id>|all [note] | reverse <id> [note]\n"
+  }
+}

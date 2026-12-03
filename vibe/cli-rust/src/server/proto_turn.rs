@@ -25,6 +25,8 @@ pub struct PublicTurn {
     pub budget_stop_reason: Option<String>,
     /// The text of the answer that ended the turn, never a draft a hook sent back.
     pub final_answer: Option<String>,
+    /// ADR 0033: the turn is held open for a talk; absent reads unheld.
+    pub held: Option<bool>,
     #[serde(deserialize_with = "crate::utils::json::null_default")]
     pub error: TurnError,
 }

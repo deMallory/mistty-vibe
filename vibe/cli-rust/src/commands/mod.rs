@@ -18,7 +18,9 @@ pub mod shell;
 pub mod simple;
 pub mod stress;
 pub mod submission;
+pub mod talk;
 mod thinking;
+pub mod usage;
 
 pub use commands::{
     argument_hint, builtin, drops_queue, entries, is_side_channel, parse, removed, runs,

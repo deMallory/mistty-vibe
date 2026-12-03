@@ -8,14 +8,14 @@ use vibe_rs::terminal_notifier::{updated_title, NotificationContext, TerminalNot
 fn titles_are_normalized_and_control_sequences_cannot_escape() {
     let mut notifier = TerminalNotifier::default();
     let state = ProgramState::Idle;
-    assert_eq!(notifier.take_title(state).as_deref(), Some("Vibe"));
+    assert_eq!(notifier.take_title(state).as_deref(), Some("MISTTy"));
     assert!(notifier.take_title(state).is_none());
     notifier.set_default_title("  A useful title  ");
     assert_eq!(notifier.title(state), "A useful title");
     notifier.set_default_title("A\x1b]2;bad\x07\n\r\t\u{7f}\u{85}\u{9f} title");
     assert_eq!(notifier.title(state), "A]2;bad title");
     notifier.set_default_title(" \t\n \u{1c}\u{1d}\u{1e}\u{1f}");
-    assert_eq!(notifier.title(state), "Vibe");
+    assert_eq!(notifier.title(state), "MISTTy");
 }
 
 #[test]
@@ -24,21 +24,21 @@ fn focus_acknowledges_suffix_but_preserves_waiting() {
     notifier.configure(true, true);
     let mut state = ProgramState::Working;
     notifier.clear_outcome();
-    assert_eq!(notifier.title(state), ">> Vibe");
+    assert_eq!(notifier.title(state), ">> MISTTy");
     notifier.set_focus(false);
     state = ProgramState::Blocked(BlockedKind::Permission);
     notifier.notify(NotificationContext::ActionRequired, vibe_rs::clock::now());
-    assert_eq!(notifier.title(state), "Vibe - Action Required");
+    assert_eq!(notifier.title(state), "MISTTy - Action Required");
     assert!(notifier.take_bell());
     assert!(!notifier.take_bell());
     notifier.set_focus(true);
-    assert_eq!(notifier.title(state), "? Vibe");
+    assert_eq!(notifier.title(state), "? MISTTy");
     notifier.set_focus(false);
-    assert_eq!(notifier.title(state), "? Vibe");
+    assert_eq!(notifier.title(state), "? MISTTy");
     assert!(!notifier.take_bell());
     state = ProgramState::Working;
     notifier.clear_outcome();
-    assert_eq!(notifier.title(state), ">> Vibe");
+    assert_eq!(notifier.title(state), ">> MISTTy");
 }
 
 #[test]
@@ -55,7 +55,7 @@ fn completion_is_terminal_and_bells_are_throttled() {
     );
     let state = ProgramState::Done;
     assert!(!notifier.take_bell());
-    assert_eq!(notifier.title(state), "Vibe - Task Complete");
+    assert_eq!(notifier.title(state), "MISTTy - Task Complete");
     notifier.set_default_title("Renamed");
     assert_eq!(notifier.title(state), "Renamed - Task Complete");
     notifier.set_focus(true);
@@ -75,13 +75,13 @@ fn invalidating_title_preserves_notification_without_repeating_bell() {
     assert!(notifier.take_bell());
     assert_eq!(
         notifier.take_title(state).as_deref(),
-        Some("Vibe - Action Required")
+        Some("MISTTy - Action Required")
     );
     assert!(notifier.take_title(state).is_none());
     notifier.invalidate_title();
     assert_eq!(
         notifier.take_title(state).as_deref(),
-        Some("Vibe - Action Required")
+        Some("MISTTy - Action Required")
     );
     assert!(!notifier.take_bell());
     assert!(notifier.take_title(state).is_none());
@@ -93,20 +93,20 @@ fn config_gates_indicators_and_notifications_independently() {
     notifier.configure(true, false);
     let mut state = ProgramState::Working;
     notifier.clear_outcome();
-    assert_eq!(notifier.title(state), "Vibe");
+    assert_eq!(notifier.title(state), "MISTTy");
     notifier.set_focus(false);
     notifier.notify(NotificationContext::Complete, vibe_rs::clock::now());
-    assert_eq!(notifier.title(state), "Vibe - Task Complete");
+    assert_eq!(notifier.title(state), "MISTTy - Task Complete");
     assert!(notifier.take_bell());
     notifier.set_focus(true);
     notifier.configure(false, true);
     notifier.set_focus(false);
     state = ProgramState::Blocked(BlockedKind::Permission);
     notifier.notify(NotificationContext::ActionRequired, vibe_rs::clock::now());
-    assert_eq!(notifier.title(state), "? Vibe");
+    assert_eq!(notifier.title(state), "? MISTTy");
     assert!(!notifier.take_bell());
     notifier.configure(false, false);
-    assert_eq!(notifier.title(state), "Vibe");
+    assert_eq!(notifier.title(state), "MISTTy");
 }
 
 #[test]

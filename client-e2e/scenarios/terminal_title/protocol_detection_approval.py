@@ -28,4 +28,13 @@ timeline: Timeline = [
     "1",
 ]
 
-expected_titles = ("Vibe", "Vibe", "Vibe", "Vibe", "Vibe", "Vibe", "Vibe", "Vibe")
+expected_titles = (
+    "MISTTy",
+    "MISTTy",
+    "MISTTy",
+    "MISTTy",
+    "MISTTy",
+    "MISTTy",
+    "MISTTy",
+    "MISTTy",
+)

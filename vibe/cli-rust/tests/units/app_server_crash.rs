@@ -54,13 +54,13 @@ fn a_crash_locks_the_session() {
     });
     assert_eq!(
         vibe_rs::terminal_notifier::take_title(&mut app).as_deref(),
-        Some(">> Vibe")
+        Some(">> MISTTy")
     );
     assert!(surface_server_close(&mut app, true));
     assert!(matches!(app.session.status, Status::Failed));
     assert_eq!(
         vibe_rs::terminal_notifier::take_title(&mut app).as_deref(),
-        Some("Vibe")
+        Some("MISTTy")
     );
     assert!(app.session.startup_error.is_some());
     assert!(app.server_closed);

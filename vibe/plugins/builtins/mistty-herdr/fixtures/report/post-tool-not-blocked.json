@@ -1,0 +1,5 @@
+{
+  "event": { "hook_event_name": "post_tool", "session_id": "s1", "tool_name": "file_system.write_file" },
+  "state": "working",
+  "expect": { "exit_code": 0, "stdout": "", "calls": [], "state_text": "{\"seq\": 1000, \"status\": \"working\"}" }
+}

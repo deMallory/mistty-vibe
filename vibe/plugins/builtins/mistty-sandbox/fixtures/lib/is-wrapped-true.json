@@ -1,0 +1,9 @@
+{
+  "call": "is_wrapped",
+  "args": {
+    "command": "bwrap --ro-bind / / ls"
+  },
+  "expect": {
+    "result": true
+  }
+}

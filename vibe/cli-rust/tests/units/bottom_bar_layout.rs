@@ -1,4 +1,5 @@
-//! The bottom bar's segments: the cwd and its copy icon once shortened, the gauges, and the order they shrink in as the row narrows.
+//! The bottom bar's rows: model, session with the cwd and its copy icon once
+//! shortened, and the context gauge; each row narrows on its own.
 
 use serde_json::json;
 
@@ -6,7 +7,7 @@ use vibe_rs::app::App;
 use vibe_rs::server::PublicSessionArtifact;
 use vibe_rs::ui::footer_fit::elide_path;
 
-use crate::support::bottom_bar_row;
+use crate::support::{bottom_bar_rows, bottom_bar_last_row};
 
 const URL: &str = "https://github.com/mistral-ai/vibe/pull/123";
 
@@ -35,46 +36,47 @@ fn app() -> App {
 }
 
 #[test]
-fn a_wide_row_shows_every_segment_in_full() {
-    let row = bottom_bar_row(&mut app(), 120);
+fn a_wide_bar_shows_the_model_session_and_context_rows() {
+    let rows = bottom_bar_rows(&mut app(), 120);
 
-    assert!(row.starts_with("← sessions · /tmp/project "), "{row:?}");
-    assert!(!row.contains("#123"), "PRs live on the rail: {row:?}");
-    assert!(row.ends_with(" ctx ▎      23k/600k"), "{row:?}");
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert_eq!(rows[0].trim_end(), "mistral-medium-3.5[high]", "{rows:?}");
+    assert!(rows[1].starts_with("MISTTy · ← sessions · /tmp/project "), "{rows:?}");
+    assert!(!rows.iter().any(|row| row.contains("#123")), "PRs live on the rail: {rows:?}");
+    assert!(rows[2].trim_end().ends_with("ctx ▎      23k/600k"), "{rows:?}");
 }
 
 #[test]
-fn narrowing_turns_gauges_into_levels_before_the_cwd_shortens() {
+fn the_rows_narrow_on_their_own() {
     let mut app = app();
     app.chat_input.input = "draft".into();
     app.session.cwd = Some("~/work/dashboard/vibe/cli-rust".into());
-    let mut row = |width| bottom_bar_row(&mut app, width).trim_end().to_owned();
+    let mut rows = |width| bottom_bar_rows(&mut app, width);
 
+    let wide = rows(50);
+    assert_eq!(wide[1].trim_end(), "MISTTy · ~/work/dashboard/vibe/cli-rust");
+    assert_eq!(wide[2].trim_end(), "ctx ▎      23k/600k");
+    let narrow = rows(38);
     assert_eq!(
-        row(50),
-        "~/work/dashboard/vibe/cli-rust ctx ▎      23k/600k"
+        narrow[1].trim_end(),
+        "MISTTy · …/dashboard/vibe/cli-rust ⧉",
+        "the cwd shortens and gains its copy icon: {:?}",
+        narrow[1]
     );
-    assert_eq!(
-        row(49),
-        "~/work/dashboard/vibe/cli-rust           ctx ▁ 4%",
-        "the gauge turns into a level first"
-    );
-    assert_eq!(
-        row(38),
-        "…/dashboard/vibe/cli-rust ⧉   ctx ▁ 4%",
-        "only then the cwd shortens and gains its copy icon"
-    );
-    assert_eq!(row(20), "…/cli-rust ⧉   ctx ▁");
+    assert_eq!(narrow[2].trim_end(), "ctx ▎      23k/600k");
+    let tight = rows(20);
+    assert_eq!(tight[1].trim_end(), "MISTTy · …rust ⧉");
+    assert_eq!(tight[2].trim_end(), "ctx ▎      23k/600k");
+    assert_eq!(rows(10)[2].trim_end(), "ctx ▁ 4%", "the gauge turns into a level");
+    assert_eq!(rows(7)[2].trim_end(), "ctx ▁");
 }
 
 #[test]
-fn the_footer_names_neither_the_branch_nor_the_model() {
-    let mut app = app();
+fn no_git_row_renders_without_a_push() {
+    let rows = bottom_bar_rows(&mut app(), 120);
 
-    let row = bottom_bar_row(&mut app, 120);
-
-    assert!(row.starts_with("← sessions · /tmp/project "), "{row:?}");
-    assert!(!row.contains('⎇') && !row.contains("mistral"), "{row:?}");
+    assert!(rows[1].starts_with("MISTTy · ← sessions · /tmp/project "), "{rows:?}");
+    assert!(!rows.iter().any(|row| row.contains('⎇')), "{rows:?}");
 }
 
 #[test]
@@ -82,18 +84,8 @@ fn the_gauge_reads_the_token_counts_and_its_short_form_never_more_than_full() {
     let mut app = app();
     app.session.tokens = (700_000, 600_000);
 
-    assert!(bottom_bar_row(&mut app, 120).ends_with(" ctx ██████ 700k/600k"));
-    assert!(bottom_bar_row(&mut app, 20).ends_with(" ctx █"));
-}
-
-#[test]
-fn the_cwd_shrinks_to_its_last_directories_once_the_gauge_is_a_level() {
-    let mut app = app();
-    app.session.cwd = Some("~/work/dashboard/vibe/cli-rust".into());
-
-    let row = bottom_bar_row(&mut app, 30);
-
-    assert_eq!(row, "…/vibe/cli-rust ⧉     ctx ▁ 4%");
+    assert!(bottom_bar_last_row(&mut app, 120).trim_end().ends_with("ctx ██████ 700k/600k"));
+    assert_eq!(bottom_bar_last_row(&mut app, 7).trim_end(), "ctx █");
 }
 
 #[test]
@@ -118,7 +110,7 @@ fn a_long_component_shrinks_word_by_word() {
 }
 
 #[test]
-fn a_pending_quit_hint_hides_the_copy_icon() {
+fn a_pending_quit_hint_takes_the_last_row() {
     let mut app = app();
     assert_eq!(
         vibe_rs::input::handle_priority_key(
@@ -129,21 +121,25 @@ fn a_pending_quit_hint_hides_the_copy_icon() {
         Some(false)
     );
 
-    let row = bottom_bar_row(&mut app, 120);
+    let rows = bottom_bar_rows(&mut app, 120);
 
-    assert!(row.starts_with("Press Ctrl+C again to quit "), "{row:?}");
-    assert!(!row.contains(['⧉', '⎇']), "{row:?}");
+    assert!(
+        rows.last().unwrap().starts_with("Press Ctrl+C again to quit "),
+        "{rows:?}"
+    );
+    assert!(!rows.iter().any(|row| row.contains(['⧉', '⎇'])), "{rows:?}");
     assert!(app.view.bottom_bar_links.is_empty());
 }
 
 #[test]
-fn without_a_context_window_the_left_side_stands_alone() {
+fn without_a_context_window_the_session_row_stands_alone() {
     let mut app = app();
     app.session.tokens = (5, 0);
 
-    let row = bottom_bar_row(&mut app, 120);
+    let rows = bottom_bar_rows(&mut app, 120);
 
-    assert_eq!(row.trim_end(), "← sessions · /tmp/project");
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[1].trim_end(), "MISTTy · ← sessions · /tmp/project");
 }
 
 #[test]
@@ -165,3 +161,4 @@ fn wide_paths_are_cut_on_whole_cells() {
     assert_eq!(elide_path("~/工作/项目/仓库", 2), "…");
     assert_eq!(elide_path("~/abc", 1), "…");
 }
+

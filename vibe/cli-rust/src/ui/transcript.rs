@@ -91,6 +91,7 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
         &mut view.markdown_cache,
         &view.expanded,
         &view.transcript,
+        &view.explain,
         content_w,
         (paused, raw, details),
         area.height.saturating_sub(banner_rows),
@@ -130,6 +131,7 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
             },
             mouse_position,
             &view.transcript,
+            &view.explain,
             f,
             Viewport {
                 layout,
@@ -164,6 +166,7 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
         &mut view.markdown_cache,
         &view.expanded,
         &view.transcript,
+        &view.explain,
         content_w,
         (paused, raw, details),
         u16::MAX,
@@ -253,6 +256,7 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
         },
         hovered,
         &view.transcript,
+        &view.explain,
         f,
         Viewport {
             layout: content_layout,

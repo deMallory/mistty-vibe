@@ -152,6 +152,25 @@ pub fn effect_message() -> Color {
 pub fn primary() -> Color {
     active().primary
 }
+/// The fixed brand orange, which MISTTy's al themes collapse onto their ink:
+/// the palette carries no hue but the user's pink.
+pub fn brand_accent() -> Color {
+    if active().name.starts_with("mistty-al-") {
+        foreground()
+    } else {
+        ORANGE
+    }
+}
+/// The user's mark (prompt marker, sent prompts, queue header): the input
+/// caret colour on MISTTy's al themes, pink in al-pit and rust on paper;
+/// the fixed brand orange everywhere else.
+pub fn user_mark() -> Color {
+    if active().name.starts_with("mistty-al-") {
+        input_cursor_bg()
+    } else {
+        ORANGE
+    }
+}
 /// $surface — the `/config` modal background.
 pub fn surface() -> Color {
     active().surface
@@ -185,8 +204,12 @@ pub fn block_caret(base: Style) -> Style {
 }
 
 /// Input caret block, including the light-theme `$foreground 70%` rule.
+///
+/// The blend applies only to a light theme whose `input_cursor_bg` is its own
+/// `foreground` (upstream's rows, which declare no distinct caret); a theme
+/// that declares one (MISTTy's al rows mark the user with it) keeps it.
 pub fn input_cursor_bg() -> Color {
-    if !is_ansi() && !is_dark() {
+    if !is_ansi() && !is_dark() && active().input_cursor_bg == active().foreground {
         blend(background(), foreground(), 0.7)
     } else {
         active().input_cursor_bg

@@ -1,0 +1,6 @@
+{
+  "project": "/repo",
+  "mode": "investigate",
+  "approved": ["write"],
+  "root_cause": ""
+}

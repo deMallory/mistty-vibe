@@ -133,6 +133,16 @@ exists, Vibe falls back to the flag or the default, and keeps that from then on.
 A session saved before agents and approval policies were split restores its
 mode as its approval policy.
 
+### Talking to a Busy Agent
+
+`/talk` asks the running turn to hold at its next tool boundary: the running
+tool finishes, then the turn pauses instead of taking its next step, and the
+loading line reads `Held for a talk`. Prompts submitted while the hold is open
+are talk messages the agent answers with no tools; `/talk resume` continues
+the turn where it stopped, with the talk in its context. `Esc`/`Ctrl+C` still
+interrupts a held turn. A hold never cancels a running tool, and one the user
+never resumes is released after its five-minute budget and the turn continues.
+
 ## Configuration (config.toml)
 
 The configuration file uses TOML format. When it does not exist, Vibe uses its
@@ -180,6 +190,13 @@ file_watcher_for_autocomplete = true  # Refresh @ suggestions and pick up skill 
 ask_confirmation_on_exit = true  # Require a second Ctrl+D to quit (Ctrl+C always confirms)
 show_dangerous_directory_warning = true  # Warn at startup when launched from a risky folder (home, Documents, Downloads, system folders)
 log_level = "WARNING"  # Optional. DEBUG | INFO | WARNING | ERROR | CRITICAL — log level for ~/.vibe/logs/vibe.log
+# Memory retention for large outputs: an entry whose tool
+# output passes retained_output_chars keeps only a head plus a tail slice in
+# memory; the full text stays in the session store
+[output_retention]
+retained_output_chars = 100000
+retained_head_chars = 65536
+retained_tail_chars = 32768
 ```
 
 
@@ -191,6 +208,7 @@ worktree_copy_on_write = true      # macOS/Linux: clone new worktrees of a trust
 enable_model_catalog = true        # List the models of Mistral's model catalog (needs a Mistral API key or sign-in); false keeps the built-in models
 enable_builtin_models = true       # Offer Mistral Large 4 and Mistral Medium 3.5 when the model catalog lists none; false (e.g. a self-hosted deployment that does not serve them) leaves only your [[models]] entries, and a config left with no model fails with "No models are configured"
 enable_pr_monitoring = true        # Track the session's PRs/MRs (gh/glab): detect created ones, find existing ones for the branch, keep their status fresh
+uncommitted_turn_flag_enabled = true # Flag a turn that edits files and ends without a commit on the session row (session/list, session/read); one sanitized git probe per turn end, never outside a repository; false keeps the field absent
 system_prompt_id = "cli"          # System prompt: "cli", "lean", or custom .md filename
 enable_telemetry = true
 enable_update_checks = true       # Daily update check (uv or PyPI); prompts on next launch when a newer release exists

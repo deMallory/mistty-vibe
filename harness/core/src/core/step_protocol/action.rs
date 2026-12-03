@@ -9,6 +9,7 @@ use crate::core::hooks::HookCall;
 use crate::core::tools::external::{
     ExternalTool, ExternalToolCall, ProvidedToolCall, RuntimeBuiltinToolCall,
 };
+use crate::core::wire::content::ContentBlock;
 use crate::core::wire::message::Message;
 use crate::core::wire::user_message::OutputType;
 
@@ -104,6 +105,10 @@ pub(crate) enum Action {
         tool_id: String,
         display_name: String,
         input: Value,
+        /// Why a person is being asked, when a pre-tool hook asked for one.
+        /// Earlier actions do not record it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hook_reason: Option<Vec<ContentBlock>>,
     },
     #[serde(rename = "llm_call")]
     Completion {
@@ -181,6 +186,7 @@ impl Action {
         grant_key: &GrantKey,
         call: &ExternalToolCall,
         display_name: String,
+        hook_reason: Option<Vec<ContentBlock>>,
     ) -> Self {
         Self::Approval {
             effect_id,
@@ -190,6 +196,7 @@ impl Action {
             tool_id: call.hook_tool_key().qualified_name,
             display_name,
             input: PublicArguments::from_call(call).to_value(),
+            hook_reason,
         }
     }
 

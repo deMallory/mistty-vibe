@@ -121,7 +121,7 @@ fn confirmation_removes_a_pending_legacy_indicator_and_bell() {
         notifier
             .take_title(ProgramState::Blocked(BlockedKind::Permission))
             .as_deref(),
-        Some("Vibe - Action Required")
+        Some("MISTTy - Action Required")
     );
     let mut filter = reply("7501;?", key('\\', KeyModifiers::ALT));
     notifier
@@ -130,12 +130,12 @@ fn confirmation_removes_a_pending_legacy_indicator_and_bell() {
     assert!(!notifier.take_bell());
     assert_eq!(
         notifier.take_title(ProgramState::Working).as_deref(),
-        Some("Vibe")
+        Some("MISTTy")
     );
     notifier.configure(true, false);
     assert_eq!(
         notifier.take_title(ProgramState::Working).as_deref(),
-        Some("Vibe")
+        Some("MISTTy")
     );
 }
 
@@ -152,11 +152,11 @@ fn disabling_reports_restores_legacy_notifications() {
     notifier.notify(NotificationContext::Complete, vibe_rs::clock::now());
     assert_eq!(
         notifier.title(ProgramState::Working),
-        "Vibe - Task Complete"
+        "MISTTy - Task Complete"
     );
     assert!(notifier.take_bell());
     notifier.configure(true, true);
     notifier.enable_program_reports(false);
     notifier.clear_outcome();
-    assert_eq!(notifier.title(ProgramState::Working), ">> Vibe");
+    assert_eq!(notifier.title(ProgramState::Working), ">> MISTTy");
 }

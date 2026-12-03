@@ -1,0 +1,9 @@
+{
+  "call": "denial",
+  "args": {
+    "text": "all good\n"
+  },
+  "expect": {
+    "result": null
+  }
+}

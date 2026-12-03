@@ -82,6 +82,9 @@ pub(super) fn apply_command(app: &mut App, client: &Arc<Client>, command: Comman
             artifacts,
         } => crate::artifacts::apply_list(app, &session_id, artifacts),
         CommandEvent::TaskOutput(page) => crate::tasks_panel::follow::apply(app, client, *page),
+        CommandEvent::WorkflowControl { ok, text } => {
+            crate::workflow_dock::settle_control(app, &id, ok, text)
+        }
         CommandEvent::UntrustedConfig(warning) => {
             if let Some(text) = warning {
                 local::add_warning(&mut app.view.transcript, &id, &text);
@@ -117,6 +120,7 @@ pub(super) fn apply_command(app: &mut App, client: &Arc<Client>, command: Comman
             local::settle_compact_status(&mut app.view.transcript, &status_id, Some(&error));
         }
         CommandEvent::RetryStarted => {}
+        CommandEvent::ToolsHub(outcome) => crate::tools_hub::apply(app, outcome),
         CommandEvent::RetryFailed { error } => {
             // No turn/completed will arrive; clear the busy state.
             app.set_status(Status::Ready);

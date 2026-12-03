@@ -95,6 +95,12 @@ impl<'a> ToolContext<'a> {
         }
     }
 
+    /// The grant key a hook-forced ask waits on, derived even when the policy
+    /// would allow the call without one.
+    pub(crate) fn grant_key(&self, call: &ExternalToolCall) -> GrantKey {
+        GrantKey::derive_optional(self.permission_policy, call)
+    }
+
     pub(crate) fn with_program_context<R>(&self, apply: impl FnOnce(ProgramContext<'_>) -> R) -> R {
         let resolve_operation = |name: &str, arguments: Value| {
             let tool = self.tools.resolve_program_call(name, arguments)?;
@@ -109,6 +115,7 @@ impl<'a> ToolContext<'a> {
             self.effective_call(original, arguments)
         };
         let admit = |call: &ExternalToolCall| self.admit(call);
+        let grant_key = |call: &ExternalToolCall| self.grant_key(call);
         apply(ProgramContext::new(
             self.tools.program_descriptors(),
             self.tools.programmatic_settings(),
@@ -118,6 +125,7 @@ impl<'a> ToolContext<'a> {
             &post_hook_binding_ids,
             &effective_call,
             &admit,
+            &grant_key,
         ))
     }
 }

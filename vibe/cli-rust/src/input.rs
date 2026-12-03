@@ -122,6 +122,18 @@ fn is_todo_key(key: &KeyEvent) -> bool {
         && key.code == KeyCode::Char('\\')
 }
 
+/// Ctrl+P toggles the command palette.
+fn is_ctrl_p(key: &KeyEvent) -> bool {
+    key.modifiers.contains(KeyModifiers::CONTROL)
+        && !key.modifiers.contains(KeyModifiers::SHIFT)
+        && key.code == KeyCode::Char('p')
+}
+
+/// Alt+G opens the statusline menu: ALT only, no CTRL, no SHIFT.
+fn is_alt_g(key: &KeyEvent) -> bool {
+    key.modifiers == KeyModifiers::ALT && key.code == KeyCode::Char('g')
+}
+
 /// Ctrl+X moves from the prompt to the rail.
 fn enters_rail(app: &App, key: &KeyEvent) -> bool {
     crate::rail::is_toggle_key(key) && composer_reachable(app)
@@ -129,6 +141,29 @@ fn enters_rail(app: &App, key: &KeyEvent) -> bool {
 
 /// Handle application-level bindings before a modal consumes local keys.
 pub fn handle_priority_key(app: &mut App, client: &Arc<Client>, key: KeyEvent) -> Option<bool> {
+    // The info modal sits above the statusline menu, so it owns the key first:
+    // any key closes it, and nothing runs beneath it.
+    if app.info_modal.open {
+        crate::info_modal::close(app);
+        return Some(false);
+    }
+    // The statusline menu owns every key while it is open: `i` closes it and
+    // opens the info modal, any other key closes it, nothing runs beneath it.
+    if app.status_menu.open {
+        if key.code == KeyCode::Char('i') && key.modifiers.is_empty() {
+            crate::status_menu::close(app);
+            crate::info_modal::open(app);
+        } else {
+            crate::status_menu::close(app);
+        }
+        return Some(false);
+    }
+    // Alt+G opens the statusline menu where the composer owns keys; while the
+    // menu is open the swallow above closes it on any key, Alt+G included.
+    if is_alt_g(&key) && composer_owns_key(app) && app.queue.selected.is_none() {
+        crate::status_menu::open(app);
+        return Some(false);
+    }
     // Where Tab moves through something, Shift+Tab moves back through it instead;
     // the Sessions page takes Shift+Tab itself.
     if key.code == KeyCode::BackTab
@@ -180,6 +215,18 @@ pub fn handle_priority_key(app: &mut App, client: &Arc<Client>, key: KeyEvent) -
     if is_ctrl_backslash(&key) {
         debug_console::toggle(app, client);
         return Some(false);
+    }
+    // Ctrl+P opens the palette where the composer owns keys, and closes it.
+    // Not over a queued-prompt selection: Enter would save the command as the prompt.
+    if is_ctrl_p(&key) {
+        if app.command_palette.open {
+            crate::command_palette::close(app);
+            return Some(false);
+        }
+        if composer_owns_key(app) && app.queue.selected.is_none() {
+            crate::command_palette::open(app);
+            return Some(false);
+        }
     }
     if crate::tmux_hint::handle_key(app, &key) {
         return Some(false);
@@ -233,6 +280,9 @@ pub fn handle_key(
         };
     let exit = handle_key_inner(app, client, config_tx, key);
     crate::composer_history::finish(&mut app.chat_input, before);
+    // An `@kind:` popup that just opened is owed one re-read of the server's
+    // lists, so a session saved since startup shows under `@session:`.
+    completion_manager::refresh_input_resources(app, client);
     exit
 }
 
@@ -412,6 +462,10 @@ fn handle_key_inner(
             }
             completion_manager::input_changed(app);
         } else {
+            // Right at the end of the input accepts the history ghost text.
+            if matches!(action, chat_input::Action::CursorRight) && accept_ghost(app) {
+                return false;
+            }
             chat_input::apply(
                 &action,
                 &mut app.chat_input.input,
@@ -454,6 +508,8 @@ fn handle_key_inner(
         KeyCode::Esc => handle_escape(app, client),
         // Ctrl+O toggles every tool group and result body.
         KeyCode::Char('o') if ctrl => app.toggle_tools(),
+        // Ctrl+L cycles the last clicked result through collapsed, preview, full.
+        KeyCode::Char('l') if ctrl => app.cycle_fold_target(),
         KeyCode::Up if shift => scroll_chat(app, true, KEY_SCROLL_STEP),
         KeyCode::Down if shift => scroll_chat(app, false, KEY_SCROLL_STEP),
         KeyCode::Up if completion_manager::is_open(app) => completion_manager::navigate(app, false),
@@ -492,7 +548,13 @@ fn handle_key_inner(
                 completion_manager::refresh(app);
             }
         }
-        KeyCode::Tab => completion_manager::tab(app),
+        KeyCode::Tab => {
+            if completion_manager::is_open(app) {
+                completion_manager::tab(app);
+            } else {
+                accept_ghost(app);
+            }
+        }
         // A file (`@`) or skill (`/`) mention completion accepts on Enter without submitting.
         KeyCode::Enter
             if completion_manager::active_is_mention(app) && completion_manager::accept(app) => {}
@@ -802,6 +864,23 @@ pub(crate) fn reset_history_state(app: &mut App) {
     app.chat_input.recall_draft = None;
     app.chat_input.cursor_pos_after_load = None;
     app.chat_input.cursor_moved_since_load = false;
+}
+
+/// Accept the history ghost text: append the rest of the newest entry that
+/// starts with the typed text and move the caret to the end.
+fn accept_ghost(app: &mut App) -> bool {
+    let input = app.chat_input.input.clone();
+    let caret = app.chat_input.cursor;
+    let Some(rest) = app.chat_input.history.ghost(&input, caret) else {
+        return false;
+    };
+    let rest = rest.to_owned();
+    app.chat_input.input.push_str(&rest);
+    app.chat_input.cursor = app.chat_input.input.len();
+    app.chat_input.anchor = None;
+    reset_history_state(app);
+    completion_manager::input_changed(app);
+    true
 }
 
 /// Insert a bracketed paste at the cursor as one edit, normalizing CRs; a later

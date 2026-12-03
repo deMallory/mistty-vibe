@@ -14,5 +14,5 @@ handshake["account/read"]["account"]["budget"] = {
 }
 
 timeline: Timeline = [take_snapshot()]
-screen_contains = ("usage ██████ 100% · ctx",)
+screen_contains = ("usage ██████ 100%", "ctx        0/600k")
 screen_excludes = ("paused", "PAYG")

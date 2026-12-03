@@ -1,0 +1,18 @@
+{
+  "state": "work-plan-tests",
+  "event": {
+    "session_id": "s1",
+    "cwd": "/repo",
+    "parent_session_id": "p1",
+    "hook_event_name": "pre_tool",
+    "tool_name": "file_system.write_file",
+    "tool_input": {
+      "file_path": "src/app.py",
+      "content": "x"
+    }
+  },
+  "expect": {
+    "exit_code": 0,
+    "reply": null
+  }
+}

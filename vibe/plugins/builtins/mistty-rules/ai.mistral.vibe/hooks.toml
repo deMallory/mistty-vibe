@@ -1,0 +1,17 @@
+# The rules that match the step ride it as turn context: prompt rules and
+# the once-per-session always-on block on pre_agent, a touched file's rules
+# once per path per session on post_tool. No vector channel, no MCP server.
+
+[[hooks]]
+name = "rules-prompt"
+type = "pre_agent"
+match = "main"
+timeout = 10
+command = "python3 \"${PLUGIN_ROOT}/hooks/rules_prompt.py\""
+
+[[hooks]]
+name = "rules-file"
+type = "post_tool"
+match = "re:read_file|write_file|edit"
+timeout = 10
+command = "python3 \"${PLUGIN_ROOT}/hooks/rules_file.py\""

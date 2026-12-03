@@ -778,6 +778,7 @@ class TestMCPStdioCwd:
             env=None,
             cwd="/tmp/myproject",
             startup_timeout_sec=srv.startup_timeout_sec,
+            server="local",
         )
 
 
@@ -902,3 +903,83 @@ class TestMCPDisableFiltering:
             config_getter=lambda: config, mcp_registry=registry, connector_registry=None
         )
         assert "demo_tool_a" in tm.available_tools
+
+
+def test_build_stdio_params_expands_env_references(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from vibe.core.tools.mcp.tools import build_stdio_params
+
+    monkeypatch.setenv("MISTTY_FAKE_TOKEN", "fake-value-123")
+    params = build_stdio_params(
+        ["srv"],
+        env={
+            "TOKEN": "$MISTTY_FAKE_TOKEN",
+            "BRACED": "${MISTTY_FAKE_TOKEN}",
+            "PLAIN": "costs $5, $$ stays",
+        },
+        server="fake",
+    )
+
+    assert params.env == {
+        "TOKEN": "fake-value-123",
+        "BRACED": "fake-value-123",
+        "PLAIN": "costs $5, $$ stays",
+    }
+
+
+def test_build_stdio_params_raises_on_unset_env_reference(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from vibe.core.tools.mcp.tools import build_stdio_params
+
+    monkeypatch.delenv("MISTTY_UNSET_FAKE", raising=False)
+    # The server does not start; the error names server, env key and variable.
+    with pytest.raises(
+        ValueError,
+        match=r'MCP server "fake" env key "TOKEN" references unset or empty variable "MISTTY_UNSET_FAKE"',
+    ):
+        build_stdio_params(["srv"], env={"TOKEN": "$MISTTY_UNSET_FAKE"}, server="fake")
+
+
+@pytest.mark.asyncio
+async def test_discover_stdio_fails_only_the_server_with_an_unset_reference(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # One stdio server whose env references an unset variable must not stop
+    # the other server from starting: the good one's tools load, the bad one
+    # is reported failed.
+    monkeypatch.delenv("MISTTY_UNSET_FAKE", raising=False)
+    monkeypatch.setenv("MISTTY_FAKE_TOKEN", "fake-value-123")
+    registry = MCPRegistry()
+    bad = MCPStdio(
+        name="bad",
+        transport="stdio",
+        command="python -m bad",
+        env={"TOKEN": "$MISTTY_UNSET_FAKE"},
+    )
+    good = MCPStdio(
+        name="good",
+        transport="stdio",
+        command="python -m good",
+        env={"TOKEN": "$MISTTY_FAKE_TOKEN"},
+    )
+    remote = RemoteTool(name="run", description="Run it")
+
+    async def fake_list_tools_stdio(command, **kwargs):
+        from vibe.core.tools.mcp.tools import build_stdio_params
+
+        build_stdio_params(
+            command, env=kwargs.get("env"), server=kwargs.get("server", "")
+        )
+        return [remote]
+
+    with patch(
+        "vibe.core.tools.mcp.registry.list_tools_stdio",
+        side_effect=fake_list_tools_stdio,
+    ):
+        tools = await registry.get_tools_async([bad, good])
+
+    assert "good_run" in tools
+    assert "bad" in registry._failed
+    assert "good" not in registry._failed

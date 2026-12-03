@@ -14,6 +14,10 @@ benchmark = []
 extension-module = ["python-binding", "pyo3/extension-module"]
 node-binding = ["dep:napi", "dep:napi-derive"]
 python-binding = ["dep:pyo3"]
+# Tests that load fixture files upstream does not publish (the frozen V1
+# checkpoint fixtures and the shared tool schema fixture). Off by default so
+# `cargo test` compiles and the gated tests skip until the fixtures return.
+upstream-fixtures = []
 
 [[bin]]
 name = "benchmark-engine"

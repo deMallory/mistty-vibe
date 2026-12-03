@@ -25,4 +25,4 @@ handshake = {
 }
 
 timeline: Timeline = ["/rename Renamed session\r", "/clear\r", take_snapshot()]
-expected_titles = ("Vibe", "Renamed session", "Vibe")
+expected_titles = ("MISTTy", "Renamed session", "MISTTy")

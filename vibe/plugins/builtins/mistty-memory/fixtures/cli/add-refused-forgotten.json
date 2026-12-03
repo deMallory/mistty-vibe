@@ -1,0 +1,9 @@
+{
+  "target": "cli",
+  "input": [ "--cwd", "@REPO@", "add", "--type", "rule", "--subject", "no-full-suite", "--statement", "run only the targeted tests for each change, never the whole suite, because a complete pass takes ten minutes on this machine and blocks every next step of the batch while nobody reads its output" ],
+  "stage": { "mistty-hub/memory/@REPO_HASH@/records.jsonl": "@state/record-forgotten.jsonl" },
+  "expect": {
+    "exit_code": 1,
+    "stdout": "refused: rule/repo/no-full-suite was forgotten\n"
+  }
+}

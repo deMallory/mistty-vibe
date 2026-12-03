@@ -98,6 +98,7 @@ pub(crate) struct Step {
     pub state: HarnessState,
     pub effect: Option<Action>,
     pub effects: Vec<Action>,
+    pub observations: Vec<Observation>,
     pub accepted_tool_result: Option<AcceptedToolResult>,
 }
 
@@ -130,6 +131,7 @@ pub(crate) fn advance(mut state: HarnessState, command: HarnessCommand) -> Resul
             };
         }
     }
+    let observations = transition.observations.clone();
     let accepted_tool_result =
         transition
             .observations
@@ -155,6 +157,7 @@ pub(crate) fn advance(mut state: HarnessState, command: HarnessCommand) -> Resul
         state,
         effect,
         effects,
+        observations,
         accepted_tool_result,
     })
 }
@@ -285,6 +288,8 @@ pub(crate) fn config() -> HarnessConfig {
                 max_iterations: Some(8),
                 max_identical_tool_failures: None,
                 output_limit_recovery: Default::default(),
+                provider_retry: None,
+                reasoning_guard: None,
             },
             context: ContextSettings {
                 compaction: CompactionPolicy::Disabled,
@@ -438,6 +443,8 @@ pub(crate) fn awaiting_action_id(state: &HarnessState) -> String {
                 ToolExecutionState::Completed { .. } => None,
             })
             .unwrap_or_else(|| panic!("expected a pending action in {batch:?}")),
+        // ADR 0033: a held turn owns no action to await.
+        ActivePhase::Held => panic!("expected a pending action, got the talk hold"),
     }
 }
 

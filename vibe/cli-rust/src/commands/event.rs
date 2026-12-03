@@ -70,6 +70,9 @@ pub enum CommandEvent {
     },
     /// A page of the output the background tasks window shows.
     TaskOutput(Box<crate::tasks_panel::Page>),
+    /// One `workflows/control` answer: the dock's notice line, plus the ✓ or
+    /// ✕ transcript row that records the same outcome.
+    WorkflowControl { ok: bool, text: String },
     /// The untrusted-config read answered; the warning body, or `None` when the
     /// folders are all acknowledged.
     UntrustedConfig(Option<String>),
@@ -97,6 +100,8 @@ pub enum CommandEvent {
     RetryFailed {
         error: String,
     },
+    /// The `/tools` hub's module read.
+    ToolsHub(Result<Vec<crate::tools_hub::Module>, String>),
 }
 
 /// Claim a slot for one background command; the app stays busy until its event lands.

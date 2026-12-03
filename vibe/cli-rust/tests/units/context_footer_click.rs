@@ -7,30 +7,31 @@ use vibe_rs::app::{App, Status};
 use vibe_rs::telemetry::{self, event, TelemetryEvent};
 use vibe_rs::ui::bottom_bar;
 
-use crate::support::{bottom_bar_row, click, column, mouse, send_mouse, stub};
+use crate::support::{bottom_bar_rows, click, column, mouse, send_mouse, stub};
 use crossterm::event::{MouseButton, MouseEventKind};
 
 const WIDTH: u16 = 120;
 
-/// The footer of a ready session painted at row 0, and the column the context gauge starts at.
-fn footer() -> (App, u16) {
+/// The bar of a ready session, the context row's y, and the column the gauge starts at.
+fn footer() -> (App, u16, u16) {
     let mut app = App::default();
     app.set_status(Status::Ready);
     app.session.cwd = Some("/tmp/project".into());
     app.session.tokens = (12_500, 600_000);
-    let row = bottom_bar_row(&mut app, WIDTH);
-    let start = column(&row, "ctx ");
-    (app, start)
+    let rows = bottom_bar_rows(&mut app, WIDTH);
+    let y = rows.len() as u16 - 1;
+    let start = column(&rows[usize::from(y)], "ctx ");
+    (app, start, y)
 }
 
 #[tokio::test]
 async fn a_plain_click_on_the_counter_opens_the_context_app_and_records_the_footer_entry() {
-    let (mut app, start) = footer();
+    let (mut app, start, y) = footer();
     app.session.session_id = Some("session-1".into());
     let (tx, mut rx) = mpsc::channel(telemetry::TELEMETRY_CHANNEL_CAP);
     app.telemetry_tx = Some(tx);
 
-    click(&mut app, start + 3, 0);
+    click(&mut app, start + 3, y);
 
     assert!(app.context_app.open);
     let events: Vec<TelemetryEvent> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
@@ -42,51 +43,51 @@ async fn a_plain_click_on_the_counter_opens_the_context_app_and_records_the_foot
 
 #[tokio::test]
 async fn the_counter_stays_clickable_while_a_turn_generates() {
-    let (mut app, start) = footer();
+    let (mut app, start, y) = footer();
     app.set_status(Status::Generating {
         since: vibe_rs::clock::now(),
     });
-    click(&mut app, start + 3, 0);
+    click(&mut app, start + 3, y);
     assert!(app.context_app.open);
 }
 
 #[tokio::test]
 async fn a_drag_over_the_counter_does_not_open_the_app() {
-    let (mut app, start) = footer();
+    let (mut app, start, y) = footer();
     send_mouse(
         &mut app,
-        mouse(MouseEventKind::Down(MouseButton::Left), start, 0),
+        mouse(MouseEventKind::Down(MouseButton::Left), start, y),
     );
     send_mouse(
         &mut app,
-        mouse(MouseEventKind::Drag(MouseButton::Left), start + 5, 0),
+        mouse(MouseEventKind::Drag(MouseButton::Left), start + 5, y),
     );
     send_mouse(
         &mut app,
-        mouse(MouseEventKind::Up(MouseButton::Left), start + 5, 0),
+        mouse(MouseEventKind::Up(MouseButton::Left), start + 5, y),
     );
     assert!(!app.context_app.open);
 }
 
 #[tokio::test]
 async fn a_click_on_the_cwd_does_not_open_the_context_app() {
-    let (mut app, counter) = footer();
-    assert!(bottom_bar::tokens_at(&app, (counter + 1, 0)));
-    assert!(!bottom_bar::tokens_at(&app, (counter - 1, 0)));
+    let (mut app, counter, y) = footer();
+    assert!(bottom_bar::tokens_at(&app, (counter + 1, y)));
+    assert!(!bottom_bar::tokens_at(&app, (counter + 1, 0)), "the session row is not the gauge");
     click(&mut app, 1, 0);
     assert!(!app.context_app.open);
 }
 
 #[tokio::test]
 async fn the_counter_stays_clickable_over_an_open_rail_window() {
-    let (mut app, start) = footer();
+    let (mut app, start, y) = footer();
     app.session.background_tasks = vec![serde_json::from_value(serde_json::json!({
         "processId": "p", "command": "watch", "status": "running",
     }))
     .unwrap()];
     vibe_rs::rail::open(&mut app, &stub(), vibe_rs::rail::Item::Tasks);
-    assert!(bottom_bar::tokens_at(&app, (start + 3, 0)));
+    assert!(bottom_bar::tokens_at(&app, (start + 3, y)));
 
-    click(&mut app, start + 3, 0);
+    click(&mut app, start + 3, y);
     assert!(app.context_app.open);
 }

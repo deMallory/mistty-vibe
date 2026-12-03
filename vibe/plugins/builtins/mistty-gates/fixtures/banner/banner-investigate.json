@@ -1,0 +1,17 @@
+{
+  "state": "investigate",
+  "event": {
+    "session_id": "s1",
+    "cwd": "/repo",
+    "parent_session_id": null,
+    "hook_event_name": "pre_agent"
+  },
+  "expect": {
+    "exit_code": 0,
+    "reply": {
+      "hook_specific_output": {
+        "additional_context": "Gates (mistty-gates): mode investigate. Refused now: every edit but the plan, until the write gate opens. The user opens it with `mistty-gov approve write`. Never run mistty-gov yourself."
+      }
+    }
+  }
+}

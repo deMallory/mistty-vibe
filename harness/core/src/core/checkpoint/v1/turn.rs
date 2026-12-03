@@ -68,6 +68,15 @@ enum CheckpointTurnStateRepr {
         delivered_steering: u32,
         #[serde(default, skip_serializing_if = "is_false")]
         input_reduced: bool,
+        /// ADR 0033: the user asked to talk and the hold has not opened yet.
+        /// Absent in checkpoints written before the talk, which restore with
+        /// no pending hold.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        hold_requested: bool,
+        /// ADR 0033: the hold is open. Absent in checkpoints written before
+        /// the talk, which restore unheld.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        in_talk: bool,
     },
     Terminal {
         turn_id: String,
@@ -108,6 +117,8 @@ impl CheckpointTurnState {
                     output_type: active.output_type.clone(),
                     delivered_steering: active.delivered_steering,
                     input_reduced: active.input_reduced,
+                    hold_requested: active.hold_requested,
+                    in_talk: active.in_talk,
                 }))
             }
             TurnState::Terminal { turn_id, outcome } => {
@@ -162,6 +173,8 @@ impl CheckpointTurnState {
                 output_type,
                 delivered_steering,
                 input_reduced,
+                hold_requested,
+                in_talk,
             } => {
                 if !matches!(queued, CheckpointQueuedTurn::Empty) {
                     return Err("checkpoint contains pending queued requests; resume with the previous build before upgrading".to_string());
@@ -178,9 +191,14 @@ impl CheckpointTurnState {
                     pending_context: restore_pending_context(pending_context)?,
                     model_input_ready,
                     output_limit_retries,
+                    provider_retry: None,
+                    reasoning_guard: None,
+                    reasoning_trips: 0,
                     output_type,
                     delivered_steering,
                     input_reduced,
+                    hold_requested,
+                    in_talk,
                 }))
             }
             CheckpointTurnStateRepr::Terminal { turn_id, outcome } => {
@@ -393,6 +411,9 @@ enum CheckpointActivePhase {
     AwaitingHook {
         pending: CheckpointPendingLifecycleHook,
     },
+    /// ADR 0033: the hold at the tool boundary. The Core waits for the
+    /// user, so the checkpoint carries nothing but the phase itself.
+    Held,
 }
 
 impl CheckpointActivePhase {
@@ -424,6 +445,7 @@ impl CheckpointActivePhase {
             ActivePhase::AwaitingHook { pending } => Ok(Self::AwaitingHook {
                 pending: CheckpointPendingLifecycleHook::capture(pending, turn_id)?,
             }),
+            ActivePhase::Held => Ok(Self::Held),
         }
     }
 
@@ -455,6 +477,7 @@ impl CheckpointActivePhase {
             Self::AwaitingHook { pending } => Ok(ActivePhase::AwaitingHook {
                 pending: pending.restore(turn_id)?,
             }),
+            Self::Held => Ok(ActivePhase::Held),
         }
     }
 }

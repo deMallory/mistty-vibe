@@ -1,0 +1,22 @@
+{
+  "call": "wrap_command",
+  "args": {
+    "command": "ls",
+    "cwd": "/repo",
+    "policy": {
+      "enabled": true,
+      "network": "allow",
+      "writable": [
+        "/repo"
+      ]
+    },
+    "platform": "linux"
+  },
+  "expect": {
+    "result": {
+      "command": "ls",
+      "notice": "bwrap is not installed; the command ran unsandboxed",
+      "sandboxed": false
+    }
+  }
+}

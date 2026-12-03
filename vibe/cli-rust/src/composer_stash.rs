@@ -48,6 +48,22 @@ pub fn toggle(app: &mut App) {
     }
 }
 
+/// Set the current draft aside when a picker replaces the composer, without
+/// touching an existing stash; the next submit gives it back.
+pub fn park(app: &mut App) {
+    let input = &mut app.chat_input;
+    if input.stash.is_some()
+        || input.mode == crate::input_modes::InputMode::Slash
+        || input.full_text().trim().is_empty()
+    {
+        return;
+    }
+    input.stash = Some(Stash {
+        draft: Snapshot::capture(input),
+        edit_history: std::mem::take(&mut input.edit_history),
+    });
+}
+
 /// Give the stashed draft back once a submit has emptied the composer.
 pub fn pop_after_submit(app: &mut App) {
     if !app.chat_input.full_text().is_empty() {

@@ -142,6 +142,7 @@ pub(crate) fn finish_summary_request(
                     state.estimate_correction,
                 ),
                 error,
+                None,
             )?;
             (Outcome::quiet(), resolution)
         }
@@ -174,7 +175,8 @@ fn refit_refused_summary_request(
     let tools = state.compiled.resolved_tools().top_level_tools();
     let inputs = compaction_inputs(settings, tools, state.estimate_correction);
     let Some(limits) = CompactionLimits::from_settings(&settings.context) else {
-        let resolution = fail_compaction_or_fall_back(&mut state.context, pending, inputs, error)?;
+        let resolution =
+            fail_compaction_or_fall_back(&mut state.context, pending, inputs, error, None)?;
         return Ok((Outcome::quiet(), resolution));
     };
     let refused_estimate = pending

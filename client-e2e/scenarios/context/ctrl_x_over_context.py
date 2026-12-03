@@ -19,7 +19,7 @@ request_methods = {"session/context/read"}
 _ROW = 40
 _WIDTH = 120
 _GAUGE = "ctx █▎     42.3k/200k"
-_CLICK_X = _WIDTH - len(_GAUGE) + 2
+_CLICK_X = 2  # the bar's context row paints the gauge on the left
 _CLICK_CTX = f"\x1b[<0;{_CLICK_X};{_ROW}M\x1b[<0;{_CLICK_X};{_ROW}m"
 _CTRL_X = "\x18"
 

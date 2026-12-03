@@ -220,8 +220,13 @@ async fn initialize(client: &Arc<Client>) -> Result<()> {
         },
         capabilities: ClientCapabilities {
             callback_kinds: CALLBACK_KINDS.iter().map(|k| (*k).into()).collect(),
+            // -p runs answer the session tools too when the
+            // client-only setting is on.
+            session_peers: crate::server::session_peers::advertised(),
             ..Default::default()
         },
+        // the launch claim, presented once; absent means no claim.
+        launch_secret: client.launch_secret(),
     };
     let value = serde_json::to_value(&init)?;
     client

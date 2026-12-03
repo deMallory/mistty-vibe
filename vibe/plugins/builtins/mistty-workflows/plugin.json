@@ -1,0 +1,15 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mistty-workflows",
+  "version": "0.1.0",
+  "description": "Runs Starlark workflow scripts as supervised child sessions.",
+  "author": {
+    "name": "deMallory"
+  },
+  "extensions": {
+    "ai.mistral.vibe": {
+      "schemaVersion": 1,
+      "toolNamespace": "mistty_workflows"
+    }
+  }
+}

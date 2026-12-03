@@ -1,0 +1,17 @@
+# Shell calls only, in root sessions and subagents alike.
+[[hooks]]
+name = "sandbox-wrap"
+type = "pre_tool"
+match = "re:bash|process_start"
+timeout = 10
+description = "Wraps the shell command in sandbox-exec or bwrap when the sandbox is on"
+command = "python3 \"${PLUGIN_ROOT}/hooks/wrap.py\""
+
+# Reads the output of a wrapped command for a refused write or host.
+[[hooks]]
+name = "sandbox-hint"
+type = "post_tool"
+match = "re:bash|process_start"
+timeout = 10
+description = "Tells the model which path or host the sandbox refused and who can allow it"
+command = "python3 \"${PLUGIN_ROOT}/hooks/hint.py\""

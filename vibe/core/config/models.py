@@ -138,6 +138,46 @@ class SessionLoggingConfig(BaseSettings):
         return str(Path(v).expanduser().resolve())
 
 
+class SessionPeersConfig(BaseSettings):
+    """The client's session-peer capability : the Rust TUI reads
+    ``enabled`` to decide whether to advertise ``capabilities.sessionPeers``
+    at ``initialize``. Off by default; the server only stores it.
+    """
+
+    model_config = SettingsConfigDict(extra="ignore")
+
+    enabled: bool = False
+
+
+class OutputRetentionConfig(BaseSettings):
+    """The in-memory retention caps for large tool outputs
+   , ported from the 2.x ``[output_retention]`` table.
+
+    An entry whose text passes ``retained_output_chars`` keeps only a
+    ``retained_head_chars`` + ``retained_tail_chars`` slice in the app
+    server's memory, joined by an omission marker; the full text stays in the
+    session store. The defaults reproduce the 2.x caps.
+    """
+
+    model_config = SettingsConfigDict(extra="ignore")
+
+    retained_output_chars: int = Field(default=100_000, ge=1)
+    retained_head_chars: int = Field(default=65_536, ge=1)
+    retained_tail_chars: int = Field(default=32_768, ge=1)
+
+    @model_validator(mode="after")
+    def _head_and_tail_fit(self) -> OutputRetentionConfig:
+        if (
+            self.retained_head_chars + self.retained_tail_chars
+            > self.retained_output_chars
+        ):
+            raise ValueError(
+                "retained_head_chars plus retained_tail_chars must be at most "
+                "retained_output_chars"
+            )
+        return self
+
+
 # Mistral's internal AI gateway, an OpenAI-compatible proxy whose vision models
 # take images in a tool message.
 _TOOL_RESULT_IMAGE_HOSTS = frozenset({"internal-ai-gateway.mistralai.com"})
@@ -329,6 +369,9 @@ _LEGACY_STATIC_AUTH_KEYS = (
 )
 _ENV_VAR_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _HEADER_NAME_PATTERN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+_MCP_ENV_REF = re.compile(
+    rf"\$(?:{{({_ENV_VAR_PATTERN.pattern})}}|({_ENV_VAR_PATTERN.pattern}))"
+)
 
 
 class MCPStaticAuth(BaseModel):
@@ -504,13 +547,64 @@ class MCPStreamableHttp(_MCPBase, _MCPHttpFields):
     _promote_legacy_auth = model_validator(mode="before")(_promote_legacy_auth)
 
 
+def _mcp_env_name(match: re.Match[str]) -> str:
+    return match.group(1) or match.group(2)
+
+
+def unresolved_mcp_stdio_env_var(value: str, environ: Mapping[str, str]) -> str | None:
+    """Return the first `$NAME` or `${NAME}` whose value is missing or empty."""
+    if "$" not in value:
+        return None
+    seen: set[str] = set()
+    for match in _MCP_ENV_REF.finditer(value):
+        name = _mcp_env_name(match)
+        if name in seen:
+            continue
+        seen.add(name)
+        resolved = environ.get(name)
+        if resolved is None or resolved == "":
+            return name
+    return None
+
+
+def mcp_stdio_env_error(server: str, key: str, variable: str) -> str:
+    where = f'MCP server "{server}" ' if server else ""
+    return f'{where}env key "{key}" references unset or empty variable "{variable}"'
+
+
+def expand_mcp_stdio_env_value(value: str, environ: Mapping[str, str]) -> str:
+    """Expand `$NAME` and `${NAME}` from `environ`. Other text stays literal."""
+    if "$" not in value:
+        return value
+    return _MCP_ENV_REF.sub(lambda match: environ[_mcp_env_name(match)], value)
+
+
+def expand_mcp_stdio_env_mapping(
+    env: Mapping[str, str], *, server: str, environ: Mapping[str, str] | None = None
+) -> dict[str, str]:
+    """Return child env values. Raises when a referenced variable is missing."""
+    source = os.environ if environ is None else environ
+    expanded: dict[str, str] = {}
+    for key, value in env.items():
+        missing = unresolved_mcp_stdio_env_var(value, source)
+        if missing is not None:
+            raise ValueError(mcp_stdio_env_error(server, key, missing))
+        expanded[key] = expand_mcp_stdio_env_value(value, source)
+    return expanded
+
+
 class MCPStdio(_MCPBase):
     transport: Literal["stdio"]
     command: str | list[str]
     args: list[str] = Field(default_factory=list)
     env: dict[str, str] = Field(
         default_factory=dict,
-        description="Environment variables to set for the MCP server process.",
+        description=(
+            "Environment variables for the MCP server process. "
+            "A value may reference the process environment as $NAME or ${NAME}. "
+            "The reference is kept in config and expanded when the process starts. "
+            "An unset or empty variable fails that server's start, not the config load."
+        ),
     )
     cwd: str | None = Field(
         default=None, description="Working directory for the MCP server process."

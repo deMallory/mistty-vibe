@@ -20,6 +20,9 @@ pub fn handle_window_key(app: &mut App, client: &Arc<Client>, key: KeyEvent) {
     if window(app) == Some(Item::Tasks) && crate::tasks_panel::handle_key(app, client, key) {
         return;
     }
+    if window(app) == Some(Item::Workflows) && crate::workflow_dock::handle_key(app, client, key) {
+        return;
+    }
     if key.code == KeyCode::Esc {
         close_text(app);
         return;
@@ -97,6 +100,7 @@ pub fn scroll_to(app: &mut App, top: usize) {
 fn close_text(app: &mut App) {
     app.rail.window = None;
     app.tasks_panel.close_output();
+    app.workflows.overlay = false;
     crate::selection::clear_region(app, crate::selection::RegionId::RailWindow);
 }
 
@@ -118,7 +122,7 @@ pub(super) fn close(app: &mut App, item: Item) -> bool {
     app.rail.letters = false;
     match item {
         Item::Loops => crate::loops::close(app),
-        Item::Tasks | Item::Prs | Item::Goal | Item::Plan => close_text(app),
+        Item::Tasks | Item::Workflows | Item::Prs | Item::Goal | Item::Plan => close_text(app),
         Item::Agents if app.subagents.viewed_subagent_id.is_none() => {
             crate::subagents::leave_list(app)
         }

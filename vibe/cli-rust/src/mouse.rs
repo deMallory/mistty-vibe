@@ -82,6 +82,10 @@ pub enum MouseTarget {
     ReleaseNotes,
     Trust,
     BottomBar,
+    /// The statusline menu's `i open` hint: a click opens the info modal.
+    StatusMenuInfo,
+    /// A modal's text area: drag-selectable over rows, copied on release.
+    ModalText,
     Rail,
     TodoSidebar,
     Onboarding,
@@ -341,6 +345,8 @@ fn handle_wheel(app: &mut App, event: MouseEvent) -> bool {
         | MouseTarget::ConnectorAuth
         | MouseTarget::BottomBar
         | MouseTarget::Onboarding
+        | MouseTarget::StatusMenuInfo
+        | MouseTarget::ModalText
         | MouseTarget::OnboardingThemeList
         | MouseTarget::OnboardingPreview
         | MouseTarget::OnboardingLinks

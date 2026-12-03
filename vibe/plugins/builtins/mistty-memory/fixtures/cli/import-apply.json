@@ -1,0 +1,11 @@
+{
+  "target": "cli",
+  "input": [ "--cwd", "@REPO@", "import", "@REPO@/index.md", "--apply" ],
+  "repo_files": {
+    "index.md": "# Made-up index\n\n- [Tables over lists](tables.md) \u2014 answer several items as a table\n- [Short commits](commits.md) - one line, imperative\n- Run the linter on changed paths only.\n  - an indented line is not a record\n```\n- a fenced line is not a record\n```\n- [Tables over lists](tables.md) \u2014 answer several items as a table\n"
+  },
+  "expect": {
+    "exit_code": 0,
+    "stdout": "new        rule/repo/tables-over-lists-6a532951\nnew        rule/repo/short-commits-feb1ce07\nnew        rule/repo/run-the-linter-on-changed-1f06b157\nresighting rule/repo/tables-over-lists-6a532951 (matches rule/repo/tables-over-lists-6a532951)\nimported: 3 new, 1 resighting\n"
+  }
+}

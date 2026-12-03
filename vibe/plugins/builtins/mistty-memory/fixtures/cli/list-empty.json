@@ -1,0 +1,5 @@
+{
+  "target": "cli",
+  "input": [ "--cwd", "@REPO@", "list" ],
+  "expect": { "exit_code": 0, "stdout": "no records\n" }
+}

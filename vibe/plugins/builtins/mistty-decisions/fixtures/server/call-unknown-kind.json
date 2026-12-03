@@ -1,0 +1,20 @@
+{
+  "target": "server",
+  "env": { "PLUGIN_DATA": "/vibe-home/logs/data/root/mistty-decisions" },
+  "input": [
+    { "id": 1, "method": "tools/call", "params": { "name": "decision_log", "arguments": { "kind": "opinion", "summary": "x" } } }
+  ],
+  "expect": {
+    "exit_code": 0,
+    "replies": [
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "content": [ { "type": "text", "text": "The decision was not saved: kind must be irreversible or direction, not 'opinion'." } ],
+          "isError": true
+        }
+      }
+    ]
+  }
+}

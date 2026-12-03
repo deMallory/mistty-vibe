@@ -6,6 +6,7 @@ mod composer;
 mod flow;
 pub mod fold;
 mod gesture;
+pub mod modal;
 mod preview;
 pub mod region;
 mod row_ranges;
@@ -16,6 +17,7 @@ pub use bottom_bar::BottomBarSelection;
 pub use composer::{blur_composer, in_input, offset_at};
 pub use fold::{Fold, Folds};
 pub use gesture::{chained, ClickChain, Granularity};
+pub use modal::ModalSelection;
 pub use preview::copy as copy_preview;
 pub use region::{Region, RegionId, RowSpan, ScrollTarget};
 pub use row_ranges::RowChrome;
@@ -142,8 +144,8 @@ pub fn drag(app: &mut App, at: (u16, u16)) {
                 selection.edge_scroll = edge_scroll;
             }
         }
-        // The bottom bar routes its own drags through `bottom_bar::drag`.
-        Some(Surface::BottomBar) | None => {}
+        // The bottom bar and the modal route their own drags through their modules.
+        Some(Surface::BottomBar) | Some(Surface::ModalText) | None => {}
     }
 }
 
@@ -189,6 +191,8 @@ pub fn release(app: &mut App) -> Release {
         // The bottom bar owns a single-row column range, but rides the shared
         // click chain and release above so multi-click granularity carries over.
         Some(Surface::BottomBar) => bottom_bar::release(app),
+        // A modal's text area owns a multi-row screen range and rides the same way.
+        Some(Surface::ModalText) => modal::release(app),
         None => {
             app.selection.region = None;
             Release::Nothing
@@ -282,6 +286,7 @@ pub fn cancel_drag(app: &mut App) {
     app.selection.dragged = false;
     app.selection.composer_anchor = None;
     app.selection.bottom_bar = None;
+    app.selection.modal = None;
     stop_auto_scroll(app);
 }
 
@@ -296,6 +301,7 @@ pub fn end_drag(app: &mut App) {
 /// Copy a selection whose copy is still armed before a new press replaces it, since its paint never comes.
 pub fn honor_pending_copy(app: &mut App) {
     crate::ui::bottom_bar::honor_pending_copy(app);
+    modal::honor_pending_copy(app);
     let Some(selection) = app.selection.region.as_ref().filter(|sel| sel.pending_copy) else {
         return;
     };

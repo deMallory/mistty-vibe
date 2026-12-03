@@ -13,7 +13,7 @@ handshake = {
 }
 request_methods = METHODS
 
-_PRESS_SHARED = click(27, 20)
+_PRESS_SHARED = click(27, 18)
 _SHIFT_TAB = "\x1b[Z"
 _RIGHT = "\x1b[C"
 _LEFT = "\x1b[D"

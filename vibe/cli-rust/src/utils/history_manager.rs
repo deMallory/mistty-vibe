@@ -104,6 +104,12 @@ impl HistoryManager {
         &self.entries
     }
 
+    /// Ghost text for the current input: the rest of the newest entry that
+    /// starts with it, shown inline after the caret.
+    pub fn ghost(&self, input: &str, caret: usize) -> Option<&str> {
+        ghost_remainder(&self.entries, input, caret)
+    }
+
     /// Flush pending entries via a background read-merge-write; never blocks the UI thread.
     pub fn persist(&self) {
         let persister = self.persister.clone();
@@ -121,4 +127,50 @@ impl HistoryManager {
 /// `$VIBE_HOME/vibehistory`, falling back to `~/.vibe/vibehistory`.
 fn history_file() -> Option<PathBuf> {
     paths::vibe_home().map(|home| home.join("vibehistory"))
+}
+
+/// The rest of the newest entry that starts with the typed `input`, for inline
+/// ghost text. `None` when the caret is not at the end, the input is empty, or
+/// no entry extends it (the input itself being an entry does not count).
+pub fn ghost_remainder<'a>(entries: &'a [String], input: &str, caret: usize) -> Option<&'a str> {
+    if input.is_empty() || caret != input.len() {
+        return None;
+    }
+    entries
+        .iter()
+        .rev()
+        .find(|entry| entry.len() > input.len() && entry.starts_with(input))
+        .map(|entry| &entry[input.len()..])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ghost_remainder;
+
+    fn entries() -> Vec<String> {
+        vec![
+            "fix the login bug".to_owned(),
+            "fix the logout bug".to_owned(),
+            "run the tests".to_owned(),
+        ]
+    }
+
+    #[test]
+    fn the_newest_entry_extending_the_input_wins() {
+        let history = entries();
+        assert_eq!(
+            ghost_remainder(&history, "fix the log", 11),
+            Some("out bug")
+        );
+    }
+
+    #[test]
+    fn no_ghost_without_a_prefix_match_or_a_remainder() {
+        let history = entries();
+        assert_eq!(ghost_remainder(&history, "run the tests", 13), None);
+        assert_eq!(ghost_remainder(&history, "nothing", 7), None);
+        assert_eq!(ghost_remainder(&history, "", 0), None);
+        // Caret not at the end: no ghost.
+        assert_eq!(ghost_remainder(&history, "fix the log", 3), None);
+    }
 }

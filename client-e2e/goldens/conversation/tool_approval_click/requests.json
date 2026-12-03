@@ -25,21 +25,5 @@
    "pendingUserMessages": 1,
    "sessionId": "00000000-0000-4000-8000-000000000001"
   }
- },
- {
-  "method": "callback/result",
-  "params": {
-   "result": {
-    "callbackId": "callback-click",
-    "output": {
-     "decision": {
-      "type": "approve_permanently"
-     },
-     "feedback": null,
-     "type": "approval"
-    }
-   },
-   "sessionId": "00000000-0000-4000-8000-000000000001"
-  }
  }
 ]

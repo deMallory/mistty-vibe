@@ -179,6 +179,9 @@ fn handle_input_event(
                 // These surfaces take no text input and hide the composer; the paste is dropped.
                 Focus::Trust
                 | Focus::Approval
+                | Focus::InfoModal
+                | Focus::StatusMenu
+                | Focus::ToolsHub
                 | Focus::VoiceApp
                 | Focus::BranchApp
                 | Focus::Storage
@@ -202,6 +205,7 @@ fn handle_input_event(
                 Focus::Mcp => crate::mcp::search::paste(app, &text),
                 Focus::SessionsPage => crate::sessions_page::keys::paste(app, &text),
                 Focus::ModelPicker => crate::model_picker::paste_search(app, &text),
+                Focus::CommandPalette => crate::command_palette::paste(app, &text),
                 Focus::Plugins => crate::plugins::paste(app, &text),
                 Focus::TrustedFolders => crate::trusted_folders::paste(app, client, &text),
                 Focus::Hooks => crate::hooks::paste(app, &text),
@@ -308,6 +312,11 @@ pub(crate) fn dispatch_key(
         Focus::LogLevelPicker => input::handle_log_level_key(app, client, key),
         Focus::ThinkingPicker => input::handle_thinking_key(app, client, key),
         Focus::ModePicker => crate::mode_picker::handle_key(app, client, key),
+        Focus::CommandPalette => crate::command_palette::handle_key(app, key),
+        // The statusline menu and the info modal own every key in
+        // `handle_priority_key` before this match, so they never reach here.
+        Focus::InfoModal | Focus::StatusMenu => {}
+        Focus::ToolsHub => crate::tools_hub::handle_key(app, client, key),
         Focus::Loops => crate::loops::handle_key(app, client, key),
         Focus::Goal => crate::goal::handle_key(app, client, key),
         Focus::RailWindow => crate::rail::handle_window_key(app, client, key),

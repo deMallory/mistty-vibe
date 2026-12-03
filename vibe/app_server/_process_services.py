@@ -19,6 +19,7 @@ from typing import Literal
 from vibe.app_server._background_worker import BackgroundWorker
 from vibe.app_server._config_changes import ConfigChanges
 from vibe.app_server._experiments_service import ExperimentsService
+from vibe.app_server._governance_feed import GovernanceReports
 from vibe.app_server._keep_awake import KeepAwake
 from vibe.app_server._left_turns import LeftTurns
 from vibe.app_server._listed_rows import ListedRows
@@ -37,6 +38,7 @@ from vibe.app_server._skill_watch import SharedSkillWatch
 from vibe.app_server._storage_usage import StorageUsageService
 from vibe.app_server._turns_in_flight import answer_for_process, holding_owners
 from vibe.app_server._turns_in_flight_peers import APP_SERVERS, TurnsInFlightPeers
+from vibe.app_server._uncommitted_turn import UncommittedTurns
 from vibe.app_server._vibe_bot import (
     VIBE_BOT_CLIENT_ID_FILE,
     VibeBotLocalSessions,
@@ -120,6 +122,12 @@ class ProcessServices:
     # How the other multiplexed processes reach this one's turns; started by
     # the multiplexed entry point.
     turns_in_flight_peers: TurnsInFlightPeers
+    # The host hooks' governance reports, process-wide: any connection's
+    # governance feed reads them.
+    governance_reports: GovernanceReports
+    # The uncommitted-turn flags, process-wide: any connection's session rows
+    # read them.
+    uncommitted_turns: UncommittedTurns
     startup_timing: StartupTiming | None = None
     # The state changes of this process's sessions, told to the connections
     # that listen for them.
@@ -183,6 +191,8 @@ class ProcessServices:
             account_reads=SharedAccountGateway(HttpAccountGateway()),
             identity=identity,
             skill_catalog=SharedSkillCatalog(),
+            governance_reports=GovernanceReports(),
+            uncommitted_turns=UncommittedTurns(),
         )
 
     async def close(self) -> None:

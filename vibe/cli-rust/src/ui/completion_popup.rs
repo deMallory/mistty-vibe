@@ -2,12 +2,14 @@
 
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders};
 use ratatui::Frame;
 
 use super::{scrollbar, theme};
 use crate::app::App;
 use crate::completion_manager::CompletionEntry;
+use crate::hints::{self, action, key, Hint};
 use crate::utils::text::wrap_hard;
 
 /// Popup viewport height in content rows (a 12-row popup minus borders).
@@ -181,6 +183,20 @@ fn row_styles(selected: bool) -> (Style, Style, Style) {
     )
 }
 
+/// The bottom-border key hints while an argument-value popup is open: the keys
+/// the popup answers.
+fn keys_hint(app: &App) -> Option<Line<'static>> {
+    if !crate::completion_manager::active_is_command_arg(app) {
+        return None;
+    }
+    let hints: &[Hint] = &[hints::NAVIGATE, (key::TAB, action::ACCEPT), hints::CLOSE];
+    let mut spans = vec![Span::raw(" ")];
+    spans.extend(super::hint_line::spans(hints));
+    spans.push(Span::raw(" "));
+    spans.push(Span::styled("─", theme::border_style()));
+    Some(Line::from(spans).right_aligned())
+}
+
 /// Draw the popup into `area` (its full bordered box).
 pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
     if area.width < 8 || area.height < 3 {
@@ -191,9 +207,12 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
     let lines = build_lines(app, area.width);
     let total = lines.len();
 
-    let block = Block::default()
+    let mut block = Block::default()
         .borders(Borders::ALL)
         .border_style(theme::on_bg::border());
+    if let Some(hint) = keys_hint(app) {
+        block = block.title_bottom(hint);
+    }
     let inner = block.inner(area);
     f.render_widget(block, area);
 

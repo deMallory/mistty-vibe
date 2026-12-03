@@ -16,7 +16,8 @@
     "terminalEmulator": "ghostty",
     "title": "Vibe Rust",
     "version": "<client-version>"
-   }
+   },
+   "launchSecret": "<launch-secret>"
   }
  },
  {

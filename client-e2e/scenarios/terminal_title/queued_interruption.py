@@ -13,13 +13,13 @@ from e2e.app_server.events import (
 from e2e.app_server.scenario import Timeline
 
 expected_titles = (
-    "Vibe",
-    ">> Vibe",
-    ">> Vibe",
-    ">> Vibe",
-    ">> Vibe",
-    ">> Vibe",
-    "Vibe",
+    "MISTTy",
+    ">> MISTTy",
+    ">> MISTTy",
+    ">> MISTTy",
+    ">> MISTTy",
+    ">> MISTTy",
+    "MISTTy",
 )
 
 # app_server/_turns.py::_after_turn_terminal pauses after turn/completed.

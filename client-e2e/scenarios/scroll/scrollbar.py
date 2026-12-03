@@ -37,5 +37,8 @@ timeline: Timeline = [
 # The input-only frames are intentionally busy; compare the settled turn
 # frames and the final manual scroll instead.
 
-# The final thumb spans rows 21-30: a lower block, full blocks, then a native upper eighth (the harness pins Ghostty).
-screen_rows = {21: "▇".rjust(COLUMNS), 30: "  b21".ljust(COLUMNS - 1) + "🮄"}
+# The final thumb spans rows 20-28: partial blocks at its edges, full blocks between (the harness pins Ghostty).
+screen_rows = {
+    20: "  b17".ljust(COLUMNS - 1) + "▆",
+    28: "  b21".ljust(COLUMNS - 1) + "🮄",
+}

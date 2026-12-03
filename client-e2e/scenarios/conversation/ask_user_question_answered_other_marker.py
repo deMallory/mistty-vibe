@@ -20,7 +20,7 @@ handshake = {"callback/result": {"accepted": True}}
 _DOWN = "\x1b[B"
 _LEFT = "\x1b[D"
 # Focus PostgreSQL, then drag from MongoDB to the end of the typed answer (1-based SGR).
-_DRAG_ROW = "\x1b[<0;8;35M\x1b[<32;14;36M\x1b[<0;14;36m"
+_DRAG_ROW = "\x1b[<0;8;33M\x1b[<32;14;34M\x1b[<0;14;34m"
 
 _QUESTIONS = [
     {

@@ -35,6 +35,9 @@ pub mod key {
     pub const BACKSPACE_CTRL_C: &str = "Backspace/Ctrl+C";
     pub const CTRL_C: &str = "Ctrl+C";
     pub const CTRL_J: &str = "Ctrl+J";
+    pub const CTRL_L: &str = "Ctrl+L";
+    pub const CTRL_P: &str = "Ctrl+P";
+    pub const ALT_G: &str = "Alt+G";
     pub const CTRL_X: &str = "Ctrl+X";
     pub const CTRL_F: &str = "Ctrl+F";
     pub const N_SHIFT_N: &str = "n/N";
@@ -77,6 +80,7 @@ pub mod action {
     pub const DISABLE: &str = "disable";
     pub const ENABLE: &str = "enable";
     pub const SHOW_TOOLS: &str = "show tools";
+    pub const CYCLE_FOLD: &str = "cycle result";
     pub const SCROLL_PREVIEW: &str = "scroll preview";
     pub const CONNECT: &str = "connect";
     pub const WHY_BLOCKED: &str = "why blocked";
@@ -100,6 +104,7 @@ pub mod action {
     pub const API_KEY: &str = "enter API key manually";
     pub const INTERRUPT: &str = "interrupt";
     pub const STEER: &str = "steer";
+    pub const TALK: &str = "talk";
     pub const SEND: &str = "send";
     pub const STOP: &str = "stop";
     pub const EXPAND: &str = "expand";
@@ -132,6 +137,7 @@ pub mod action {
     pub const SESSIONS: &str = "sessions";
     pub const PAUSE: &str = "pause";
     pub const RESUME: &str = "resume";
+    pub const ANSWER: &str = "answer";
     pub const CLEAR: &str = "clear";
     pub const RESTORE_STASH: &str = "restore stash";
     pub const SWITCH_FIELD: &str = "switch field";

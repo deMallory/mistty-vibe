@@ -35,8 +35,8 @@
      "result": {
       "answers": [
        {
-        "answer": "Authentication",
-        "isOther": false,
+        "answer": "Authentication, redis",
+        "isOther": true,
         "question": "Which features do you want to enable?"
        }
       ],

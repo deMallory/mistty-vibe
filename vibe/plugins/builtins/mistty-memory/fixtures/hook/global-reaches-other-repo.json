@@ -1,0 +1,14 @@
+{
+  "target": "hook",
+  "input": { "hook_event_name": "pre_agent", "session_id": "s1", "cwd": "@REPO@", "prompt": "Compare these tables" },
+  "stage": { "mistty-hub/memory/global/records.jsonl": "@state/record-global-tables.jsonl" },
+  "expect": {
+    "exit_code": 0,
+    "reply": {
+      "hook_specific_output": {
+        "additional_context": "Records from Mistty memory that match this message, best match first:\n- Answer with tables, not bullet lists."
+      }
+    },
+    "files": { "mistty-hub/memory/sessions/s1.json": "[\"e1d6b94a3a1b32f1\"]" }
+  }
+}

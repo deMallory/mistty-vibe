@@ -173,7 +173,7 @@ pub fn release(mut terminal: Tui) {
 impl TerminalGuard {
     fn enter(&mut self) -> std::io::Result<()> {
         self.enable_raw_modes()?;
-        execute!(std::io::stdout(), crossterm::terminal::SetTitle("Vibe"))
+        execute!(std::io::stdout(), crossterm::terminal::SetTitle("MISTTy"))
     }
 
     fn enable_raw_modes(&mut self) -> std::io::Result<()> {

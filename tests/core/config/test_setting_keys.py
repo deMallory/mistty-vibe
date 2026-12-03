@@ -292,6 +292,19 @@ async def test_strict_config_accepts_a_clean_config() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("value", [True, False])
+async def test_the_session_peers_setting_loads_without_a_notice(value: bool) -> None:
+    # the Rust TUI reads this key to decide whether to advertise
+    # capabilities.sessionPeers; the server must accept it as a declared key.
+    config = await _supplied({"session_peers": {"enabled": value}})
+
+    assert config.session_peers.enabled is value
+    assert not config.validation_warnings
+    for layer in ("user-toml", "project-toml", "agent-profile"):
+        assert _issues({"session_peers": {"enabled": value}}, layer=layer) == {}
+
+
+@pytest.mark.asyncio
 async def test_strict_config_refuses_the_settings_of_a_former_custom_tool(
     tmp_working_directory: Path,
 ) -> None:

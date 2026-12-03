@@ -8,9 +8,9 @@ use super::super::super::{pulse, theme};
 use super::super::diff;
 use super::bordered::{prefix, BORDER_WIDTH};
 use super::effect_body::{push_edit_diff, push_effect_body, push_todo_body};
-use super::expand_marker;
 use crate::selection::{fold, Fold};
 use crate::server::BodyLine;
+use crate::transcript::fold::{peek as preview_cut, Disclosure};
 use crate::ui::markdown::LinkedLines;
 use crate::utils::{clean::clean_output, text};
 
@@ -21,6 +21,8 @@ pub(super) struct EffectView<'a> {
     pub in_progress: bool,
     pub local: bool,
     pub expanded: bool,
+    /// The result body renders its preview cut instead of the full body.
+    pub preview: bool,
     /// The latest text appended to a running effect's `state.outputText`.
     pub stream_delta: Option<&'a str>,
 }
@@ -39,6 +41,7 @@ pub(super) fn push_effect(
     lines: &mut LinkedLines,
     effect: &crate::server::EffectEntry,
     view: EffectView<'_>,
+    explain: crate::explain::ExplainRow<'_>,
     attached_output: Option<&str>,
     pulse_frame: usize,
     width: u16,
@@ -50,8 +53,14 @@ pub(super) fn push_effect(
         in_progress,
         local,
         expanded,
+        preview,
         stream_delta,
     } = view;
+    let disclosure = match (expanded, preview) {
+        (true, _) => Disclosure::Expanded,
+        (false, true) => Disclosure::Preview,
+        (false, false) => Disclosure::Collapsed,
+    };
     let (verb, message, suffix) = effect.summary();
     // Built only when shown: a collapsed row must not format its whole result every frame.
     let body = || {
@@ -70,14 +79,14 @@ pub(super) fn push_effect(
     };
     let has_body =
         effect.has_body() || attached_output.is_some_and(|text| !clean_output(text).is_empty());
-    let shown = expanded && has_body;
+    let shown = (expanded || preview) && has_body;
     // A settled result with nothing to unfold shows the inert marker in the
     // disclosure slot instead of the fold triangle.
     let inert = !in_progress && !has_body;
     let settled_marker = if inert {
         "▪".to_string()
     } else {
-        expand_marker(expanded).to_string()
+        disclosure.marker().to_string()
     };
     let (marker, marker_color) = if in_progress && local {
         ("✕".to_string(), theme::error())
@@ -170,11 +179,14 @@ pub(super) fn push_effect(
         spans.push(Span::styled(suffix.to_string(), theme::muted_style()));
     }
     lines.push(Line::from(spans));
-    // Rows between the header and the body: the wrapped header, then the stream.
+    // Rows between the header and the body: the wrapped header, then the
+    // on-demand explanation (right-click), then the stream. The gutter prefix
+    // below indents all three one border in.
     let mut between = LinkedLines::default();
     for (line, fold) in hanging {
         between.push_folded(line, fold);
     }
+    crate::explain::push_row(&mut between, explain, width.saturating_sub(BORDER_WIDTH));
     // The stream widget: a running call's latest `/state/outputText` append,
     // one gutter in (cleared on settle). It holds
     // the last patch's own delta, never the accumulated state text.
@@ -190,7 +202,9 @@ pub(super) fn push_effect(
         }
     }
     let mut result = LinkedLines::default();
-    match cache.filter(|_| shown) {
+    // The prepared-body cache keys on (index, rev, width) only, so a preview,
+    // whose cut differs from the full body, bypasses it.
+    match cache.filter(|_| shown && !preview) {
         Some(cache) => {
             let prepared = cache.prepare_lines(index, rev, width, theme::active_index(), || {
                 let mut result = LinkedLines::default();
@@ -199,7 +213,12 @@ pub(super) fn push_effect(
             });
             result.append(prepared.linked().clone());
         }
-        None if shown => push_result(&mut result, effect, &body(), width),
+        None if shown => {
+            let body = body();
+            // Only the generic body path takes the cut; a diff or todo renders full.
+            let rendered = if preview { preview_cut(&body) } else { body };
+            push_result(&mut result, effect, &rendered, width);
+        }
         None => {}
     }
     // A body's border climbs through those rows up to the header's arrow.

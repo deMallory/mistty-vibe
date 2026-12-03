@@ -463,7 +463,7 @@ fn automatic_compaction_failure_preserves_canonical_history() {
     runtime.apply(
         completion_failed(&fallback, "provider_error", "summary provider failed"),
         failed(turn_id, error.clone())
-            .observe(context_compaction_failed(turn_id, &fallback, error.clone()))
+            .observe(context_compaction_failed(turn_id, &fallback, error.clone(), None))
             .observe(turn_failed(turn_id, error)),
     );
 

@@ -1,0 +1,14 @@
+{
+  "target": "hook",
+  "input": { "hook_event_name": "pre_agent", "session_id": "s1", "cwd": "@REPO@", "prompt": "Draft the release note for 2.1" },
+  "stage": { "mistty-hub/memory/@REPO_HASH@/records.jsonl": "@state/record-release-notes.jsonl" },
+  "expect": {
+    "exit_code": 0,
+    "reply": {
+      "hook_specific_output": {
+        "additional_context": "Records from Mistty memory that match this message, best match first:\n- Every release note names the migration step.\n  How to apply: Add a Migration line."
+      }
+    },
+    "files": { "mistty-hub/memory/sessions/s1.json": "[\"1c673d65f9e5e7d5\"]" }
+  }
+}

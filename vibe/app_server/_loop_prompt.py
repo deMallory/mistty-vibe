@@ -16,6 +16,7 @@ from vibe.app_server.protocol import (
     TurnQueueReplaceParams,
     TurnStartParams,
     TurnSteerParams,
+    TurnTalkMessageParams,
 )
 from vibe.user_content import UserDisplayContent
 
@@ -59,9 +60,9 @@ def is_loop_prompt(text: str) -> bool:
     return bool(words) and words[0].casefold() == "/loop"
 
 
-def prepare_loop_turn[ParamsT: TurnStartParams | TurnSteerParams](
-    params: ParamsT,
-) -> ParamsT:
+def prepare_loop_turn[
+    ParamsT: TurnStartParams | TurnSteerParams | TurnTalkMessageParams
+](params: ParamsT) -> ParamsT:
     text = "\n".join(
         block.text for block in params.message if isinstance(block, TextContentBlock)
     )

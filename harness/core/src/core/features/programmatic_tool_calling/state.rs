@@ -170,6 +170,7 @@ impl PendingProgramOperation {
                 call,
                 grant_key,
                 ApprovalName::Programmatic(programmatic_name),
+                None,
             ),
             requested_sleep_seconds: None,
         }
@@ -456,6 +457,7 @@ impl ProgramExecution {
         effective_call: ExternalToolCall,
         grant_key: GrantKey,
         programmatic_name: ProgrammaticName,
+        hook_reason: Option<Vec<ContentBlock>>,
         turn_id: &str,
     ) -> Result<Action, CoreError> {
         let operation = self.awaiting_pre_hook_operation_mut(hook_action_id)?;
@@ -463,6 +465,7 @@ impl ProgramExecution {
             effective_call,
             grant_key,
             ApprovalName::Programmatic(programmatic_name),
+            hook_reason,
             turn_id,
         ))
     }

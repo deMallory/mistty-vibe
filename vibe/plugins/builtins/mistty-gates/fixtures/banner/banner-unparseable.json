@@ -1,0 +1,17 @@
+{
+  "state": "unparseable",
+  "event": {
+    "session_id": "s1",
+    "cwd": "/repo",
+    "parent_session_id": null,
+    "hook_event_name": "pre_agent"
+  },
+  "expect": {
+    "exit_code": 0,
+    "reply": {
+      "hook_specific_output": {
+        "additional_context": "Gates (mistty-gates): mode review. Refused now: every edit. Never run mistty-gov yourself."
+      }
+    }
+  }
+}

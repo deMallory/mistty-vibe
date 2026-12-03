@@ -1,0 +1,13 @@
+{
+  "hook": "wrap",
+  "event": {
+    "tool_name": "file_system.bash",
+    "tool_input": {
+      "command": "ls"
+    }
+  },
+  "expect": {
+    "exit_code": 0,
+    "reply": null
+  }
+}

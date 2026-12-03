@@ -31,6 +31,7 @@ pub(super) fn run_command(
         "/voice" => crate::voice_app::open(app),
         "/proxy-setup" => crate::proxy_setup::open(app, client),
         "/theme" => theme_picker::open(app),
+        "/tools" => crate::tools_hub::open(app, client),
         "/model" => model_picker::open(app, client),
         "/thinking" => super::thinking::command(app, client, command_args(value)),
         "/log-level" => log_level_picker::open(app),
@@ -62,6 +63,7 @@ pub(super) fn run_command(
         "/raw" => super::raw::command(app, command_args(value)),
         "/paste-image" => paste_image::request(app, true, false),
         "/status" => super::provider_auth::status(app, client),
+        "/usage" => add_text(app, &super::usage::usage_text(app)),
         "/log" => read_log(app, client),
         "/rename" => rename_session(app, client, value),
         "/loop" => crate::loops::open(app),
@@ -77,6 +79,7 @@ pub(super) fn run_command(
             let args = command_args(value);
             super::retry::start_retry(app, client, args);
         }
+        "/talk" => super::talk::run(app, client, command_args(value)),
         "/whoami" => whoami(app, client),
         "/data-retention" => add_text(app, DATA_RETENTION_MESSAGE),
         "/stress" => {

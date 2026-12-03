@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from vibe.app_server.protocol import NarrationSummarizeParams
+from vibe.app_server.protocol import NarrationExplainParams, NarrationSummarizeParams
 from vibe.core.config import ModelConfig, VibeConfigSchema
 from vibe.core.llm.completion import CompletionTransport, complete_once
 from vibe.core.prompts import UtilityPrompt
@@ -25,6 +25,11 @@ _NARRATION_MODEL = ModelConfig(
     output_price=0.3,
 )
 
+# Server-side caps on what the explain RPC sends to the model.
+_EXPLAIN_INPUT_CAP = 2000
+_EXPLAIN_OUTPUT_CAP = 4000
+_EXPLAIN_MAX_TOKENS = 120
+
 
 @dataclass(frozen=True, slots=True)
 class NarrationContext:
@@ -41,6 +46,42 @@ class NarrationService:
         self._context_getter = context_getter
 
     async def summarize(self, params: NarrationSummarizeParams) -> str | None:
+        sections = [f"## User Request\n{params.user_message}"]
+        if params.assistant_text:
+            sections.append(f"## Assistant Response\n{params.assistant_text}")
+        if params.error:
+            sections.append(f"## Error\n{params.error}")
+        return await self._complete(
+            session_id=params.session_id,
+            message_id=params.message_id,
+            system_prompt=UtilityPrompt.TURN_SUMMARY,
+            user_content="\n\n".join(sections),
+            max_tokens=512,
+        )
+
+    async def explain(self, params: NarrationExplainParams) -> str | None:
+        sections = [f"## Tool kind\n{params.kind}"]
+        sections.append(f"## Call input\n{params.input[:_EXPLAIN_INPUT_CAP]}")
+        if params.output:
+            excerpt = params.output[:_EXPLAIN_OUTPUT_CAP]
+            sections.append(f"## Output excerpt\n{excerpt}")
+        return await self._complete(
+            session_id=params.session_id,
+            message_id=None,
+            system_prompt=UtilityPrompt.TOOL_USAGE_EXPLAIN,
+            user_content="\n\n".join(sections),
+            max_tokens=_EXPLAIN_MAX_TOKENS,
+        )
+
+    async def _complete(
+        self,
+        *,
+        session_id: str,
+        message_id: str | None,
+        system_prompt: UtilityPrompt,
+        user_content: str,
+        max_tokens: int,
+    ) -> str | None:
         context = self._context_getter()
         config = context.config
         provider = next(
@@ -63,21 +104,16 @@ class NarrationService:
         ):
             return None
 
-        sections = [f"## User Request\n{params.user_message}"]
-        if params.assistant_text:
-            sections.append(f"## Assistant Response\n{params.assistant_text}")
-        if params.error:
-            sections.append(f"## Error\n{params.error}")
         messages = [
-            LLMMessage(role=Role.system, content=UtilityPrompt.TURN_SUMMARY.read()),
-            LLMMessage(role=Role.user, content="\n\n".join(sections)),
+            LLMMessage(role=Role.system, content=system_prompt.read()),
+            LLMMessage(role=Role.user, content=user_content),
         ]
         metadata = build_request_metadata(
             launch_context=context.launch_context,
-            session_id=params.session_id,
+            session_id=session_id,
             parent_session_id=context.parent_session_id,
             call_type="secondary_call",
-            message_id=params.message_id,
+            message_id=message_id,
             user_plan=context.user_plan,
         ).model_dump(exclude_none=True)
         try:
@@ -86,12 +122,12 @@ class NarrationService:
                 model=_NARRATION_MODEL,
                 messages=messages,
                 temperature=0.0,
-                max_tokens=512,
+                max_tokens=max_tokens,
                 metadata=metadata,
                 transport=CompletionTransport.from_config(config),
                 credentials=credentials,
             )
         except Exception as exc:
-            logger.warning("Turn summary generation failed", exc_info=exc)
+            logger.warning("Narration model call failed", exc_info=exc)
             return None
         return result.text

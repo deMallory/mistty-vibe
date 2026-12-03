@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from e2e.app_server.scenario import Timeline
 
-expected_titles = ("Vibe", "Renamed session")
+expected_titles = ("MISTTy", "Renamed session")
 
 timeline: Timeline = ["/rename Renamed session\r"]
 

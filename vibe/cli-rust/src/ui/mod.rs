@@ -12,6 +12,7 @@ pub mod branch_app;
 pub(crate) mod browser_box;
 pub mod chat_input;
 pub mod code_preview;
+pub mod command_palette;
 pub mod completion_popup;
 pub(crate) mod composer_layout;
 pub mod composer_title;
@@ -32,6 +33,7 @@ pub mod goal_row;
 pub mod highlight;
 pub(crate) mod hint_line;
 pub mod hooks;
+pub mod info_modal;
 pub mod jump_to_bottom;
 pub(crate) mod list_cursor;
 mod list_hover;
@@ -48,6 +50,7 @@ pub mod mode_picker;
 pub mod model_picker;
 pub mod narrator;
 pub mod notice;
+pub mod pantry;
 pub mod plugins;
 mod popup_box;
 pub mod pr_row;
@@ -70,6 +73,7 @@ pub(crate) mod search_field;
 pub mod selection;
 pub mod sessions_page;
 pub mod skills_browser;
+pub mod status_menu;
 pub mod storage_panel;
 mod storage_review;
 pub mod storage_rows;
@@ -82,6 +86,7 @@ pub mod theme;
 pub mod theme_picker;
 pub mod thinking_picker;
 pub mod todo;
+pub mod tools_hub;
 pub mod transcript;
 pub mod trust_folders;
 mod trust_folders_layout;
@@ -92,6 +97,9 @@ pub mod trusted_folders;
 pub mod trusted_folders_add;
 pub mod visual_lines;
 pub mod voice_app;
+pub mod workflow_dock;
+pub mod workflow_overlay;
+pub mod workflow_progress;
 
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::Frame;
@@ -163,6 +171,23 @@ fn draw_session_screen(app: &mut App, f: &mut Frame, area: ratatui::layout::Rect
         Focus::LogLevelPicker => log_level_picker::draw(app, f, area),
         Focus::ThinkingPicker => thinking_picker::draw(app, f, area),
         Focus::ModePicker => mode_picker::draw(app, f, area),
+        Focus::CommandPalette => {
+            draw_base(app, f, area);
+            command_palette::draw(app, f, area);
+        }
+        Focus::InfoModal => {
+            draw_base(app, f, area);
+            status_menu::draw(app, f, area);
+            info_modal::draw(app, f, area);
+        }
+        Focus::StatusMenu => {
+            draw_base(app, f, area);
+            status_menu::draw(app, f, area);
+        }
+        Focus::ToolsHub => {
+            draw_base(app, f, area);
+            tools_hub::draw(app, f, area);
+        }
         // The rail's letters over the loop list keep the list drawn, like the other rail windows.
         Focus::Loops | Focus::Rail if app.loops.open => loops::draw(app, f, area),
         Focus::Goal => goal_panel::draw(app, f, area),
@@ -220,7 +245,7 @@ fn draw_base(app: &mut App, f: &mut Frame, area: ratatui::layout::Rect) {
         Constraint::Length(goal_row::height(app)), // the goal's resume choice
         Constraint::Length(input_height), // #input-box (grows with rendered rows)
         Constraint::Length(window_height), // the rail item's window, in the box's place
-        Constraint::Length(reverse_search::height(app, area.width)), // #bottom-bar — height: auto
+        Constraint::Length(bottom_bar::height(app, area.width)), // #bottom-bar, height: auto
     ])
     .split(area);
 

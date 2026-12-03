@@ -30,7 +30,7 @@ _QUESTIONS = [
 ]
 
 # Drag across both title rows inside the box (1-based SGR coordinates).
-_DRAG_TITLE = "\x1b[<0;3;31M\x1b[<32;118;32M\x1b[<0;118;32m"
+_DRAG_TITLE = "\x1b[<0;3;29M\x1b[<32;118;30M\x1b[<0;118;30m"
 
 timeline: Timeline = [
     "pick a color\r",

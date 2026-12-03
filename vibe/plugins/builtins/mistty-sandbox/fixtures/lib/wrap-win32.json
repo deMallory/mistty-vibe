@@ -1,0 +1,22 @@
+{
+  "call": "wrap_command",
+  "args": {
+    "command": "ls",
+    "cwd": "/repo",
+    "policy": {
+      "enabled": true,
+      "network": "allow",
+      "writable": [
+        "/repo"
+      ]
+    },
+    "platform": "win32"
+  },
+  "expect": {
+    "result": {
+      "command": "ls",
+      "notice": "Windows has no shell sandbox; the command ran unsandboxed",
+      "sandboxed": false
+    }
+  }
+}

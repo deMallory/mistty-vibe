@@ -9,7 +9,7 @@ __all__ = ["handshake"]
 
 env = {"SSH_TTY": "/dev/pts/0"}
 
-_DOUBLE_CLICK = "\x1b[<0;6;38M\x1b[<0;6;38m" * 2
+_DOUBLE_CLICK = "\x1b[<0;6;34M\x1b[<0;6;34m" * 2
 
 timeline: Timeline = [*SETUP, "a draft in the composer", _DOUBLE_CLICK, take_snapshot()]
 expected_clipboard = "draft"

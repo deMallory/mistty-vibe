@@ -1,0 +1,19 @@
+{
+  "call": "git_linked_worktree_paths",
+  "args": {
+    "cwd": "/repo/linked",
+    "per_file": false
+  },
+  "expect": {
+    "result": [
+      "/repo/primary/.git/worktrees/linked",
+      "/repo/primary/.git/objects",
+      "/repo/primary/.git/refs/heads/me",
+      "/repo/primary/.git/logs/refs/heads/me"
+    ]
+  },
+  "bin": [
+    "git"
+  ],
+  "git_repo": "linked"
+}

@@ -1,0 +1,32 @@
+{
+  "steps": [
+    {
+      "event": {
+        "hook_event_name": "pre_agent",
+        "session_id": "s1",
+        "cwd": "/project"
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": null,
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "post_agent",
+        "session_id": "s1",
+        "cwd": "/project",
+        "response_text": "Done. Tests pass."
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": {
+          "decision": "deny",
+          "reason": "You said the tests pass, but no test command ran in this turn. Run them and report what they show, or say plainly that they were not run."
+        },
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+      }
+    }
+  ]
+}

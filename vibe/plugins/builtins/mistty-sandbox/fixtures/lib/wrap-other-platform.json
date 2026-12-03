@@ -1,0 +1,22 @@
+{
+  "call": "wrap_command",
+  "args": {
+    "command": "ls",
+    "cwd": "/repo",
+    "policy": {
+      "enabled": true,
+      "network": "allow",
+      "writable": [
+        "/repo"
+      ]
+    },
+    "platform": "sunos5"
+  },
+  "expect": {
+    "result": {
+      "command": "ls",
+      "notice": "this platform has no shell sandbox; the command ran unsandboxed",
+      "sandboxed": false
+    }
+  }
+}

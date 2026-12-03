@@ -1,0 +1,8 @@
+{
+  "event": { "hook_event_name": "session_start", "session_id": "abc123" },
+  "env": { "TMUX": "/tmp/tmux-1000/default,1234,0", "TMUX_PANE": "/pane" },
+  "expect": {
+    "exit_code": 0,
+    "calls": []
+  }
+}

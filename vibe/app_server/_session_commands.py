@@ -14,16 +14,21 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
 if TYPE_CHECKING:
+    from mistralai_vibe_local_harness.session_api.app_server.session.procedures import (
+        AuthoredCallbackResultParams,
+    )
     from mistralai_vibe_local_harness.vibe import (
         SessionConfig,
         UnifiedHarnessSessionBackendHost,
     )
     from vibe.app_server._runtime_session_port import RuntimeSessionPort
     from vibe.app_server.protocol import (
-        CallbackResultParams,
         TurnInterruptParams,
         TurnStartParams,
         TurnSteerParams,
+        TurnTalkMessageParams,
+        TurnTalkOpenParams,
+        TurnTalkResumeParams,
     )
 
 
@@ -75,8 +80,20 @@ class SessionCommands(Protocol):
         """
         ...
 
+    async def talk_open(
+        self, params: TurnTalkOpenParams
+    ) -> CommandResult[Accepted]: ...
+
+    async def talk_message(
+        self, params: TurnTalkMessageParams
+    ) -> CommandResult[Accepted]: ...
+
+    async def talk_resume(
+        self, params: TurnTalkResumeParams
+    ) -> CommandResult[Accepted]: ...
+
     async def respond_to_callback(
-        self, params: CallbackResultParams
+        self, params: AuthoredCallbackResultParams
     ) -> CommandResult[Accepted]: ...
 
     async def apply_config(
@@ -141,8 +158,21 @@ class DirectCommands(SessionCommands):
             raise HarnessSessionNotFoundError(params.session_id)
         return accepted(await child.interrupt_turn(request))
 
+    async def talk_open(self, params: TurnTalkOpenParams) -> CommandResult[Accepted]:
+        return accepted(await self._session.talk_open(params))
+
+    async def talk_message(
+        self, params: TurnTalkMessageParams
+    ) -> CommandResult[Accepted]:
+        return accepted(await self._session.talk_message(params))
+
+    async def talk_resume(
+        self, params: TurnTalkResumeParams
+    ) -> CommandResult[Accepted]:
+        return accepted(await self._session.talk_resume(params))
+
     async def respond_to_callback(
-        self, params: CallbackResultParams
+        self, params: AuthoredCallbackResultParams
     ) -> CommandResult[Accepted]:
         if self._host is not None:
             return accepted(

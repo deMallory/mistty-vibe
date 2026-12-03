@@ -1,0 +1,6 @@
+{
+  "target": "hook",
+  "input": { "hook_event_name": "pre_agent", "session_id": "s1", "parent_session_id": "p1", "cwd": "@REPO@", "prompt": "tables please" },
+  "stage": { "mistty-hub/memory/@REPO_HASH@/records.jsonl": "@state/record-release-notes.jsonl" },
+  "expect": { "exit_code": 0, "reply": null }
+}

@@ -39,6 +39,28 @@ pub async fn handle_server_request(
         active_session,
     } = wiring;
     if method_name != server_method::CALLBACK_CALL {
+        // session tools route through here too; answer them from the
+        // session store (send is refused) before treating the request as
+        // unsupported, or the server would block on it forever.
+        if matches!(
+            method_name,
+            server_method::SESSION_PEER_LIST
+                | server_method::SESSION_PEER_READ
+                | server_method::SESSION_PEER_SEND
+        ) {
+            let caller = active_session
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .clone();
+            if let Some(frame) =
+                super::session_peers::answer(id, method_name, params.clone(), caller.as_deref())
+            {
+                if to_writer.send(Some(frame)).is_err() {
+                    tracing::warn!(method = method_name, "session peer answer not delivered");
+                }
+            }
+            return None;
+        }
         tracing::debug!(method = method_name, "ignoring unsupported server request");
         return None;
     }

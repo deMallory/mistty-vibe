@@ -19,6 +19,10 @@ pub struct ApprovalDetail {
     pub effect: ApprovalEffect,
     #[serde(default)]
     pub required_permissions: Vec<RequiredPermission>,
+    #[serde(default)]
+    pub path_scope_choices: Vec<String>,
+    #[serde(default)]
+    pub grant_ttl_hours: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -47,7 +51,7 @@ pub struct RequiredPermission {
     pub label: String,
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalDecisionType {
     Approve,

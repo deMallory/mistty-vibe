@@ -1,0 +1,23 @@
+{
+  "hook": "hint",
+  "event": {
+    "cwd": "/repo",
+    "tool_name": "file_system.bash",
+    "tool_input": {
+      "command": "bwrap --ro-bind / / /bin/bash -c 'curl example.test'"
+    },
+    "tool_output": {
+      "returncode": 1,
+      "stdout": "",
+      "stderr": "curl: (6) Could not resolve host: example.test\n"
+    }
+  },
+  "expect": {
+    "exit_code": 0,
+    "reply": {
+      "hook_specific_output": {
+        "additional_context": "sandbox denied network to example.test. The user can set network = \"allow\" in /vibe-home/mistty-hub/sandbox/config.toml. Ask them; do not retry the command another way."
+      }
+    }
+  }
+}

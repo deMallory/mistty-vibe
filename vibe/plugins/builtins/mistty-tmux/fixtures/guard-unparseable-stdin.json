@@ -1,0 +1,8 @@
+{
+  "raw_stdin": "{not json",
+  "env": { "TMUX": "/tmp/tmux-1000/default,1234,0", "TMUX_PANE": "/pane" },
+  "expect": {
+    "exit_code": 0,
+    "calls": []
+  }
+}

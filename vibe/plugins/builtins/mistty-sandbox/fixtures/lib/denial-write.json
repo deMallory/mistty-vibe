@@ -1,0 +1,13 @@
+{
+  "call": "denial",
+  "args": {
+    "text": "sandbox-exec: /tmp/secret: Operation not permitted"
+  },
+  "expect": {
+    "result": {
+      "message": "sandbox denied write to /tmp/secret",
+      "path": "/tmp/secret",
+      "host": null
+    }
+  }
+}

@@ -1,0 +1,12 @@
+# Gitleaks reads this beside its default rule set.
+[extend]
+useDefault = true
+
+[allowlist]
+paths = [
+    # Scratch inside the checkout: package caches, throwaway venvs, session
+    # scratch under tmp/.
+    '^tmp/',
+    # Rust build artifacts.
+    '(^|/)target/',
+]

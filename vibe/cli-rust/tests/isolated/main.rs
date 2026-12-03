@@ -31,6 +31,8 @@ mod app_server_process_group;
 mod app_server_stderr_drain;
 mod app_server_stderr_level;
 mod argument_errors;
+mod brand_accent;
+mod brand_draw_sites;
 mod child_env;
 mod clipboard;
 mod clipboard_copies;

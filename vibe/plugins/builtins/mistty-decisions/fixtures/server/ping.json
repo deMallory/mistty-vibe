@@ -1,0 +1,8 @@
+{
+  "target": "server",
+  "input": [ { "id": 3, "method": "ping" } ],
+  "expect": {
+    "exit_code": 0,
+    "replies": [ { "jsonrpc": "2.0", "id": 3, "result": {} } ]
+  }
+}

@@ -54,6 +54,7 @@ from vibe.app_server.protocol import ProtocolErrorCode
 from vibe.app_server.run_export import RunOutcome
 from vibe.config_values import THINKING_LEVELS, ThinkingLevel
 from vibe.core.config import ModelConfig, ProviderConfig
+from vibe.core.config._defaults import AUTO_COMPACT_CONTEXT_WINDOW_FRACTION
 from vibe.core.llm.reasoning import (
     lowest_first,
     profile_thinking,
@@ -482,9 +483,29 @@ def _compile(
             provider, model, threshold=value, catalogue=catalogue, max_tokens=max_tokens
         )
 
+    capped = threshold
+    cap_warning: str | None = None
+    if threshold is not None:
+        # the auto-compact threshold is capped at 80 percent of the
+        # model's window, so a large remote flag cannot push compaction past it.
+        # The fit below still reports the configured threshold, not the capped one.
+        window = compile_with(None).profile.facts.context_window
+        capped = min(threshold, int(window * AUTO_COMPACT_CONTEXT_WINDOW_FRACTION))
+        if capped < threshold:
+            window_label = (
+                f"max_context_length {window}"
+                if model.max_context_length is not None
+                else f"its {window}-token context window"
+            )
+            cap_warning = (
+                f"Model '{model.alias}': auto_compact_threshold {threshold} is above "
+                f"{AUTO_COMPACT_CONTEXT_WINDOW_FRACTION:.0%} of {window_label}, so it "
+                f"was capped automatically to {capped}. Set auto_compact_threshold "
+                "at or below that value or remove it."
+            )
     try:
         try:
-            return compile_with(threshold), None
+            return compile_with(capped), cap_warning
         except ProfileError:
             if threshold is None:
                 raise

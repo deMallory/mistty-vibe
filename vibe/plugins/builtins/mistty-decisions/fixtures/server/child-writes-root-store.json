@@ -1,0 +1,22 @@
+{
+  "target": "server",
+  "env": { "PLUGIN_DATA": "/vibe-home/logs/data/child-1/mistty-decisions" },
+  "stage": { "mistty-hub/decisions/roots.json": "@state/roots-child.json" },
+  "input": [
+    { "id": 1, "method": "tools/call", "params": { "name": "decision_log", "arguments": { "kind": "direction", "summary": "x" } } }
+  ],
+  "expect": {
+    "exit_code": 0,
+    "replies": [
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "content": [ { "type": "text", "text": "{\"id\": \"D1\", \"open\": 1}" } ],
+          "structuredContent": { "id": "D1", "open": 1 }
+        }
+      }
+    ],
+    "absent": [ "mistty-hub/decisions/child-1/decisions.json" ]
+  }
+}

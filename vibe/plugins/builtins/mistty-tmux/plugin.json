@@ -1,0 +1,15 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mistty-tmux",
+  "version": "0.1.0",
+  "description": "Shows the session state (working, blocked, idle) in the tmux pane border.",
+  "author": {
+    "name": "deMallory"
+  },
+  "extensions": {
+    "ai.mistral.vibe": {
+      "schemaVersion": 1,
+      "toolNamespace": "mistty_tmux"
+    }
+  }
+}

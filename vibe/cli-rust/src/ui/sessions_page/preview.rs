@@ -111,7 +111,7 @@ pub(super) fn draw(app: &mut App, f: &mut Frame, area: Rect) {
     if current {
         let cache = &mut preview.current;
         let transcript = &app.view.transcript;
-        let tail = draw_tail(f, body, transcript, cache, markdown, shown);
+        let tail = draw_tail(f, body, transcript, &app.view.explain, cache, markdown, shown);
         publish(view, body, tail);
         return scrollbar(app, f, body);
     }
@@ -128,7 +128,7 @@ pub(super) fn draw(app: &mut App, f: &mut Frame, area: Rect) {
         return note(f, body, "Couldn't load the conversation");
     };
     transcript.set_show_reasoning(show_reasoning);
-    let tail = draw_tail(f, body, transcript, cache, markdown, shown);
+    let tail = draw_tail(f, body, transcript, &app.view.explain, cache, markdown, shown);
     publish(view, body, tail);
     scrollbar(app, f, body);
 }

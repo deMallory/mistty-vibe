@@ -32,7 +32,7 @@ request_methods = frozenset({"session/read"})
 
 # The child view's banner names the model the child's agent type selects, not the session's.
 screen_contains = ("Viewing Explore 1 read-only", "deepseek[off]")
-screen_excludes = ("mistral-medium-3.5",)
+screen_rows = {2: " ⢸⠸⣀⡔⢉⠱⣃⡢⣂⡣   deepseek[off]"}
 
 timeline: Timeline = [
     f"{_PROMPT}\r",

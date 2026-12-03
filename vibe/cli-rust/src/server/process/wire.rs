@@ -49,6 +49,7 @@ impl Client {
             replay_drained: AtomicU64::new(0),
             server_pid: AtomicU32::new(0),
             cli_auth_mechanism: AtomicU8::new(0),
+            launch_secret: None,
         };
         (client, notif_rx, crash_rx)
     }

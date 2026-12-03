@@ -11,7 +11,10 @@ from pathlib import Path
 from typing import Any, cast, get_args
 
 from mistralai_vibe_local_harness.vibe._projection import effect_output_text
-from vibe.app_server._approval_permissions import available_path_scopes
+from vibe.app_server._approval_permissions import (
+    DEFAULT_GRANT_TTL_HOURS,
+    available_path_scopes,
+)
 from vibe.app_server._effect_output_cap import capped_effect_entry
 from vibe.app_server._loop_prompt import project_loop_message
 from vibe.app_server._plugin_mention import plugin_hint_indices
@@ -168,11 +171,17 @@ def with_available_path_scopes[HistoryEntryT: PublicHistoryEntry](
     ):
         return entry
     choices = available_path_scopes(entry.detail.required_permissions)
-    if entry.detail.path_scope_choices == choices:
+    ttl = entry.detail.grant_ttl_hours or DEFAULT_GRANT_TTL_HOURS
+    if (
+        entry.detail.path_scope_choices == choices
+        and entry.detail.grant_ttl_hours == ttl
+    ):
         return entry
     return entry.model_copy(
         update={
-            "detail": entry.detail.model_copy(update={"path_scope_choices": choices})
+            "detail": entry.detail.model_copy(
+                update={"path_scope_choices": choices, "grant_ttl_hours": ttl}
+            )
         }
     )
 

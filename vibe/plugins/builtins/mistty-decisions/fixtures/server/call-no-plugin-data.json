@@ -1,0 +1,19 @@
+{
+  "target": "server",
+  "input": [
+    { "id": 1, "method": "tools/call", "params": { "name": "decision_log", "arguments": { "kind": "direction", "summary": "x" } } }
+  ],
+  "expect": {
+    "exit_code": 0,
+    "replies": [
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "content": [ { "type": "text", "text": "The decision was not saved: the call has no session id." } ],
+          "isError": true
+        }
+      }
+    ]
+  }
+}

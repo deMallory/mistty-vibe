@@ -2,17 +2,19 @@
 
 use std::sync::Arc;
 
-use super::Event;
+use super::{ApprovalOption, Event};
 use crate::app::App;
-use crate::server::{method, ApprovalCallback, ApprovalDecisionType, CallbackOutput, Client};
+use crate::server::{method, ApprovalCallback, CallbackOutput, Client};
 
 pub(super) fn send(
     app: &App,
     client: &Arc<Client>,
     callback: &ApprovalCallback,
-    decision: ApprovalDecisionType,
+    option: ApprovalOption,
+    ttl_hours: Option<f64>,
 ) -> bool {
-    let output = CallbackOutput::approval(decision);
+    let (decision, path_scope, grant_ttl_hours) = option.decision(ttl_hours);
+    let output = CallbackOutput::approval(decision, path_scope, grant_ttl_hours);
     let Some(params) = callback
         .address
         .result_params(app.session.session_id.as_deref(), &output)

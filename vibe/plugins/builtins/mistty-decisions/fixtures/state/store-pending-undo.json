@@ -1,0 +1,35 @@
+{
+  "next_id": 3,
+  "lines": [
+    {
+      "id": "D1",
+      "session_id": "root",
+      "kind": "direction",
+      "summary": "Keep the parser in one module.",
+      "created_at": "2026-11-26T10:00:00+00:00",
+      "evidence": [],
+      "rejected": "",
+      "undo": "",
+      "author": "model",
+      "verdict": "open",
+      "verdict_note": "",
+      "verdict_at": "",
+      "undo_state": "none"
+    },
+    {
+      "id": "D2",
+      "session_id": "root",
+      "kind": "irreversible",
+      "summary": "Push the branch.",
+      "created_at": "2026-11-26T10:05:00+00:00",
+      "evidence": [],
+      "rejected": "",
+      "undo": "git reset --hard HEAD~1",
+      "author": "model",
+      "verdict": "reversed",
+      "verdict_note": "wrong branch",
+      "verdict_at": "2026-11-26T10:06:00+00:00",
+      "undo_state": "pending"
+    }
+  ]
+}

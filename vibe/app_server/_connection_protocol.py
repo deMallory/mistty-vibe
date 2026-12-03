@@ -171,6 +171,18 @@ class InitializeParams(ProtocolModel):
     # Which client instance this is (Desktop: its profile folder), among those
     # sharing this Vibe home (see `vibe.app_server._client_instance`).
     client_instance: str | None = Field(default=None, min_length=1, max_length=4096)
+    # The peer handshake: a connection that acts for another session names
+    # that session here, once, at initialize. The server verifies the claim
+    # against the live-session leases before accepting it; a request payload
+    # never carries an author, so a peer cannot name another session to borrow
+    # its grant.
+    peer_author_session_id: str | None = Field(
+        default=None, min_length=1, max_length=128
+    )
+    # The launch claim : base64 of the per-launch secret the spawner
+    # wrote once to the child's fd 3. Presented once here, never again; absent
+    # means no claim, so older clients and servers interoperate (ADR 0014).
+    launch_secret: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class ServerInfo(ProtocolModel):

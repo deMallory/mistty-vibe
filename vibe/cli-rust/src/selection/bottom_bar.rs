@@ -3,11 +3,13 @@
 use crate::app::{App, Surface};
 use crate::selection::{Granularity, Release};
 
-/// A single-row selection in the bottom bar (anchor/head are screen columns).
+/// A selection in the bottom bar (anchor/head are screen columns on `row`).
 #[derive(Clone)]
 pub struct BottomBarSelection {
     pub anchor: u16,
     pub head: u16,
+    /// The screen row the selection is on; the bar is four rows tall.
+    pub row: u16,
     /// Set on release: the next render extracts the selected text and copies it.
     pub pending_copy: bool,
     /// Selected text cached at paint time so a copy key can read it without the
@@ -27,6 +29,7 @@ pub fn press(app: &mut App, at: (u16, u16)) {
     app.selection.bottom_bar = Some(BottomBarSelection {
         anchor: at.0,
         head: at.0,
+        row: at.1,
         pending_copy: false,
         text: String::new(),
     });

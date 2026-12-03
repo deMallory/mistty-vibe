@@ -1,0 +1,17 @@
+{
+  "state": "work-plan-tests",
+  "event": {
+    "session_id": "s1",
+    "cwd": "/repo",
+    "parent_session_id": null,
+    "hook_event_name": "pre_agent"
+  },
+  "expect": {
+    "exit_code": 0,
+    "reply": {
+      "hook_specific_output": {
+        "additional_context": "Gates (mistty-gates): mode work, phase implementation. No edit is refused."
+      }
+    }
+  }
+}

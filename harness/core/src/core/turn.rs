@@ -28,6 +28,8 @@ use crate::core::features::compaction::{
 use crate::core::features::instructions;
 use crate::core::features::notifications::{Notification, notification_messages};
 use crate::core::features::permissions::{ApprovalFailureReason, ApprovalOutcome};
+use crate::core::features::provider_retry::ProviderRetry;
+use crate::core::features::reasoning_guard::{ReasoningGuard, ReasoningTrip};
 use crate::core::features::repeated_tool_failure;
 use crate::core::features::usage::{record_committed_usage, start_turn_usage};
 use crate::core::hooks::{HookCall, HookContextMessage, HookPoint, HookResult};
@@ -40,16 +42,18 @@ use crate::core::step_protocol::Action;
 use crate::core::step_protocol::DeterminismContext;
 use crate::core::step_protocol::FilesystemResult;
 use crate::core::step_protocol::{
-    ActionAbandonedCause, CandidateDiscardCause, Observation, Outcome, TurnStopReason,
+    ActionAbandonedCause, CandidateDiscardCause, Observation, Outcome, TurnStopReason, WarningCode,
 };
 use crate::core::tools::execution::batch::{
     ToolBatchResolution, ToolBatchTransition, fail_tool_batch_hook, finish_tool_batch_action,
     finish_tool_batch_approval, finish_tool_batch_filesystem_write, finish_tool_batch_hook,
 };
-use crate::core::wire::completion::CompletionResult;
+use crate::core::wire::completion::{
+    CompletionResult, CompletionResultPart, CompletionResultSemanticPart,
+};
 use crate::core::wire::content::ContentBlock;
 use crate::core::wire::content::validate_non_empty_content;
-use crate::core::wire::message::{Message, StoredMessage};
+use crate::core::wire::message::{Message, ReasoningContent, StoredMessage};
 use crate::core::wire::tool::{ProtocolError, ToolResult};
 use crate::core::wire::user_message::{OutputType, TurnInputKind, UserMessageMode};
 
@@ -87,6 +91,16 @@ pub(crate) enum TurnEvent {
     Interrupt {
         expected_turn_id: String,
         reason: Option<String>,
+    },
+    TalkHoldRequested {
+        expected_turn_id: String,
+    },
+    TalkMessage {
+        expected_turn_id: String,
+        content: Vec<ContentBlock>,
+    },
+    TalkResume {
+        expected_turn_id: String,
     },
     FailTurn {
         expected_turn_id: String,
@@ -229,6 +243,30 @@ pub(crate) fn dispatch(
         } if state.is_idempotent_late_interrupt(&expected_turn_id) => Ok(Outcome::quiet()),
         TurnEvent::Interrupt { .. } => Err(invalid_state(state)),
 
+        // ADR 0033: the talk hold. A hold request on the running turn waits
+        // for its next tool boundary; the message and the resume answer the
+        // open hold. Everything else is a stale turn.
+        TurnEvent::TalkHoldRequested { expected_turn_id }
+            if state
+                .active()
+                .is_some_and(|active| active.turn_id == expected_turn_id && !active.in_talk) =>
+        {
+            state.require_active_mut()?.hold_requested = true;
+            Ok(Outcome::quiet())
+        }
+        TurnEvent::TalkMessage {
+            expected_turn_id,
+            content,
+        } if held_turn_is(state, &expected_turn_id) => {
+            handle_talk_message(state, expected_turn_id, content)
+        }
+        TurnEvent::TalkResume { expected_turn_id } if held_turn_is(state, &expected_turn_id) => {
+            handle_talk_resume(state, expected_turn_id)
+        }
+        TurnEvent::TalkHoldRequested { .. }
+        | TurnEvent::TalkMessage { .. }
+        | TurnEvent::TalkResume { .. } => Err(invalid_state(state)),
+
         TurnEvent::FailTurn {
             expected_turn_id,
             action_id,
@@ -283,7 +321,9 @@ fn finish_pending_completion(
             ActivePhase::AwaitingToolBatch { .. } | ActivePhase::AwaitingHook { .. } => {
                 return Err(invalid_state(state));
             }
-            ActivePhase::AwaitingCompletion { .. } | ActivePhase::AwaitingCompaction { .. } => {
+            ActivePhase::AwaitingCompletion { .. }
+            | ActivePhase::AwaitingCompaction { .. }
+            | ActivePhase::Held => {
                 return Err(invalid_state(state));
             }
         },
@@ -403,9 +443,12 @@ fn finish_pending_hook(
             let resolution = fail_tool_batch_hook(tools, batch, &action_id, error, determinism)?;
             apply_tool_batch_transition(state, resolution)
         }
-        (ActivePhase::AwaitingCompletion { .. } | ActivePhase::AwaitingCompaction { .. }, _) => {
-            Err(invalid_state(state))
-        }
+        (
+            ActivePhase::AwaitingCompletion { .. }
+            | ActivePhase::AwaitingCompaction { .. }
+            | ActivePhase::Held,
+            _,
+        ) => Err(invalid_state(state)),
     }
 }
 
@@ -554,6 +597,19 @@ fn finish_agent_completion(
     result: Result<CompletionResult, ProtocolError>,
     determinism: DeterminismContext,
 ) -> Result<Outcome, CoreError> {
+    // the reasoning guard stops a call whose reasoning loops. The
+    // first stop resends the call with a note to act; a second ends the turn.
+    let result = match result {
+        Ok(result) => {
+            match observe_turn_reasoning(state, &action_id, &result, determinism.time_unix_ms)? {
+                Some((trip, retry)) => {
+                    return finish_after_reasoning_trip(state, action_id, trip, retry, determinism);
+                }
+                None => Ok(result),
+            }
+        }
+        Err(error) => Err(error),
+    };
     let event = match result {
         Ok(result) => CompletionEvent::Succeeded { action_id, result },
         Err(error) if is_context_overflow(&error) => {
@@ -568,9 +624,135 @@ fn finish_agent_completion(
                 }
             };
         }
-        Err(error) => CompletionEvent::Failed { action_id, error },
+        Err(error) => {
+            // on a retryable provider failure past the normal
+            // retries, park the turn and let the Runtime probe with backoff;
+            // the client sees a waiting status, not an error.
+            if let Some(outcome) = park_on_provider_outage(state, &error, determinism)? {
+                return Ok(outcome);
+            }
+            CompletionEvent::Failed { action_id, error }
+        }
     };
     apply_completion_event(state, event, determinism)
+}
+
+/// Feeds a finished call's reasoning to the turn's reasoning guard.
+///
+/// Returns the trip and whether the turn may still resend the call with a
+/// note (the first stop this turn).
+fn observe_turn_reasoning(
+    state: &mut HarnessState,
+    action_id: &str,
+    result: &CompletionResult,
+    now_unix_ms: u64,
+) -> Result<Option<(ReasoningTrip, bool)>, CoreError> {
+    let Some(settings) = state.config().settings.turn.reasoning_guard.clone() else {
+        return Ok(None);
+    };
+    let reasoning: String = result
+        .parts
+        .iter()
+        .filter_map(|part| match part {
+            CompletionResultPart::Semantic(CompletionResultSemanticPart::Reasoning {
+                content,
+                ..
+            }) => Some(
+                content
+                    .iter()
+                    .filter_map(|item| match item {
+                        ReasoningContent::Text { text } | ReasoningContent::Summary { text } => {
+                            Some(text.as_str())
+                        }
+                        ReasoningContent::Redacted { .. } => None,
+                    })
+                    .collect::<String>(),
+            ),
+            _ => None,
+        })
+        .collect();
+    if reasoning.is_empty() {
+        return Ok(None);
+    }
+    let active = state.require_active_mut()?;
+    let guard = active
+        .reasoning_guard
+        .get_or_insert_with(|| ReasoningGuard::new(settings, action_id.to_string()));
+    let trip = guard.observe(&reasoning, false, now_unix_ms);
+    let retry = active.reasoning_trips == 0;
+    if trip.is_some() {
+        active.reasoning_trips += 1;
+    }
+    Ok(trip.map(|trip| (trip, retry)))
+}
+
+/// After the reasoning guard stopped a call: resend once with the note, then
+/// fail the turn on a second stop.
+fn finish_after_reasoning_trip(
+    state: &mut HarnessState,
+    action_id: String,
+    trip: ReasoningTrip,
+    retry: bool,
+    determinism: DeterminismContext,
+) -> Result<Outcome, CoreError> {
+    if retry {
+        let mut outcome = Outcome::quiet();
+        outcome.observe(Observation::AgentCompletionCandidateDiscarded {
+            turn_id: active_turn_id(state)?.to_string(),
+            action_id,
+            cause: CandidateDiscardCause::Retry,
+        });
+        let note = trip.note();
+        let context = state.take_context_unless_steering_waits()?;
+        state.context.extend_current_turn(context);
+        state.context.push_in_current_turn(note);
+        let action = continue_active_turn(state)?;
+        outcome = outcome.after(outcome_for_action(state, action)?);
+        return Ok(outcome);
+    }
+    apply_completion_event(
+        state,
+        CompletionEvent::Failed {
+            action_id,
+            error: trip.error(false),
+        },
+        determinism,
+    )
+}
+
+/// Parks the turn on a retryable provider failure while the outage budget
+/// lasts, so the Runtime probes with backoff and resends instead of failing.
+fn park_on_provider_outage(
+    state: &mut HarnessState,
+    error: &ProtocolError,
+    determinism: DeterminismContext,
+) -> Result<Option<Outcome>, CoreError> {
+    let settings = state.config().settings.turn.provider_retry;
+    if settings.is_none() || !error.retryable {
+        return Ok(None);
+    }
+    let previous = state.require_active()?.provider_retry.clone();
+    let Some(retry) =
+        ProviderRetry::after_failure(settings, previous.as_ref(), error, determinism.time_unix_ms)
+    else {
+        return Ok(None);
+    };
+    let active = state.require_active_mut()?;
+    active.provider_retry = Some(retry.clone());
+    let wait_ms = retry
+        .not_before_unix_ms
+        .saturating_sub(determinism.time_unix_ms);
+    let mut outcome = Outcome::quiet();
+    outcome.observe(Observation::Warning {
+        turn_id: Some(active.turn_id.clone()),
+        code: WarningCode::ProviderOutageWait,
+        message: format!(
+            "Waiting for the model provider to recover (attempt {}, next probe in {} ms).",
+            retry.attempt, wait_ms
+        ),
+        details: serde_json::json!({ "providerRetry": retry }),
+    });
+    Ok(Some(outcome))
 }
 
 fn apply_lifecycle_hook_resolution(
@@ -829,10 +1011,29 @@ fn apply_accepted_completion(
             output,
             stop_reason,
         } => {
+            if state.require_active()?.in_talk {
+                // The agent answered a talk message with no tools (ADR 0033):
+                // the reply joins the history and the turn waits for the user
+                // again, holding its output back from the terminal state until
+                // the resume. The assistant message observation already
+                // landed; the hold itself never released, so nothing new is
+                // observed.
+                state.require_active_mut()?.phase = ActivePhase::Held;
+                return Ok(outcome);
+            }
             state.mark_model_input_ready()?;
             Ok(outcome.after(complete_output(state, output, stop_reason)?))
         }
         AcceptedCompletionContinuation::ToolBatch(transition) => {
+            if state.require_active()?.in_talk {
+                // The catalog the talk reply carried was empty, so a tool
+                // call here is a provider contract violation, not a talk
+                // answer. Fail loudly rather than silently dropping calls the
+                // model believes ran.
+                return Err(CoreError::invariant(
+                    "a talk reply must not carry tool calls",
+                ));
+            }
             Ok(outcome.after(apply_tool_batch_transition(state, *transition)?))
         }
     }
@@ -882,6 +1083,10 @@ fn apply_tool_batch_transition(
                 // assistant message's content, never tool results.
                 let output = state.context.latest_assistant_content_in_current_turn();
                 finish_completed_turn(state, output, Some(TurnStopReason::IterationLimit))?
+            } else if state.require_active()?.hold_requested {
+                // ADR 0033: the user's talk hold outranks pending steering: it
+                // stays queued and lands at the next boundary after the resume.
+                open_talk_hold(state)?
             } else {
                 let action = continue_active_turn(state)?;
                 outcome_for_action(state, action)?
@@ -1225,9 +1430,14 @@ fn start_turn(
             pending_context: Vec::new(),
             model_input_ready: false,
             output_limit_retries: 0,
+            provider_retry: None,
+            reasoning_guard: None,
+            reasoning_trips: 0,
             output_type,
             delivered_steering: 0,
             input_reduced: false,
+            hold_requested: false,
+            in_talk: false,
         });
         return Ok(Outcome::action(pending_single_action(state)?));
     }
@@ -1336,9 +1546,14 @@ fn commit_turn(
         pending_context: Vec::new(),
         model_input_ready: true,
         output_limit_retries: 0,
+        provider_retry: None,
+        reasoning_guard: None,
+        reasoning_trips: 0,
         output_type,
         delivered_steering: 0,
         input_reduced: false,
+        hold_requested: false,
+        in_talk: false,
     });
     let action = pending_single_action(state)?;
     outcome.absorb(outcome_for_action(state, action)?);
@@ -1438,6 +1653,67 @@ fn abandon_turn(
         });
     }
     Ok(outcome)
+}
+
+/// Whether `expected_turn_id` names the turn the talk hold has open (ADR
+/// 0033): the turn is active, the hold is open, and its phase waits for the
+/// user. Everything else is a stale turn.
+fn held_turn_is(state: &HarnessState, expected_turn_id: &str) -> bool {
+    state.active().is_some_and(|active| {
+        active.turn_id == expected_turn_id
+            && active.in_talk
+            && matches!(active.phase, ActivePhase::Held)
+    })
+}
+
+/// Opens the talk hold at the tool boundary (ADR 0033): the pending request
+/// clears, the turn waits for the user, and no model step and no tool call
+/// runs until a resume or an interrupt answers it.
+fn open_talk_hold(state: &mut HarnessState) -> Result<Outcome, CoreError> {
+    let active = state.require_active_mut()?;
+    active.hold_requested = false;
+    active.in_talk = true;
+    active.phase = ActivePhase::Held;
+    let turn_id = active.turn_id.clone();
+    let mut outcome = Outcome::quiet();
+    outcome.observe(Observation::TurnHeld { turn_id });
+    Ok(outcome)
+}
+
+/// One user message inside an open hold (ADR 0033): the message joins the
+/// turn's context and the Core issues an agent completion whose catalog the
+/// delivery projector empties while the hold is open, so the agent answers
+/// the talk and nothing else. The accepted reply returns to the hold in
+/// [`apply_accepted_completion`].
+fn handle_talk_message(
+    state: &mut HarnessState,
+    expected_turn_id: String,
+    content: Vec<ContentBlock>,
+) -> Result<Outcome, CoreError> {
+    validate_turn_id(&expected_turn_id, "talk message turn_id")?;
+    let message = StoredMessage::visible(content_to_user_message(content)?);
+    state.context.push_in_current_turn(message);
+    state.mark_model_input_ready()?;
+    let phase = next_completion(state)?;
+    let action = install_active_phase(state, phase)?;
+    outcome_for_action(state, action)
+}
+
+/// Releases an open hold (ADR 0033): the turn's next model step carries the
+/// talk in its context, and the delivery projector restores the full tool
+/// catalog with it.
+fn handle_talk_resume(
+    state: &mut HarnessState,
+    expected_turn_id: String,
+) -> Result<Outcome, CoreError> {
+    validate_turn_id(&expected_turn_id, "talk resume turn_id")?;
+    let turn_id = active_turn_id(state)?.to_string();
+    state.require_active_mut()?.in_talk = false;
+    let phase = next_completion(state)?;
+    let action = install_active_phase(state, phase)?;
+    let mut outcome = Outcome::quiet();
+    outcome.observe(Observation::TurnReleased { turn_id });
+    Ok(outcome.after(outcome_for_action(state, action)?))
 }
 
 fn validate_turn_id(turn_id: &str, label: &str) -> Result<(), CoreError> {
@@ -1575,5 +1851,200 @@ mod tests {
                         && message_text(message).contains("stop now")
                 })
         );
+    }
+
+    /// The talk hold, as ADR 0033 opens it: `turn-1` asked to talk while a
+    /// direct tool ran, and the tool's boundary opened the hold.
+    fn turn_1_holding_a_talk() -> HarnessState {
+        let running = advance_llm(
+            started(),
+            assistant_tool("read_file", json!({ "path": "a.txt" })),
+        );
+        let Some(Action::RuntimeBuiltinTool { effect_id, .. }) = running.effect else {
+            panic!("expected a direct tool action");
+        };
+        let requested = advance(
+            running.state,
+            HarnessCommand::TalkHoldRequested {
+                expected_turn_id: "turn-1".to_string(),
+            },
+        )
+        .unwrap()
+        .state;
+        assert!(requested.active().unwrap().hold_requested);
+        advance_tool(requested, effect_id, json!({ "content": "done" }), None).state
+    }
+
+    #[test]
+    fn a_talk_hold_opens_at_the_tool_boundary() {
+        let holding = turn_1_holding_a_talk();
+
+        let active = holding.active().unwrap();
+        assert!(matches!(active.phase, ActivePhase::Held));
+        assert!(active.in_talk);
+        assert!(!active.hold_requested);
+        assert!(turn_outcome(&holding).is_none());
+    }
+
+    #[test]
+    fn the_hold_open_observation_names_the_turn() {
+        let running = advance_llm(
+            started(),
+            assistant_tool("read_file", json!({ "path": "a.txt" })),
+        );
+        let Some(Action::RuntimeBuiltinTool { effect_id, .. }) = running.effect else {
+            panic!("expected a direct tool action");
+        };
+        let requested = advance(
+            running.state,
+            HarnessCommand::TalkHoldRequested {
+                expected_turn_id: "turn-1".to_string(),
+            },
+        )
+        .unwrap()
+        .state;
+
+        let held = advance_tool(requested, effect_id, json!({ "content": "done" }), None);
+
+        assert_eq!(held.effect, None);
+        assert!(held.observations.contains(&Observation::TurnHeld {
+            turn_id: "turn-1".to_string()
+        }));
+    }
+
+    #[test]
+    fn a_talk_message_answers_and_the_reply_returns_to_the_hold() {
+        let holding = turn_1_holding_a_talk();
+
+        let asked = advance(
+            holding,
+            HarnessCommand::TalkMessage {
+                expected_turn_id: "turn-1".to_string(),
+                content: vec![ContentBlock::text("where are we?".to_string())],
+            },
+        )
+        .unwrap();
+
+        assert!(matches!(asked.effect, Some(Action::Completion { .. })));
+        let active = asked.state.active().unwrap();
+        assert!(matches!(
+            active.phase,
+            ActivePhase::AwaitingCompletion { .. }
+        ));
+        assert!(active.in_talk);
+        assert_eq!(
+            message_text(asked.state.context.messages().last().unwrap()),
+            "where are we?"
+        );
+
+        // The reply carries no tool call, so the turn holds again.
+        let answered = advance_llm(asked.state, assistant_text("almost done"));
+
+        assert!(matches!(
+            answered.state.active().unwrap().phase,
+            ActivePhase::Held
+        ));
+        assert!(answered.state.active().unwrap().in_talk);
+        assert!(turn_outcome(&answered.state).is_none());
+        assert!(
+            !answered
+                .observations
+                .iter()
+                .any(|observation| matches!(observation, Observation::TurnReleased { .. }))
+        );
+        assert_eq!(
+            message_text(answered.state.context.messages().last().unwrap()),
+            "almost done"
+        );
+    }
+
+    #[test]
+    fn a_talk_reply_with_tool_calls_is_an_invariant_violation() {
+        let holding = turn_1_holding_a_talk();
+        let asked = advance(
+            holding,
+            HarnessCommand::TalkMessage {
+                expected_turn_id: "turn-1".to_string(),
+                content: vec![ContentBlock::text("one more file?".to_string())],
+            },
+        )
+        .unwrap()
+        .state;
+
+        let action_id = awaiting_action_id(&asked);
+        let refused = advance(
+            asked,
+            HarnessCommand::CompletionSucceeded {
+                action_id,
+                result: CompletionResult {
+                    parts: vec![CompletionResultPart::Semantic(
+                        CompletionResultSemanticPart::ToolCall {
+                            id: "call-1".to_string(),
+                            name: "read_file".to_string(),
+                            arguments_json: json!({ "path": "b.txt" }).to_string(),
+                            meta: None,
+                        },
+                    )],
+                    finish_reason: CompletionFinishReason::ToolCall,
+                    usage: test_usage(),
+                },
+            },
+        );
+
+        let error = refused.expect_err("a talk reply with tool calls must fail");
+        assert!(
+            error
+                .to_string()
+                .contains("a talk reply must not carry tool calls")
+        );
+    }
+
+    #[test]
+    fn a_talk_resume_releases_the_hold_and_continues_the_turn() {
+        let holding = turn_1_holding_a_talk();
+
+        let resumed = advance(
+            holding,
+            HarnessCommand::TalkResume {
+                expected_turn_id: "turn-1".to_string(),
+            },
+        )
+        .unwrap();
+
+        assert!(matches!(resumed.effect, Some(Action::Completion { .. })));
+        assert!(resumed.observations.contains(&Observation::TurnReleased {
+            turn_id: "turn-1".to_string()
+        }));
+        let active = resumed.state.active().unwrap();
+        assert!(matches!(
+            active.phase,
+            ActivePhase::AwaitingCompletion { .. }
+        ));
+        assert!(!active.in_talk);
+
+        // The turn still completes after the talk.
+        let finished = advance_llm(resumed.state, assistant_text("all done"));
+
+        assert!(turn_outcome(&finished.state).is_some());
+    }
+
+    #[test]
+    fn an_interrupt_during_the_hold_ends_the_turn() {
+        let holding = turn_1_holding_a_talk();
+
+        let interrupted = advance(
+            holding,
+            HarnessCommand::Interrupt {
+                expected_turn_id: "turn-1".to_string(),
+                reason: Some("talk later".to_string()),
+            },
+        )
+        .unwrap();
+
+        assert_eq!(interrupted.effect, None);
+        assert!(matches!(
+            turn_outcome(&interrupted.state),
+            Some(TurnOutcome::Interrupted { .. })
+        ));
     }
 }

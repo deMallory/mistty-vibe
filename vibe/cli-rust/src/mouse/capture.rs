@@ -47,6 +47,7 @@ pub(crate) fn cancel_capture(app: &mut App, keep_selection: bool) {
                 | MouseTarget::OnboardingPreview
                 | MouseTarget::OnboardingLinks
                 | MouseTarget::OnboardingInputs
+                | MouseTarget::ModalText
         ) {
             if keep_selection {
                 selection::end_drag(app);

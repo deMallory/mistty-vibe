@@ -28,7 +28,7 @@ _QUESTIONS = [
 
 _DOWN = "\x1b[B"
 # Drag across the question title inside the box (1-based SGR coordinates).
-_DRAG_TITLE = "\x1b[<0;3;32M\x1b[<32;45;32M\x1b[<0;45;32m"
+_DRAG_TITLE = "\x1b[<0;3;30M\x1b[<32;45;30M\x1b[<0;45;30m"
 
 timeline: Timeline = [
     "pick a color\r",

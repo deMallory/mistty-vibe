@@ -1,0 +1,15 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mistty-ledger",
+  "version": "0.1.0",
+  "description": "Carries context across turns: post_agent writes a ledger entry for the turn, pre_agent adds the matching entries as context.",
+  "author": {
+    "name": "deMallory"
+  },
+  "extensions": {
+    "ai.mistral.vibe": {
+      "schemaVersion": 1,
+      "toolNamespace": "mistty_ledger"
+    }
+  }
+}

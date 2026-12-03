@@ -67,7 +67,7 @@ fn completed_and_failed_turns_keep_unpaused_queue_working() {
         let mut app = app();
         message_queue::sync(&mut app, &queue(false));
         completed(&mut app, status);
-        assert_title_without_bell(&mut app, ">> Vibe");
+        assert_title_without_bell(&mut app, ">> MISTTy");
         assert!(matches!(app.session.status, Status::Ready), "{status}");
     }
 }
@@ -79,11 +79,11 @@ fn paused_queue_does_not_hide_genuine_completion() {
     completed(&mut app, "completed");
     assert_eq!(
         vibe_rs::terminal_notifier::title(&app),
-        "Vibe - Task Complete"
+        "MISTTy - Task Complete"
     );
     assert!(app.terminal_notifier.take_bell());
     app.terminal_notifier.set_focus(true);
-    assert_title_without_bell(&mut app, "Vibe");
+    assert_title_without_bell(&mut app, "MISTTy");
 }
 
 #[test]
@@ -92,7 +92,7 @@ fn interrupted_turn_does_not_ring_and_keeps_remaining_queue_working() {
         let mut app = app();
         message_queue::sync(&mut app, &queue(paused));
         completed(&mut app, "interrupted");
-        assert_title_without_bell(&mut app, if paused { "Vibe" } else { ">> Vibe" });
+        assert_title_without_bell(&mut app, if paused { "MISTTy" } else { ">> MISTTy" });
         assert!(matches!(app.session.status, Status::Ready));
     }
 }
@@ -110,7 +110,7 @@ async fn reachable_incomplete_stream_retry_returns_before_completion() {
     );
     assert_eq!(app.session.incomplete_stream_retries, 1);
     assert!(matches!(app.session.status, Status::Generating { .. }));
-    assert_title_without_bell(&mut app, ">> Vibe");
+    assert_title_without_bell(&mut app, ">> MISTTy");
 }
 
 #[test]
@@ -118,9 +118,9 @@ fn queue_updates_pause_and_resume_work_without_a_bell() {
     let mut app = app();
     app.set_status(Status::Ready);
     for (queue, title) in [
-        (queue(false), ">> Vibe"),
-        (queue(true), "Vibe"),
-        (queue(false), ">> Vibe"),
+        (queue(false), ">> MISTTy"),
+        (queue(true), "MISTTy"),
+        (queue(false), ">> MISTTy"),
     ] {
         notify(
             &mut app,
@@ -136,10 +136,10 @@ fn resuming_a_paused_queue_restores_the_running_title_without_a_bell() {
     let mut app = app();
     app.set_status(Status::Ready);
     message_queue::sync(&mut app, &queue(true));
-    assert_title_without_bell(&mut app, "Vibe");
+    assert_title_without_bell(&mut app, "MISTTy");
     message_queue::resume(&mut app, &stub());
     assert!(!app.queue.paused);
-    assert_title_without_bell(&mut app, ">> Vibe");
+    assert_title_without_bell(&mut app, ">> MISTTy");
 }
 
 #[test]
@@ -150,7 +150,7 @@ fn removing_the_last_queued_turn_restores_idle_without_a_bell() {
     app.queue.selected = Some("next-message".into());
     message_queue::remove_selected(&mut app, &stub());
     assert!(app.queue.is_empty());
-    assert_title_without_bell(&mut app, "Vibe");
+    assert_title_without_bell(&mut app, "MISTTy");
 }
 
 #[test]
@@ -160,7 +160,7 @@ fn answering_approval_restores_the_remaining_question_without_a_bell() {
     question(&mut app);
     approval(&mut app);
     assert!(app.question_app.open && app.approval.open);
-    assert_title_without_bell(&mut app, "? Vibe");
+    assert_title_without_bell(&mut app, "? MISTTy");
     app.terminal_notifier.set_focus(false);
     approval::apply_event(
         &mut app,
@@ -169,7 +169,7 @@ fn answering_approval_restores_the_remaining_question_without_a_bell() {
         },
     );
     assert!(app.question_app.open && !app.approval.open);
-    assert_title_without_bell(&mut app, "? Vibe");
+    assert_title_without_bell(&mut app, "? MISTTy");
 }
 
 #[test]
@@ -188,7 +188,7 @@ fn dismissing_a_question_preserves_the_remaining_approval_without_a_bell() {
         }),
     );
     assert!(app.approval.open && !app.question_app.open);
-    assert_title_without_bell(&mut app, "? Vibe");
+    assert_title_without_bell(&mut app, "? MISTTy");
 }
 
 #[test]
@@ -200,17 +200,17 @@ fn queue_transitions_preserve_open_dialog_titles_without_a_bell() {
         app.terminal_notifier.set_focus(false);
         message_queue::sync(&mut app, &queue(false));
         completed(&mut app, "completed");
-        assert_title_without_bell(&mut app, "? Vibe");
+        assert_title_without_bell(&mut app, "? MISTTy");
         notify(
             &mut app,
             notification::TURN_QUEUE_UPDATED,
             json!({"queue": queue(true)}),
         );
-        assert_title_without_bell(&mut app, "? Vibe");
+        assert_title_without_bell(&mut app, "? MISTTy");
         message_queue::resume(&mut app, &stub());
-        assert_title_without_bell(&mut app, "? Vibe");
+        assert_title_without_bell(&mut app, "? MISTTy");
         app.queue.selected = Some("next-message".into());
         message_queue::remove_selected(&mut app, &stub());
-        assert_title_without_bell(&mut app, "? Vibe");
+        assert_title_without_bell(&mut app, "? MISTTy");
     }
 }

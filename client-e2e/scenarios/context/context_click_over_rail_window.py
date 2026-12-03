@@ -16,10 +16,10 @@ from e2e.app_server.scenario import Timeline
 handshake = handshake()
 request_methods = {"session/context/read"}
 
+# The gauge is left-aligned on the bar's ctx row.
 _ROW = 40
-_WIDTH = 120
 _GAUGE = "ctx █▎     42.3k/200k"
-_CLICK_X = _WIDTH - len(_GAUGE) + 2
+_CLICK_X = len(_GAUGE) - 5
 _CLICK = f"\x1b[<0;{_CLICK_X};{_ROW}M\x1b[<0;{_CLICK_X};{_ROW}m"
 _CTRL_X = "\x18"
 

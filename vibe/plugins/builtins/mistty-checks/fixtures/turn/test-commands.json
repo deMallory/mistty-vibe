@@ -1,0 +1,201 @@
+{
+  "steps": [
+    {
+      "event": {
+        "hook_event_name": "pre_agent",
+        "session_id": "s1",
+        "cwd": "/project"
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": null,
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "post_tool",
+        "session_id": "s1",
+        "cwd": "/project",
+        "tool_name": "file_system.edit",
+        "tool_status": "success",
+        "tool_input": {
+          "file_path": "src/lib.rs"
+        }
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": null,
+        "record": "{\"untested_edits\": [\"src/lib.rs\"], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "post_agent",
+        "session_id": "s1",
+        "cwd": "/project",
+        "response_text": "Done."
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": {
+          "decision": "deny",
+          "reason": "These files changed after the last test run in this turn: src/lib.rs. Run the tests that cover them before you finish, or say why they cannot run."
+        },
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "post_tool",
+        "session_id": "s1",
+        "cwd": "/project",
+        "tool_name": "file_system.bash",
+        "tool_status": "success",
+        "tool_input": {
+          "command": "cd harness/core && cargo test checks"
+        },
+        "tool_output": {
+          "returncode": 0
+        }
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": null,
+        "record": "{\"untested_edits\": [], \"ran_tests\": true, \"last_test_failed\": false, \"retries\": 1}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "post_agent",
+        "session_id": "s1",
+        "cwd": "/project",
+        "response_text": "Done."
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": null,
+        "record": "{\"untested_edits\": [], \"ran_tests\": true, \"last_test_failed\": false, \"retries\": 1}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "post_tool",
+        "session_id": "s1",
+        "cwd": "/project",
+        "tool_name": "file_system.edit",
+        "tool_status": "success",
+        "tool_input": {
+          "file_path": "src/lib.rs"
+        }
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": null,
+        "record": "{\"untested_edits\": [\"src/lib.rs\"], \"ran_tests\": true, \"last_test_failed\": false, \"retries\": 1}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "post_tool",
+        "session_id": "s1",
+        "cwd": "/project",
+        "tool_name": "file_system.bash",
+        "tool_status": "success",
+        "tool_input": {
+          "command": "git commit -m 'make tests pass'"
+        },
+        "tool_output": {
+          "returncode": 0
+        }
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": null,
+        "record": "{\"untested_edits\": [\"src/lib.rs\"], \"ran_tests\": true, \"last_test_failed\": false, \"retries\": 1}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "post_agent",
+        "session_id": "s1",
+        "cwd": "/project",
+        "response_text": "Done."
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": {
+          "decision": "deny",
+          "reason": "These files changed after the last test run in this turn: src/lib.rs. Run the tests that cover them before you finish, or say why they cannot run."
+        },
+        "record": "{\"untested_edits\": [], \"ran_tests\": true, \"last_test_failed\": false, \"retries\": 2}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "post_tool",
+        "session_id": "s1",
+        "cwd": "/project",
+        "tool_name": "file_system.bash",
+        "tool_status": "success",
+        "tool_input": {
+          "command": "./vendor/bin/phpunit"
+        },
+        "tool_output": {
+          "returncode": 0
+        }
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": null,
+        "record": "{\"untested_edits\": [], \"ran_tests\": true, \"last_test_failed\": false, \"retries\": 2}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "post_agent",
+        "session_id": "s1",
+        "cwd": "/project",
+        "response_text": "Done."
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": null,
+        "record": "{\"untested_edits\": [], \"ran_tests\": true, \"last_test_failed\": false, \"retries\": 2}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "post_tool",
+        "session_id": "s1",
+        "cwd": "/project",
+        "tool_name": "file_system.bash",
+        "tool_status": "success",
+        "tool_input": {
+          "command": "npm install"
+        },
+        "tool_output": {
+          "returncode": 0
+        }
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": null,
+        "record": "{\"untested_edits\": [], \"ran_tests\": true, \"last_test_failed\": false, \"retries\": 2}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "post_agent",
+        "session_id": "s1",
+        "cwd": "/project",
+        "response_text": "Done."
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": null,
+        "record": "{\"untested_edits\": [], \"ran_tests\": true, \"last_test_failed\": false, \"retries\": 2}"
+      }
+    }
+  ]
+}

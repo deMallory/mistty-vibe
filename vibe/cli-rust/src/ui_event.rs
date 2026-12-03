@@ -8,9 +8,10 @@ use tokio::sync::mpsc;
 use crate::app::App;
 use crate::server::Client;
 use crate::{
-    agents, approval, connector_auth, debug_console, feedback, log_level_picker, mcp, mcp_oauth,
-    message_queue, model_picker, older_history, paste_image, question_app, rewind, sessions_page,
-    storage_panel, subagents, theme_picker, thinking_picker, turn_summary, usage_gauge,
+    agents, approval, connector_auth, debug_console, feedback, input_resources, log_level_picker,
+    mcp, mcp_oauth, message_queue, model_picker, older_history, paste_image, question_app, rewind,
+    sessions_page, storage_panel, subagents, theme_picker, thinking_picker, turn_summary,
+    usage_gauge,
 };
 
 /// Room for every answer in flight at once; senders await rather than drop.
@@ -61,6 +62,7 @@ ui_events! {
     Cd(crate::commands::cd::Event),
     Dirs(crate::dir_completion::Event),
     DirListing(crate::dir_complete::Listed),
+    InputResources(input_resources::Event),
 }
 
 /// Run `task` off the main thread and hand its answer back, holding the app busy until it lands.
@@ -88,6 +90,7 @@ pub fn apply(app: &mut App, client: &Arc<Client>, event: UiEvent) {
         UiEvent::Feedback(event) => feedback::apply_event(app, event),
         UiEvent::Narrator(event) => turn_summary::apply_event(app, event),
         UiEvent::Sessions(event) => sessions_page::apply_event(app, client, event),
+        UiEvent::InputResources(event) => input_resources::apply_event(app, event),
         UiEvent::Storage(event) => storage_panel::apply_event(app, client, event),
         UiEvent::Queue(event) => {
             if let Some(session) = message_queue::apply_event(app, client, event) {

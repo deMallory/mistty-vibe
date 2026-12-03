@@ -33,4 +33,4 @@ timeline: Timeline = [
     turn_completed(),
 ]
 
-expected_titles = ("Vibe", "Session]2;unsafe café")
+expected_titles = ("MISTTy", "Session]2;unsafe café")

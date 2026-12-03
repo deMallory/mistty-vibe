@@ -7,7 +7,7 @@ use vibe_rs::ui::footer_gauge::{bar, level, Usage};
 use vibe_rs::ui::theme;
 use vibe_rs::usage_gauge;
 
-use crate::support::{bottom_bar, bottom_bar_row, column, row};
+use crate::support::{bottom_bar, bottom_bar_last_row, column, row};
 
 fn app(usage: Value) -> App {
     let mut app = App::default();
@@ -61,26 +61,26 @@ fn another_model_hides_the_usage_read_for_the_previous_credential() {
     app.session.startup_config.active_model = "local-model".into();
 
     assert_eq!(usage_gauge::footer_usage(&app), None);
-    assert!(!bottom_bar_row(&mut app, 120).contains("usage"));
+    assert!(!bottom_bar_last_row(&mut app, 120).contains("usage"));
 }
 
 #[test]
 fn a_wide_row_shows_the_usage_then_the_context() {
     let mut app = app(json!({ "usagePercentage": 40.0 }));
 
-    let row = bottom_bar_row(&mut app, 120);
+    let row = bottom_bar_last_row(&mut app, 120);
 
-    let tail = "   usage ██▍    40% · ctx ▎      23k/600k";
-    assert!(row.ends_with(tail), "{row:?}");
+    assert!(row.starts_with("ctx ▎      23k/600k"), "{row:?}");
+    assert!(row.trim_end().ends_with("usage ██▍    40%"), "{row:?}");
 }
 
 #[test]
 fn without_a_budget_no_usage_gauge_is_painted() {
     let mut app = app(Value::Null);
 
-    let row = bottom_bar_row(&mut app, 120);
+    let row = bottom_bar_last_row(&mut app, 120);
 
-    assert!(row.ends_with("   ctx ▎      23k/600k"), "{row:?}");
+    assert!(row.trim_end().ends_with("ctx ▎      23k/600k"), "{row:?}");
     assert!(!row.contains("usage"));
 }
 
@@ -91,41 +91,40 @@ fn pay_as_you_go_reads_by_the_gauge_and_a_spent_allowance_reads_full() {
     let mut spent = app(json!({ "usagePercentage": 100.0, "paygEnabled": false }));
     let mut nearly = app(json!({ "usagePercentage": 99.7, "paygEnabled": false }));
     let usage = |app: &mut App| {
-        let row = bottom_bar_row(app, 120);
-        row[row.find("usage").expect("usage")..row.find(" · ctx").expect("ctx")].to_owned()
+        let row = bottom_bar_last_row(app, 120);
+        row[row.find("usage").expect("usage")..].trim_end().to_owned()
     };
 
     assert_eq!(usage(&mut payg), "usage ██▍    40% · PAYG");
     assert_eq!(usage(&mut billed), "usage ██████ 104% · PAYG");
     assert_eq!(usage(&mut spent), "usage ██████ 100%");
     assert_eq!(usage(&mut nearly), "usage █████▉ 99%");
-    assert!(!bottom_bar_row(&mut spent, 50).contains("paused"));
+    assert!(!bottom_bar_last_row(&mut spent, 50).contains("paused"));
 }
 
 #[test]
 fn narrowing_turns_bars_into_levels_then_drops_their_numbers() {
     let mut app = app(json!({ "usagePercentage": 40.0 }));
-    let mut row = |width| bottom_bar_row(&mut app, width).trim_end().to_owned();
+    let mut row = |width| bottom_bar_last_row(&mut app, width).trim_end().to_owned();
 
-    let wide = "/tmp/project usage ██▍    40% · ctx ▎      23k/600k";
-    let width = wide.chars().count() as u16;
-    assert_eq!(row(width), wide);
-    // The gauges give way first, context then usage; the cwd keeps its path.
-    assert_eq!(
-        row(width - 1),
-        "/tmp/project           usage ██▍    40% · ctx ▁ 4%"
-    );
-    assert_eq!(row(38), "/tmp/project    usage ▃ 40% · ctx ▁ 4%");
-    assert_eq!(row(34), "…/project ⧉ usage ▃ 40% · ctx ▁ 4%");
-    assert_eq!(row(32), "/tmp/project usage ▃ 40% · ctx ▁");
+    // The context gauge is the row's left side, the usage gauge its right.
+    assert!(row(120).starts_with("ctx ▎      23k/600k"), "{:?}", row(120));
+    assert!(row(120).ends_with("usage ██▍    40%"), "{:?}", row(120));
+    // Narrowing drops the context gauge's numbers first, then the usage's, then the context.
+    assert!(row(50).starts_with("ctx ▎      23k/600k"), "{:?}", row(50));
+    assert!(row(50).ends_with("usage ██▍    40%"), "{:?}", row(50));
+    assert!(row(30).starts_with("ctx ▁ 4%"), "{:?}", row(30));
+    assert!(row(30).ends_with("usage ██▍    40%"), "{:?}", row(30));
+    assert_eq!(row(14).trim(), "usage ▃ 40%", "{:?}", row(14));
 }
 
 /// The usage fill's color at `percent`, with or without pay-as-you-go.
 fn usage_fill(percent: f64, payg: bool) -> Option<ratatui::style::Color> {
     let mut app = app(json!({ "usagePercentage": percent, "paygEnabled": payg }));
     let buffer = bottom_bar(&mut app, 120);
-    let at = column(&row(&buffer, 0), "usage ") + "usage ".len() as u16;
-    buffer[(at, 0)].style().fg
+    let y = buffer.area.height - 1;
+    let at = column(&row(&buffer, y), "usage ") + "usage ".len() as u16;
+    buffer[(at, y)].style().fg
 }
 
 #[test]
@@ -146,11 +145,12 @@ fn with_pay_as_you_go_the_usage_fill_keeps_its_color() {
 fn the_fills_paint_on_their_track_and_the_labels_stay_muted() {
     let mut app = app(json!({ "usagePercentage": 95.0 }));
     let buffer = bottom_bar(&mut app, 120);
-    let row = row(&buffer, 0);
-    let at = |text: &str| buffer[(column(&row, text), 0)].style();
-    let usage = column(&row, "usage ") + "usage ".len() as u16;
-    let ctx = column(&row, "ctx ") + "ctx ".len() as u16;
-    let style = |x: u16| buffer[(x, 0)].style();
+    let y = buffer.area.height - 1;
+    let line = row(&buffer, y);
+    let at = |text: &str| buffer[(column(&line, text), y)].style();
+    let usage = column(&line, "usage ") + "usage ".len() as u16;
+    let ctx = column(&line, "ctx ") + "ctx ".len() as u16;
+    let style = |x: u16| buffer[(x, y)].style();
 
     assert_eq!(style(usage).bg, Some(theme::gauge_track()));
     assert_eq!(
@@ -159,6 +159,7 @@ fn the_fills_paint_on_their_track_and_the_labels_stay_muted() {
         "the context never warns"
     );
     assert_eq!(style(ctx + 5).bg, Some(theme::gauge_track()), "the track");
-    assert_eq!(at("usage"), at("/tmp/project"));
-    assert_eq!(at("95%"), at("/tmp/project"));
+    assert_eq!(at("usage"), at("ctx"));
+    assert_eq!(at("95%"), at("ctx"));
 }
+

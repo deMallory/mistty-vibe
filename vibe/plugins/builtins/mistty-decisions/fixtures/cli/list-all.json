@@ -1,0 +1,9 @@
+{
+  "target": "cli",
+  "input": [ "--session", "root", "list", "all" ],
+  "stage": { "mistty-hub/decisions/root/decisions.json": "@state/store-open-ratified.json" },
+  "expect": {
+    "exit_code": 0,
+    "stdout": "D1 [direction] Keep the parser in one module. (model, 10:00)\nD2 [direction] Two. (model, 10:01)\nD3 [direction] Three. (model, 10:02) ratified\n"
+  }
+}

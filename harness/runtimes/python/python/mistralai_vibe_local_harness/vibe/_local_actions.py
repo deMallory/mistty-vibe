@@ -57,6 +57,7 @@ from mistralai_vibe_local_harness.protocol import (
     RustPreAgentTurnHookResult,
     RustPreLlmCallHookAction,
     RustPreLlmCallHookResult,
+    RustPreToolCallAsk,
     RustPreToolCallContinue,
     RustPreToolCallHookAction,
     RustPreToolCallHookInput,
@@ -1184,9 +1185,9 @@ class _LocalActionState:
 
         The same hooks, selection and chain as a model's call to the tool, so a
         hook that denies it to the model denies it to the app. The call is
-        outside any turn: no run notice, and no approval through a hook. A hook
-        that fails refuses the call (``MCPAppToolDenied``), as a failed hook
-        fails a model's call.
+        outside any turn: no run notice, and no approval through a hook, so an
+        ask refuses the call with its reason. A hook that fails refuses the
+        call (``MCPAppToolDenied``), as a failed hook fails a model's call.
         """
         try:
             selected = _select_for_tool(
@@ -1200,7 +1201,10 @@ class _LocalActionState:
                 session_root=self._filesystem_root,
                 parent_session_id=self._parent_session_id,
             )
-            return await run_pre_tool_call_hooks(selected, tool_call, context)
+            result = await run_pre_tool_call_hooks(selected, tool_call, context)
+            if isinstance(result, RustPreToolCallAsk):
+                return RustHookSkip(reason=result.reason)
+            return result
         except Exception as error:
             logger.warning(
                 "pre_tool_call hook failed on an MCP App call to %s",
@@ -2391,19 +2395,26 @@ async def run_pre_tool_call_hooks(
     selected: Sequence[tuple[str, PreToolCallHookHandler]],
     tool_call: RustHookToolCall,
     context: HookContext,
-) -> RustPreToolCallContinue | RustHookSkip:
+) -> RustPreToolCallContinue | RustPreToolCallAsk | RustHookSkip:
     """Run selected ``pre_tool_call`` hooks in order on one pending call.
 
-    Each sees the arguments the previous one returned. A deny short-circuits:
-    no later hook can un-skip the call, and the skip reason is what the caller
-    is told.
+    Each sees the arguments the previous one returned. Precedence across hooks
+    is deny over ask over allow: a skip short-circuits at once, while an ask
+    is kept and later hooks still run, so a later deny still wins; the first
+    ask's reason is the one the approval prompt shows.
     """
+    ask: RustPreToolCallAsk | None = None
     for _, handler in selected:
         result = await handler(RustPreToolCallHookInput(tool_call=tool_call), context)
         output = result.output
         if isinstance(output, RustHookSkip):
             return output
+        if isinstance(output, RustPreToolCallAsk):
+            ask = ask if ask is not None else output
+            continue
         tool_call = _with_arguments(tool_call, output.effective_arguments)
+    if ask is not None:
+        return ask
     return RustPreToolCallContinue(effective_arguments=tool_call.call.arguments)
 
 

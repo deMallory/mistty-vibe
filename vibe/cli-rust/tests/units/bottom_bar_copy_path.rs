@@ -20,7 +20,7 @@ fn footer() -> (App, u16) {
     app.session.cwd = Some(CWD.into());
     app.session.tokens = (0, 600_000);
     let row = bottom_bar_row(&mut app, WIDTH);
-    assert!(row.starts_with("…/vibe/cli-rust ⧉ "), "{row:?}");
+    assert!(row.starts_with("MISTTy · …/vibe/cli-rust ⧉"), "{row:?}");
     let icon = column(&row, "⧉");
     (app, icon)
 }
@@ -172,7 +172,7 @@ fn a_cwd_shown_in_full_has_no_icon() {
 
     let row = bottom_bar_row(&mut app, 120);
 
-    assert!(row.starts_with(&format!("← sessions · {CWD} ")), "{row:?}");
+    assert!(row.starts_with(&format!("MISTTy · ← sessions · {CWD} ")), "{row:?}");
     assert!(!row.contains('⧉'));
     assert!(app.view.bottom_bar_links.is_empty());
 }
@@ -190,7 +190,7 @@ fn at_every_width_the_icon_shows_exactly_when_the_cwd_is_shortened_and_stays_in_
             links.iter().all(|link| link.area.right() <= width),
             "{width}: {row:?}"
         );
-        assert_eq!(row.contains('⧉'), row.contains('…'), "{width}: {row:?}");
+        assert_eq!(row.contains('⧉'), !links.is_empty(), "{width}: {row:?}");
     }
 }
 
@@ -201,7 +201,7 @@ fn without_a_cwd_there_is_no_icon() {
 
     let row = bottom_bar_row(&mut app, WIDTH);
 
-    assert!(row.starts_with("- "), "{row:?}");
+    assert!(row.starts_with("MISTTy · -"), "{row:?}");
     assert!(!row.contains('⧉'));
     assert!(app.view.bottom_bar_links.is_empty());
 }

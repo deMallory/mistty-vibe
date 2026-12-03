@@ -28,10 +28,10 @@ timeline: Timeline = [
 ]
 
 expected_titles = (
-    "Vibe",
-    ">> Vibe",
-    ">> Vibe",
-    ">> Vibe",
+    "MISTTy",
+    ">> MISTTy",
+    ">> MISTTy",
+    ">> MISTTy",
     ">> Background task",
     "Background task - Task Complete",
     "Background task",

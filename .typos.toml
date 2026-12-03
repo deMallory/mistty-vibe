@@ -51,9 +51,12 @@ PNGs = "PNGs"
 [files]
 # SVG snapshot goldens embed rendered pixels as path data; excluded so
 # config-driven typos runs match pre-commit exactly.
+# The workflows plugin vendors starlark 0.6.0 verbatim under lib/starlark;
+# the hook's --write-changes must never edit vendored files.
 extend-exclude = [
   "__snapshots__/**/*.svg",
   "client-e2e/goldens/**/*.svg",
   # Third-party sources, kept byte-identical to upstream.
   "vibe/cli-rust/vendor/**",
+  "vibe/plugins/builtins/mistty-workflows/lib/starlark/**",
 ]

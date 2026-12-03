@@ -1,0 +1,15 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mistty-herdr",
+  "version": "0.1.0",
+  "description": "Reports the session's agent state to its herdr pane: working, blocked, idle.",
+  "author": {
+    "name": "deMallory"
+  },
+  "extensions": {
+    "ai.mistral.vibe": {
+      "schemaVersion": 1,
+      "toolNamespace": "mistty_herdr"
+    }
+  }
+}

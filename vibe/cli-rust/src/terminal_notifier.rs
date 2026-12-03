@@ -61,7 +61,7 @@ impl Default for TerminalNotifier {
         Self {
             program_status_detection: Default::default(),
             protocol_presentation: false,
-            default_title: "Vibe".to_owned(),
+            default_title: "MISTTy".to_owned(),
             outcome: None,
             last_title: None,
             report_enabled: false,
@@ -88,11 +88,16 @@ impl TerminalNotifier {
     pub fn set_default_title(&mut self, title: &str) {
         let title =
             title.trim_matches(|ch: char| ch.is_whitespace() || matches!(ch, '\u{1c}'..='\u{1f}'));
-        let title = if title.is_empty() { "Vibe" } else { title };
+        let title = if title.is_empty() { "MISTTy" } else { title };
         if self.default_title != title {
             self.default_title = title.to_owned();
             self.dirty = true;
         }
+    }
+
+    /// The session's title as the terminal title shows it ('s session row).
+    pub fn session_name(&self) -> &str {
+        &self.default_title
     }
 
     pub fn clear_outcome(&mut self) {

@@ -855,6 +855,18 @@ class CallbackResultParams(SessionModel):
     ]
 
 
+class AuthoredCallbackResultParams(CallbackResultParams):
+    """The app-server-to-harness hop of ``callback/result`` only.
+
+    The author is stamped by the app server from the authenticated connection
+    and the transport kind, never sent by a client: the client-facing
+    ``CallbackResultParams`` stays strict and rejects an ``answeredBy`` field.
+    Values: "user", "harness", "unclaimed", or a verified peer session id.
+    """
+
+    answered_by: str = Field(min_length=1, max_length=128)
+
+
 class CallbackResultResponse(SessionModel):
     accepted: Literal[True] = True
     last_event_id: EventId

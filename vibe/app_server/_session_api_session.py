@@ -268,6 +268,11 @@ class ApiSessionState:
         self._token_usage, self._context_usage = _harness_usage(
             state.usage, state.context_tokens, kept
         )
+        # A read replays the page's todo writes, then re-derives the
+        # recap of every turn the page shows as ended.
+        for turn in state.turns.items if state.turns else []:
+            if turn.termination is not None or turn.completed_at is not None:
+                self.history_projection.narrate_turn_end(turn.id)
 
     def apply(self, batch: StreamBatch) -> AppliedBatch:
         """Apply one stream batch: every item of one Runtime update."""
@@ -658,6 +663,10 @@ class ApiSessionState:
                 self._turn = turn
             case TurnTerminatedEvent(turn=turn):
                 applied.terminated_turns.append(turn)
+                # The turn's recap rides the same batch's changes.
+                applied.history_changes.extend(
+                    self.history_projection.narrate_turn_end(turn.id)
+                )
                 # A batch can start a new Turn before it ends an older one.
                 if self._turn is None or self._turn.id == turn.id:
                     self._turn = turn

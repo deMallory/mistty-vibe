@@ -1,0 +1,15 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mistty-sandbox",
+  "version": "0.1.0",
+  "description": "Run approved shell commands in an OS sandbox: sandbox-exec on macOS, bwrap on Linux.",
+  "author": {
+    "name": "deMallory"
+  },
+  "extensions": {
+    "ai.mistral.vibe": {
+      "schemaVersion": 1,
+      "toolNamespace": "mistty_sandbox"
+    }
+  }
+}

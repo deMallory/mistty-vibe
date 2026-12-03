@@ -6,7 +6,7 @@ use crate::core::state::HarnessState;
 
 mod v1;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "upstream-fixtures"))]
 mod fixture_tests;
 
 #[cfg(test)]

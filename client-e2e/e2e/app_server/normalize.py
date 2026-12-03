@@ -98,12 +98,15 @@ def _normalize_request(request: Request, replacement_keys: dict[str, str]) -> Re
         if isinstance(path, str) and path.startswith(cwd):
             params["path"] = "<cwd>" + path[len(cwd) :]
     # `initialize` names the build's version; goldens must survive a bump.
-    if (
-        request.method == "initialize"
-        and isinstance(params.get("clientInfo"), dict)
-        and "version" in params["clientInfo"]
-    ):
-        params["clientInfo"]["version"] = "<client-version>"
+    # It also sends a fresh random launchSecret per launch; mask it too.
+    if request.method == "initialize":
+        if (
+            isinstance(params.get("clientInfo"), dict)
+            and "version" in params["clientInfo"]
+        ):
+            params["clientInfo"]["version"] = "<client-version>"
+        if "launchSecret" in params:
+            params["launchSecret"] = "<launch-secret>"
     return Request(request.method, params)
 
 

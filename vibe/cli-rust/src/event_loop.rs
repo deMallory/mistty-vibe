@@ -32,6 +32,8 @@ pub(crate) const REDRAW_INTERVAL: Duration = Duration::from_micros(16_667);
 pub const COMMAND_CHANNEL_CAP: usize = 16;
 /// Bounded voice-event channel; transcription deltas burst, drop on full.
 pub const VOICE_CHANNEL_CAP: usize = 256;
+/// Bounded explain channel; one settled explanation per requested row.
+pub const EXPLAIN_CHANNEL_CAP: usize = 8;
 /// Why the interactive event loop exited cleanly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QuitReason {
@@ -124,6 +126,7 @@ pub struct EventSources {
     pub commands: mpsc::Receiver<CommandEvent>,
     pub voice: mpsc::Receiver<VoiceEvent>,
     pub telemetry: mpsc::Receiver<crate::telemetry::TelemetryEvent>,
+    pub explain: mpsc::Receiver<crate::explain::ExplainEvent>,
 }
 
 impl EventSources {
@@ -137,6 +140,7 @@ impl EventSources {
             && self.commands.is_empty()
             && self.voice.is_empty()
             && self.telemetry.is_empty()
+            && self.explain.is_empty()
     }
 }
 

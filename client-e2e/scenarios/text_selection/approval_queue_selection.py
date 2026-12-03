@@ -23,7 +23,7 @@ _FIRST = {"command": "echo first"}
 _SECOND = {"command": "echo second"}
 
 # Drag across the first approval's title (1-based SGR coordinates), then approve it once.
-_DRAG = "\x1b[<0;3;30M\x1b[<32;60;30M\x1b[<0;60;30m"
+_DRAG = "\x1b[<0;3;28M\x1b[<32;60;28M\x1b[<0;60;28m"
 
 timeline: Timeline = [
     "run the commands\r",

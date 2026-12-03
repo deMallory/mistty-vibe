@@ -1,0 +1,14 @@
+{
+  "call": "load_config",
+  "args": {},
+  "expect": {
+    "result": {
+      "enabled": true,
+      "writable_paths": [
+        "~/x"
+      ],
+      "network": "deny"
+    }
+  },
+  "config": "enabled = true\nnetwork = \"deny\"\nwritable_paths = [\"~/x\", 3]\n"
+}

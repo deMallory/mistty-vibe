@@ -330,6 +330,8 @@ class ApprovalDecisionType(StrEnum):
 class ApprovalDecision(ProtocolModel):
     type: ApprovalDecisionType
     path_scope: PathGrantScope | None = None
+    grant_ttl_hours: float | None = None
+    """The expiry the prompt offered, when the answer grants a timed scope."""
 
 
 class ApprovalCallbackDetail(ProtocolModel):
@@ -340,6 +342,8 @@ class ApprovalCallbackDetail(ProtocolModel):
         default_factory=lambda: list(ApprovalDecisionType)
     )
     path_scope_choices: list[PathGrantScope] = Field(default_factory=list)
+    grant_ttl_hours: float | None = None
+    """The expiry offered for a timed grant, in hours."""
     related_entry_id: str | None = None
     # Why approval is being requested (e.g. smart approve's risk reason); shown in the
     # approval dialog. None for the static per-tool permission gate.
@@ -922,9 +926,14 @@ type GenerationOutcome = Annotated[
 
 class PublicMessageEntry(_PublicHistoryEntryBase):
     type: Literal["message"] = "message"
-    role: Literal["system", "user", "assistant"]
+    role: Literal["system", "user", "assistant", "step"]
     content: list[ContentBlock]
     source: PublicMessageSource | None = None
+    # a harness-derived step entry (role="step", source="harness")
+    # narrates the turn's plan, per-step status, periodic progress, and recap.
+    # The kind picks the rendering shape; the text rides in content either
+    # way, so an old client renders it through the catch-all arm (ADR 0014).
+    step_kind: Literal["plan", "step", "recap", "progress"] | None = None
     user_display_content: UserDisplayContent | None = None
     outcome: GenerationOutcome | None = None
 
@@ -968,6 +977,8 @@ class PublicCallbackEntry(_PublicHistoryEntryBase):
     title: str
     detail: CallbackDetail
     state: CallbackState
+    answered_by: str | None = None
+    """The peer session that answered, when a granted peer did."""
 
 
 class HookScope(StrEnum):
@@ -1197,6 +1208,17 @@ class PublicSessionProject(ProtocolModel):
     id: str | None = None
 
 
+class UncommittedTurn(ProtocolModel):
+    """the last turn edited files and ended without a commit.
+
+    Counts of tracked modifications and of untracked files the turn left
+    behind, judged by the app server; clients only render them.
+    """
+
+    modified: int = Field(ge=0, strict=True)
+    untracked: int = Field(ge=0, strict=True)
+
+
 class PublicSession(ProtocolModel):
     id: str
     root_session_id: str | None = None
@@ -1264,6 +1286,12 @@ class PublicSession(ProtocolModel):
     # None while unstamped. A listing stamps an unstamped session whose folder is
     # a local project's.
     project: PublicSessionProject | None = None
+    # the session's last turn edited files and ended without a
+    # commit. Omitted when it committed or changed nothing, and by old servers
+    # that never compute it (ADR 0014).
+    uncommitted: UncommittedTurn | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def _default_bumped_at(self) -> Self:
@@ -1357,6 +1385,10 @@ class PublicTurn(ProtocolModel):
     final_answer: str | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # The turn's talk hold is open (ADR 0033): the agent answers talk messages
+    # with no tools until a resume releases it. Absent on a turn a runtime
+    # without the talk hold reports, which reads as not held.
+    held: bool = Field(default=False, exclude_if=lambda value: not value)
     retryable: bool = False
 
     @model_validator(mode="after")

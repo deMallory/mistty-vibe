@@ -48,11 +48,11 @@ fn without_chips_ctrl_x_lands_on_the_model_and_the_arrows_walk_the_title_and_foo
     press(&mut app, KeyCode::Down);
     assert_eq!(
         nav::focused(&app),
-        Some(Chrome::Context),
+        Some(Chrome::Cwd),
         "the nearest footer target"
     );
     press(&mut app, KeyCode::Tab);
-    assert_eq!(nav::focused(&app), Some(Chrome::Cwd));
+    assert_eq!(nav::focused(&app), Some(Chrome::Context));
     press(&mut app, KeyCode::Up);
     assert_eq!(
         nav::focused(&app),
@@ -153,7 +153,6 @@ fn the_focused_target_shows_its_keys_on_the_composer_border() {
     let mut app = ready(App::default());
     send_key(&mut app, ctrl('x'));
     press(&mut app, KeyCode::Down);
-    press(&mut app, KeyCode::Left);
     assert_eq!(nav::focused(&app), Some(Chrome::Cwd));
     let buffer = redraw(&mut app);
     let text: Vec<String> = (0..buffer.area.height).map(|y| row(&buffer, y)).collect();

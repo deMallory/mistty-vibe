@@ -1,0 +1,15 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mistty-decisions",
+  "version": "0.1.0",
+  "description": "A decision log the model writes before it acts on a call no human answered; you ratify or reverse each line.",
+  "author": {
+    "name": "deMallory"
+  },
+  "extensions": {
+    "ai.mistral.vibe": {
+      "schemaVersion": 1,
+      "toolNamespace": "mistty_decisions"
+    }
+  }
+}

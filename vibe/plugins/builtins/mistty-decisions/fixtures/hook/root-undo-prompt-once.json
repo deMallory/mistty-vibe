@@ -1,0 +1,16 @@
+{
+  "target": "hook",
+  "input": { "hook_event_name": "pre_agent", "session_id": "root", "prompt": "go" },
+  "stage": { "mistty-hub/decisions/root/decisions.json": "@state/store-pending-undo.json" },
+  "expect": {
+    "exit_code": 0,
+    "reply": {
+      "hook_specific_output": {
+        "additional_context": "The user reversed D2 (Push the branch.): wrong branch. Undo it, or name what blocks the undo."
+      }
+    },
+    "files": {
+      "mistty-hub/decisions/root/decisions.json": "@state/store-asked-undo.json"
+    }
+  }
+}

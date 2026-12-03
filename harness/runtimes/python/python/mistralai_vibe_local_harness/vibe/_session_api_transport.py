@@ -64,7 +64,7 @@ from mistralai_vibe_local_harness.session_api.app_server.session.models import (
     TurnState,
 )
 from mistralai_vibe_local_harness.session_api.app_server.session.procedures import (
-    CallbackResultParams,
+    AuthoredCallbackResultParams,
     CallbackResultResponse,
     CallbacksTreeParams,
     CallbacksTreeResponse,
@@ -887,7 +887,7 @@ class LocalSessionApiTransport:
         return TurnInterruptResponse(last_event_id=self._log.last_event_id)
 
     async def _callback_result(
-        self, params: CallbackResultParams
+        self, params: AuthoredCallbackResultParams
     ) -> CallbackResultResponse:
         result = params.result
         if isinstance(result, CallbackResult) and self._session.client_tools.answer(
@@ -899,6 +899,7 @@ class LocalSessionApiTransport:
             result = await self._session.respond_to_callback({
                 "session_id": params.session_id,
                 "result": params.result,
+                "answered_by": params.answered_by,
             })
         except HarnessCallbackRejectedError as exc:
             raise SessionCallbackRejectedError(str(exc)) from exc

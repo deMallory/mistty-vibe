@@ -10,9 +10,15 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 import difflib
+import hashlib
+import json
 import logging
+import os
+from pathlib import Path
 import re
+import tempfile
 import time
 from typing import Any, Final, Literal, Protocol
 from urllib.parse import unquote
@@ -24,11 +30,14 @@ from pydantic_core import to_json
 from vibe.app_server._session_hosts import HostedSendParams, SessionHosts
 from vibe.app_server._session_spawn import MAX_SESSION_HOPS, MAX_TURN_STARTED_SESSIONS
 from vibe.app_server.protocol import (
+    PEER_ANSWER_MISSING_POWER,
+    PEER_ANSWER_NOT_GRANTED,
     PEER_SEND_NOT_DELIVERED_IN_TIME,
     SESSION_LIMIT_HOPS,
     SESSION_LIMIT_REPLY_PENDING,
     SESSION_LIMIT_STARTED_SESSIONS,
     ClientCapabilities,
+    PeerAnswerRefusal,
     PeerDelivery,
     PeerSessionNotArchived,
     PeerSessionNotMarkedSeen,
@@ -60,6 +69,9 @@ from vibe.app_server.protocol import (
     SessionPeerSendResponse,
     SessionPeerWaitingParams,
 )
+from vibe.core.paths import SESSION_LOG_DIR
+from vibe.core.session.session_lease import SessionLease
+from vibe.core.utils.file_lock import acquire_file_lock, release_file_lock
 
 logger = logging.getLogger(__name__)
 
@@ -434,7 +446,7 @@ class SessionPeerError(Exception):
         self,
         message: str,
         *,
-        reason: SessionLimitRefusal | PeerToolRefusal | None = None,
+        reason: SessionLimitRefusal | PeerToolRefusal | PeerAnswerRefusal | None = None,
         final: bool = False,
         timeout: PeerRequestTimeout | None = None,
         process_id: int | None = None,
@@ -485,6 +497,205 @@ def _timed_out(
         limit_seconds=limit,
         waited_seconds=time.monotonic() - started,
     )
+
+
+ANSWER_QUESTION_POWER: Final = "answer_question"
+APPROVE_POWER: Final = "approve"
+PEER_GRANT_POWERS: Final = frozenset({ANSWER_QUESTION_POWER, APPROVE_POWER})
+_PEER_GRANTS_DIR = "peers"
+_GRANTS_FILE_VERSION = 1
+
+
+class PeerGrant(BaseModel):
+    """A delegation of gate authority over one target session to a holder."""
+
+    holder_session_id: str
+    target_session_id: str
+    powers: tuple[str, ...]
+    granted_at: str
+
+
+def callback_answer_power(kind: str) -> str | None:
+    """The grant power a peer needs to answer a callback of this kind."""
+    if kind == "user_input":
+        return ANSWER_QUESTION_POWER
+    if kind == "approval":
+        return APPROVE_POWER
+    return None
+
+
+class PeerGrantStore:
+    """Peer grants over target sessions, one JSON file per target under
+    ``<session log dir>/peers/``.
+
+    A store that cannot be read counts as empty, so every peer answer is
+    refused until a grant is written again. Writes are temp-file plus rename,
+    so a reader never sees half a file.
+    """
+
+    def __init__(self, root: Path | None = None) -> None:
+        self._root = root
+
+    def _path(self, target_session_id: str) -> Path:
+        base = self._root or SESSION_LOG_DIR.path
+        digest = hashlib.sha256(target_session_id.encode()).hexdigest()
+        return base / _PEER_GRANTS_DIR / f"{digest}.json"
+
+    def grants_for(self, target_session_id: str) -> list[PeerGrant]:
+        try:
+            raw = json.loads(self._path(target_session_id).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        if not isinstance(raw, dict) or raw.get("version") != _GRANTS_FILE_VERSION:
+            return []
+        entries = raw.get("grants", [])
+        if not isinstance(entries, list):
+            return []
+        grants = []
+        for entry in entries:
+            try:
+                grants.append(PeerGrant.model_validate(entry))
+            except ValueError:
+                continue
+        return grants
+
+    def powers_for(
+        self, holder_session_id: str, target_session_id: str
+    ) -> frozenset[str]:
+        return frozenset(
+            power
+            for grant in self.grants_for(target_session_id)
+            if grant.holder_session_id == holder_session_id
+            for power in grant.powers
+        )
+
+    def grant(
+        self, holder_session_id: str, target_session_id: str, powers: Sequence[str]
+    ) -> PeerGrant:
+        unknown = set(powers) - PEER_GRANT_POWERS
+        if unknown:
+            raise ValueError(f"Unknown peer grant powers: {sorted(unknown)}")
+        grants = [
+            grant
+            for grant in self.grants_for(target_session_id)
+            if grant.holder_session_id != holder_session_id
+        ]
+        record = PeerGrant(
+            holder_session_id=holder_session_id,
+            target_session_id=target_session_id,
+            powers=tuple(powers),
+            granted_at=datetime.now(UTC).isoformat(),
+        )
+        grants.append(record)
+        self._save(target_session_id, grants)
+        return record
+
+    def revoke(self, holder_session_id: str, target_session_id: str) -> bool:
+        remaining = [
+            grant
+            for grant in self.grants_for(target_session_id)
+            if grant.holder_session_id != holder_session_id
+        ]
+        if len(remaining) == len(self.grants_for(target_session_id)):
+            return False
+        self._save(target_session_id, remaining)
+        return True
+
+    def _save(self, target_session_id: str, grants: list[PeerGrant]) -> None:
+        path = self._path(target_session_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "version": _GRANTS_FILE_VERSION,
+            "grants": [grant.model_dump(mode="json") for grant in grants],
+        }
+        with tempfile.NamedTemporaryFile(
+            "w", dir=path.parent, suffix=".tmp", delete=False, encoding="utf-8"
+        ) as handle:
+            json.dump(payload, handle)
+        os.replace(handle.name, path)
+
+
+def require_peer_answer_power(
+    store: PeerGrantStore, *, caller_session_id: str, target_session_id: str, kind: str
+) -> None:
+    """Refuse a peer answer unless the caller holds the grant power it needs.
+
+    The owning client answers its own callbacks without a grant; a peer needs
+    ``answer_question`` for a user_input callback and ``approve`` for a
+    one-call approval.
+    """
+    if caller_session_id == target_session_id:
+        return
+    power = callback_answer_power(kind)
+    if power is None:
+        raise SessionPeerError(
+            f"A {kind} callback cannot be answered by a peer.",
+            reason=PEER_ANSWER_MISSING_POWER,
+        )
+    held = store.powers_for(caller_session_id, target_session_id)
+    if not held:
+        raise SessionPeerError(
+            f"Session {caller_session_id} holds no peer grant over "
+            f"{target_session_id}, so it cannot answer its {kind} callback.",
+            reason=PEER_ANSWER_NOT_GRANTED,
+        )
+    if power not in held:
+        raise SessionPeerError(
+            f"The peer grant of {caller_session_id} over {target_session_id} "
+            f"has no {power} power, so it cannot answer its {kind} callback.",
+            reason=PEER_ANSWER_MISSING_POWER,
+        )
+
+
+def peer_answer_author(
+    claimed: str | None, *, root_session_id: str, lease_root: Path | None = None
+) -> str | None:
+    """The author a connection may answer a callback as, from the handshake only.
+
+    ``claimed`` is the connection's ``initialize`` peer author, never a field
+    on the request. ``None`` means the owning client, which answers its own
+    callbacks without a grant. A claim verifies only when it names a live
+    session other than the owned one; an unverified claim (anonymous, dead,
+    or the owned session itself) is refused, never treated as the owner.
+    """
+    if claimed is None:
+        return None
+    base = lease_root or SESSION_LOG_DIR.path
+    try:
+        lease = SessionLease(base, claimed)
+    except ValueError:
+        lease = None
+    if lease is None or claimed == root_session_id or not _lease_is_held(lease.path):
+        raise SessionPeerError(
+            "A peer connection without a verified session identity cannot "
+            "answer a callback.",
+            reason=PEER_ANSWER_NOT_GRANTED,
+        )
+    return claimed
+
+
+def _lease_is_held(path: Path) -> bool:
+    """Whether a live process holds the session lease at ``path``.
+
+    Mirrors the per-lease probe of ``vibe.app_server._storage_usage.live``:
+    a lease another process holds counts as live; a missing or unlocked one
+    does not, and a probe error fails closed.
+    """
+    try:
+        file = open(path, "r+b", buffering=0)
+    except FileNotFoundError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    with file:
+        try:
+            acquire_file_lock(file)
+        except BlockingIOError:
+            return True
+        release_file_lock(file)
+        return False
 
 
 class SessionPeers(Protocol):

@@ -37,6 +37,9 @@ from mistralai_vibe_local_harness.protocol import (
     RustProvidedToolCallAction,
     RustResourceLinkContentBlock,
     RustRuntimeBuiltinToolCallAction,
+    RustTalkHoldRequestedEvent,
+    RustTalkMessageEvent,
+    RustTalkResumeEvent,
     RustTextContentBlock,
     RustTextResourceContents,
     RustToolGroupDefinition,
@@ -251,6 +254,11 @@ _NOTICES_HELD_BEFORE_SUBSCRIBER = 16
 # whose settlement stalls (a slow disk, a stuck journal fold) is reported busy.
 _ENDED_TURN_SETTLE_SECONDS = 5.0
 
+# A talk hold (ADR 0033) the user never resumes is released after this budget
+# and told, the same five minutes a granted command pause (ADR 0012 in 2.x)
+# allows a client to answer, so an abandoned hold never blocks the turn.
+_TALK_HOLD_BUDGET_SECONDS = 300.0
+
 
 @dataclass(frozen=True, slots=True)
 class _EncodedImageFile:
@@ -440,6 +448,11 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
         self._held_turn_id: str | None = None
         self._end_held_turn: Callable[[], Awaitable[bool]] | None = None
         self._ended_left_turn = False
+        # The talk hold's budget watchdog (ADR 0033): the task that resumes an
+        # open hold when its budget runs out, and the turn it watches.
+        self._talk_hold_watchdog: asyncio.Task[None] | None = None
+        self._talk_hold_timer: asyncio.TimerHandle | None = None
+        self._talk_hold_turn_id: str | None = None
         # Serializes carrying a held turn on with ending it.
         self._left_turn_lock = asyncio.Lock()
         # The owner's resume that took a held turn on, until it has started it.
@@ -3026,10 +3039,199 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
             response={"accepted": True, "last_event_id": self._current_event_id()}
         )
 
+    async def talk_open(self, params: object) -> object:
+        """Ask the running turn to hold at its next tool boundary (ADR 0033).
+
+        The Core notes the request and opens the hold itself when the running
+        tool ends; no tool is cut off. The response only says the request was
+        accepted: the turn's ``held`` flag reports the open hold.
+        """
+        raw = cast(Any, params)
+        _required_str(raw, "session_id")
+        expected_turn_id = _required_str(raw, "expected_turn_id")
+        self._reject_held_turn()
+        if self.active_turn_id != expected_turn_id:
+            raise HarnessStaleTurnError(self.active_turn_id)
+        runtime = self._runtime
+        if runtime is None:
+            self._raise_not_implemented("talk_open")
+        command = RustTalkHoldRequestedEvent(expected_turn_id=expected_turn_id)
+        dumped = raw.model_dump(mode="json", by_alias=True, exclude_none=True)
+        result = await runtime.command_without_driving_actions(
+            client_command_id=f"talk-open-{secrets.token_hex(16)}",
+            method="turn/talk/open",
+            params=cast(dict[str, JsonValue], dumped),
+            command=command,
+            response_factory=lambda _transition: {
+                "accepted": True,
+                "last_event_id": self._current_event_id(),
+            },
+            abandon_on_restart=True,
+        )
+        self._start_talk_hold_watchdog(expected_turn_id)
+        return _SessionBackendResult(response=result.response)
+
+    async def talk_message(self, params: object) -> object:
+        """Send one user message into the turn's open talk hold (ADR 0033).
+
+        The message joins the turn's context and the Core answers it with an
+        agent completion that carries no tools, so the agent talks and nothing
+        else runs until a resume releases the hold.
+        """
+        raw = cast(Any, params)
+        _required_str(raw, "session_id")
+        expected_turn_id = _required_str(raw, "expected_turn_id")
+        self._reject_held_turn()
+        if self.active_turn_id != expected_turn_id:
+            raise HarnessStaleTurnError(self.active_turn_id)
+        runtime = self._runtime
+        if runtime is None:
+            self._raise_not_implemented("talk_message")
+        content = _rust_content_blocks(
+            raw.message,
+            getattr(raw, "client_user_message_id", None),
+            image_source_roots=self._image_source_roots,
+        )
+        user_display_content = getattr(raw, "user_display_content", None)
+        if user_display_content is not None:
+            content = _with_content_meta(
+                content,
+                {
+                    "vibe.userDisplayContent": user_display_content.model_dump(
+                        mode="json", by_alias=True
+                    )
+                },
+            )
+        if not content:
+            raise ValueError(
+                "Unified Harness turn/talk/message currently supports text input only"
+            )
+        command = RustTalkMessageEvent(
+            expected_turn_id=expected_turn_id, content=content
+        )
+        dumped = raw.model_dump(mode="json", by_alias=True, exclude_none=True)
+        idempotency_key = getattr(raw, "idempotency_key", None)
+        result = await runtime.command_without_driving_actions(
+            client_command_id=idempotency_key
+            or f"talk-message-{secrets.token_hex(16)}",
+            method="turn/talk/message",
+            params=cast(dict[str, JsonValue], dumped),
+            command=command,
+            response_factory=lambda _transition: {
+                "accepted": True,
+                "last_event_id": self._current_event_id(),
+            },
+            abandon_on_restart=not idempotency_key,
+        )
+        return _SessionBackendResult(response=result.response)
+
+    async def talk_resume(self, params: object) -> object:
+        """Release the turn's open talk hold (ADR 0033).
+
+        The turn continues from where the hold opened, with the talk in its
+        context and its full tool catalog back.
+        """
+        raw = cast(Any, params)
+        _required_str(raw, "session_id")
+        expected_turn_id = _required_str(raw, "expected_turn_id")
+        self._reject_held_turn()
+        if self.active_turn_id != expected_turn_id:
+            raise HarnessStaleTurnError(self.active_turn_id)
+        runtime = self._runtime
+        if runtime is None:
+            self._raise_not_implemented("talk_resume")
+        command = RustTalkResumeEvent(expected_turn_id=expected_turn_id)
+        dumped = raw.model_dump(mode="json", by_alias=True, exclude_none=True)
+        result = await runtime.command_without_driving_actions(
+            client_command_id=f"talk-resume-{secrets.token_hex(16)}",
+            method="turn/talk/resume",
+            params=cast(dict[str, JsonValue], dumped),
+            command=command,
+            response_factory=lambda _transition: {
+                "accepted": True,
+                "last_event_id": self._current_event_id(),
+            },
+            abandon_on_restart=True,
+        )
+        self._stop_talk_hold_watchdog(expected_turn_id)
+        return _SessionBackendResult(response=result.response)
+
+    def _start_talk_hold_watchdog(self, turn_id: str) -> None:
+        """Watch an accepted talk-hold request's budget (ADR 0033).
+
+        The Core opens the hold at the turn's next tool boundary, so the
+        watchdog waits out the budget from the request and asks the Core
+        whether the hold opened before it acts: a hold the user never resumes
+        is released and told, not left to block the turn forever, and a turn
+        still running its tool when the budget ends is not disturbed.
+        """
+        self._stop_talk_hold_watchdog()
+        self._talk_hold_turn_id = turn_id
+        loop = asyncio.get_running_loop()
+        self._talk_hold_timer = loop.call_later(
+            _TALK_HOLD_BUDGET_SECONDS,
+            lambda: (
+                self._talk_hold_watchdog
+                or asyncio.ensure_future(self._expire_talk_hold(turn_id))
+            ),
+        )
+
+    def _stop_talk_hold_watchdog(self, turn_id: str | None = None) -> None:
+        if turn_id is not None and self._talk_hold_turn_id != turn_id:
+            return
+        self._talk_hold_turn_id = None
+        timer = self._talk_hold_timer
+        self._talk_hold_timer = None
+        if timer is not None:
+            timer.cancel()
+        watchdog = self._talk_hold_watchdog
+        self._talk_hold_watchdog = None
+        if watchdog is not None:
+            watchdog.cancel()
+
+    async def _expire_talk_hold(self, turn_id: str) -> None:
+        """Resume a hold that outlived its budget and tell the user (ADR 0033)."""
+        self._talk_hold_watchdog = None
+        self._talk_hold_turn_id = None
+        if self.active_turn_id != turn_id:
+            return
+        runtime = self._runtime
+        if runtime is None:
+            return
+        inspection = getattr(runtime, "inspection", None)
+        if inspection is not None and getattr(inspection, "held", None) is False:
+            # The budget ended before the hold opened: the turn was still
+            # running its tool, so there is no hold to release.
+            return
+        try:
+            await runtime.command_without_driving_actions(
+                client_command_id=f"talk-expire-{secrets.token_hex(16)}",
+                method="turn/talk/resume",
+                params={"session_id": self.session_id, "expected_turn_id": turn_id},
+                command=RustTalkResumeEvent(expected_turn_id=turn_id),
+                response_factory=lambda _transition: None,
+                abandon_on_restart=True,
+            )
+        except Exception:
+            logger.exception(
+                "Failed to resume the talk hold after its budget",
+                extra={"session_id": self.session_id},
+            )
+            return
+        self.publish_notice(
+            "The talk hold ran out of its budget, so the turn resumed where "
+            "it stopped.",
+            level="info",
+            code="talk_hold_budget_expired",
+        )
+
     async def _interrupt_core_turn(
         self, runtime: DurableSessionRuntime, expected_turn_id: str, *, reason: str
     ) -> None:
         """Interrupt a Core turn, waiting briefly for a start still in flight."""
+        # An interrupt ends the turn (a held one with cause user, ADR 0033),
+        # so its talk-hold watchdog has nothing left to watch.
+        self._stop_talk_hold_watchdog()
         await self._wait_for_core_turn(runtime)
         await self._cancel_active_work()
         await runtime.interrupt(expected_turn_id=expected_turn_id, reason=reason)
@@ -3219,6 +3421,7 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
                 callback_id,
                 cast(JsonValue, dumped_result),
                 failed=_field(result, "error", default=None) is not None,
+                answered_by=_required_str(raw, "answered_by"),
             )
             if not recorded:
                 # The store has no pending registration for this callback, so the
@@ -4487,6 +4690,7 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
                     _required_str(callback, "callbackId"),
                     {"code": "callback_closed", "message": reason},
                     failed=True,
+                    answered_by="harness",
                 )
         for callback_id in callbacks:
             self._open_callbacks.pop(callback_id, None)

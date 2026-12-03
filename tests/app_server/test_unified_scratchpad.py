@@ -8,7 +8,15 @@ from vibe.app_server._unified_scratchpad import (
     ScratchpadArgs,
     ScratchpadError,
     run_scratchpad,
+    scratchpad_block_to_restate,
     scratchpad_dir,
+)
+from vibe.app_server.models import (
+    PublicCheckpointEntry,
+    PublicEntryGenerationStatus,
+    PublicHistoryEntry,
+    PublicMessageEntry,
+    TextContentBlock,
 )
 
 SESSION_ID = "session-under-test"
@@ -180,3 +188,149 @@ def test_the_scratchpad_lives_inside_the_harness_session_directory(
     host = UnifiedHarnessSessionBackendHost(tmp_path)
 
     assert scratchpad_dir(tmp_path, SESSION_ID).parent == host._session_root(SESSION_ID)
+
+
+def _message_entry(text: str) -> PublicMessageEntry:
+    return PublicMessageEntry(
+        id="entry-1",
+        session_id=SESSION_ID,
+        created_at=1,
+        updated_at=1,
+        generation_status=PublicEntryGenerationStatus.COMPLETED,
+        role="user",
+        content=[TextContentBlock(text=text)],
+    )
+
+
+def _compaction_entry(error: str | None) -> PublicCheckpointEntry:
+    return PublicCheckpointEntry(
+        id="entry-2",
+        session_id=SESSION_ID,
+        created_at=2,
+        updated_at=2,
+        generation_status=PublicEntryGenerationStatus.COMPLETED,
+        kind="compaction",
+        details={"error": error} if error is not None else None,
+    )
+
+
+async def _history_of(*entries: PublicHistoryEntry) -> list[PublicHistoryEntry]:
+    return list(entries)
+
+
+@pytest.mark.asyncio
+async def test_restate_carries_the_notes_when_history_has_no_block(
+    tmp_path: Path,
+) -> None:
+    directory = scratchpad_dir(tmp_path, SESSION_ID)
+    run_scratchpad(
+        ScratchpadArgs(action="write", path="notes.md", content="remember this"),
+        directory=directory,
+    )
+    block = await scratchpad_block_to_restate(
+        storage_root=tmp_path, session_id=SESSION_ID, history=lambda: _history_of()
+    )
+    assert block is not None
+    assert "notes.md" in block
+    assert "remember this" in block
+    assert "survive context compaction" in block
+
+
+@pytest.mark.asyncio
+async def test_restate_skips_when_the_newest_block_already_matches(
+    tmp_path: Path,
+) -> None:
+    directory = scratchpad_dir(tmp_path, SESSION_ID)
+    run_scratchpad(
+        ScratchpadArgs(action="write", path="notes.md", content="v1"),
+        directory=directory,
+    )
+    first = await scratchpad_block_to_restate(
+        storage_root=tmp_path, session_id=SESSION_ID, history=lambda: _history_of()
+    )
+    assert first is not None
+    again = await scratchpad_block_to_restate(
+        storage_root=tmp_path,
+        session_id=SESSION_ID,
+        history=lambda: _history_of(_message_entry(first)),
+    )
+    assert again is None
+
+
+@pytest.mark.asyncio
+async def test_a_completed_compaction_forces_a_restate(tmp_path: Path) -> None:
+    directory = scratchpad_dir(tmp_path, SESSION_ID)
+    run_scratchpad(
+        ScratchpadArgs(action="write", path="notes.md", content="v1"),
+        directory=directory,
+    )
+    first = await scratchpad_block_to_restate(
+        storage_root=tmp_path, session_id=SESSION_ID, history=lambda: _history_of()
+    )
+    assert first is not None
+    after_compaction = await scratchpad_block_to_restate(
+        storage_root=tmp_path,
+        session_id=SESSION_ID,
+        history=lambda: _history_of(_message_entry(first), _compaction_entry(None)),
+    )
+    assert after_compaction == first
+
+
+@pytest.mark.asyncio
+async def test_a_failed_compaction_leaves_the_messages_in_place(tmp_path: Path) -> None:
+    directory = scratchpad_dir(tmp_path, SESSION_ID)
+    run_scratchpad(
+        ScratchpadArgs(action="write", path="notes.md", content="v1"),
+        directory=directory,
+    )
+    first = await scratchpad_block_to_restate(
+        storage_root=tmp_path, session_id=SESSION_ID, history=lambda: _history_of()
+    )
+    assert first is not None
+    after_failure = await scratchpad_block_to_restate(
+        storage_root=tmp_path,
+        session_id=SESSION_ID,
+        history=lambda: _history_of(
+            _message_entry(first), _compaction_entry("model call failed")
+        ),
+    )
+    assert after_failure is None
+
+
+@pytest.mark.asyncio
+async def test_an_emptied_scratchpad_says_so_once(tmp_path: Path) -> None:
+    directory = scratchpad_dir(tmp_path, SESSION_ID)
+    run_scratchpad(
+        ScratchpadArgs(action="write", path="notes.md", content="v1"),
+        directory=directory,
+    )
+    first = await scratchpad_block_to_restate(
+        storage_root=tmp_path, session_id=SESSION_ID, history=lambda: _history_of()
+    )
+    assert first is not None
+    (directory / "notes.md").unlink()
+    emptied = await scratchpad_block_to_restate(
+        storage_root=tmp_path,
+        session_id=SESSION_ID,
+        history=lambda: _history_of(_message_entry(first)),
+    )
+    assert emptied is not None
+    assert "now empty" in emptied
+
+
+@pytest.mark.asyncio
+async def test_no_scratchpad_directory_means_no_block_and_no_history_read(
+    tmp_path: Path,
+) -> None:
+    read = False
+
+    async def history() -> list[PublicHistoryEntry]:
+        nonlocal read
+        read = True
+        return []
+
+    block = await scratchpad_block_to_restate(
+        storage_root=tmp_path, session_id=SESSION_ID, history=history
+    )
+    assert block is None
+    assert read is False

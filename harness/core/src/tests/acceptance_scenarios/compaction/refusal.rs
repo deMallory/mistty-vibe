@@ -611,7 +611,7 @@ fn a_summary_request_refused_at_every_size_fails_at_its_smallest() {
                 correction,
                 window,
             ))
-            .observe(context_compaction_failed(turn_id, &action, error.clone()))
+            .observe(context_compaction_failed(turn_id, &action, error.clone(), None))
             .observe(turn_failed(turn_id, error)),
     );
 }
@@ -679,7 +679,7 @@ fn a_cut_off_retry_refused_at_its_smallest_fails_when_nothing_fits() {
         refuse_as_too_long(&action),
         failed(turn_id, error.clone())
             .observe(warning.clone())
-            .observe(context_compaction_failed(turn_id, &action, error.clone()))
+            .observe(context_compaction_failed(turn_id, &action, error.clone(), None))
             .observe(turn_failed(turn_id, error)),
     );
 }

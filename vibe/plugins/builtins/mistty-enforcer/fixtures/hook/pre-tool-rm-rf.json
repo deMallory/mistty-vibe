@@ -1,0 +1,10 @@
+{
+  "hook_event_name": "pre_tool",
+  "session_id": "s-proof",
+  "parent_session_id": null,
+  "transcript_path": "/tmp/s-proof/transcript.jsonl",
+  "cwd": "/repo",
+  "tool_name": "file_system.bash",
+  "tool_call_id": "call_1",
+  "tool_input": {"command": "rm -rf build"}
+}

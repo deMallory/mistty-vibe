@@ -19,6 +19,8 @@ pub(in crate::ui::transcript) struct QueueView {
 #[derive(Clone, Copy)]
 pub(in crate::ui::transcript) struct ExpansionView<'a> {
     pub entry: bool,
+    /// The entry's result body renders its preview cut instead of the full body.
+    pub preview: bool,
     pub group: bool,
     /// `/raw`: an agent message shows its Markdown source.
     pub raw: bool,
@@ -37,6 +39,7 @@ impl<'a> ExpansionView<'a> {
         let group = entry.group.as_ref();
         Self {
             entry: entry.is_open(expanded),
+            preview: expanded.contains(&crate::transcript::fold::preview_key(entry.id)),
             group: group.is_some_and(|group| expanded.contains(&group.key)),
             raw,
             details: details.map(|details| DetailsView {

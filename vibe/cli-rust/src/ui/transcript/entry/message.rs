@@ -96,6 +96,7 @@ pub(super) fn render(
             false,
             pulse_frame,
         ),
+        "step" => push_step(&mut lines, message, entry.entry.in_progress(), pulse_frame),
         _ => {
             let prepared = match cache {
                 Some(cache) => {
@@ -109,6 +110,70 @@ pub(super) fn render(
         }
     }
     RenderedEntry::owned(lines)
+}
+
+/// a harness-derived step entry. The plan renders as a numbered
+/// list, a step as a status row (pulse while running, mark when settled),
+/// the recap as a settled block, the progress report as plain lines with no
+/// mark. Verdicts carry no hue.
+fn push_step(
+    lines: &mut LinkedLines,
+    message: &MessageEntry,
+    in_progress: bool,
+    pulse_frame: usize,
+) {
+    let text = message_text(message);
+    match message.step_kind.as_deref() {
+        Some("plan") => {
+            lines.push_gap();
+            for line in text.lines() {
+                lines.push(Line::from(Span::styled(
+                    line.to_string(),
+                    theme::text(theme::foreground()),
+                )));
+            }
+        }
+        Some("recap") => {
+            lines.push_gap();
+            let all_done = complete_count(text.lines().next().unwrap_or_default());
+            for (index, line) in text.lines().enumerate() {
+                let marker = if index == 0 && all_done {
+                    Span::styled("✓ ", theme::text(theme::status_ready()))
+                } else {
+                    Span::raw("  ")
+                };
+                lines.push(Line::from(vec![
+                    marker,
+                    Span::styled(line.to_string(), theme::text(theme::foreground())),
+                ]));
+            }
+        }
+        Some("progress") => {
+            lines.push_gap();
+            for line in text.lines() {
+                lines.push(Line::from(Span::styled(
+                    line.to_string(),
+                    theme::text(theme::foreground()),
+                )));
+            }
+        }
+        _ => push_compact_status(lines, &text, in_progress, false, pulse_frame),
+    }
+}
+
+/// Whether a recap's count line reads "N of N items done" with both numbers
+/// equal: every plan item settled, so the row earns the mark.
+fn complete_count(line: &str) -> bool {
+    let Some(counts) = line.strip_suffix(" items done") else {
+        return false;
+    };
+    let Some((done, total)) = counts.split_once(" of ") else {
+        return false;
+    };
+    let (Ok(done), Ok(total)) = (done.parse::<usize>(), total.parse::<usize>()) else {
+        return false;
+    };
+    done == total
 }
 
 pub(super) fn message_text(message: &MessageEntry) -> String {

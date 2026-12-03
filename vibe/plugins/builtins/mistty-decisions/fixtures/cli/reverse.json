@@ -1,0 +1,9 @@
+{
+  "target": "cli",
+  "input": [ "--session", "root", "reverse", "d2", "wrong", "branch" ],
+  "stage": { "mistty-hub/decisions/root/decisions.json": "@state/store-two-open.json" },
+  "expect": {
+    "exit_code": 0,
+    "stdout": "D2 reversed. The session will be asked to undo it with your next message.\n"
+  }
+}

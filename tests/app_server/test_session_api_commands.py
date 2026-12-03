@@ -30,6 +30,9 @@ from mistralai_vibe_local_harness.protocol import (
 from mistralai_vibe_local_harness.session_api.app_server.session.models import (
     ToolDefinition,
 )
+from mistralai_vibe_local_harness.session_api.app_server.session.procedures import (
+    AuthoredCallbackResultParams,
+)
 from mistralai_vibe_local_harness.session_api.app_server.session.transport import (
     SessionTurnConflictError,
     UnsupportedSessionProcedureError,
@@ -58,11 +61,7 @@ from mistralai_vibe_local_harness.vibe._session_api_transport import (
 from tests.app_server._session_api_harness import use_model_calling_one_tool
 from vibe.app_server._session_api_commands import SessionApiCommands
 from vibe.app_server.models import TextContentBlock
-from vibe.app_server.protocol import (
-    CallbackResult,
-    CallbackResultParams,
-    TurnStartParams,
-)
+from vibe.app_server.protocol import CallbackResult, TurnStartParams
 
 USAGE = RustTokenUsage(input_tokens=10, output_tokens=5, total_tokens=15)
 
@@ -747,12 +746,13 @@ async def test_a_subagent_approval_is_answered_through_the_session_api(
 
     # Do
     await commands.respond_to_callback(
-        CallbackResultParams(
+        AuthoredCallbackResultParams(
             session_id=record.child_session_id,
             result=CallbackResult(
                 callback_id=str(callback["callbackId"]),
                 output={"decision": {"type": "approve"}},
-            ),
+            ).model_dump(mode="json", by_alias=True),
+            answered_by="user",
         )
     )
 

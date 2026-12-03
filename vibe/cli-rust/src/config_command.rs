@@ -51,6 +51,7 @@ async fn execute(client: &Client, command: &ConfigCommand) -> Result<()> {
             terminal_emulator: crate::terminal_detect::detect().into(),
         },
         capabilities: ClientCapabilities::default(),
+        launch_secret: client.launch_secret(),
     };
     request(client, method::INITIALIZE, serde_json::to_value(init)?).await?;
     client.notify(method::INITIALIZED, json!({})).await?;

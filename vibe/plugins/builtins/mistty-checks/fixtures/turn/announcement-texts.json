@@ -1,0 +1,340 @@
+{
+  "steps": [
+    {
+      "event": {
+        "hook_event_name": "pre_agent",
+        "session_id": "s1",
+        "cwd": "/project"
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": null,
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "post_agent",
+        "session_id": "s1",
+        "cwd": "/project",
+        "response_text": "Je lance maintenant les suites de tests."
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": {
+          "decision": "deny",
+          "reason": "Your last message announces an action but does not report its result. Run it and report the outcome, or state plainly that it was not run."
+        },
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "pre_agent",
+        "session_id": "s1",
+        "cwd": "/project"
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": null,
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "post_agent",
+        "session_id": "s1",
+        "cwd": "/project",
+        "response_text": "Je relance la migration."
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": {
+          "decision": "deny",
+          "reason": "Your last message announces an action but does not report its result. Run it and report the outcome, or state plainly that it was not run."
+        },
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "pre_agent",
+        "session_id": "s1",
+        "cwd": "/project"
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": null,
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "post_agent",
+        "session_id": "s1",
+        "cwd": "/project",
+        "response_text": "Je vais lancer la suite complète."
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": {
+          "decision": "deny",
+          "reason": "Your last message announces an action but does not report its result. Run it and report the outcome, or state plainly that it was not run."
+        },
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "pre_agent",
+        "session_id": "s1",
+        "cwd": "/project"
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": null,
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "post_agent",
+        "session_id": "s1",
+        "cwd": "/project",
+        "response_text": "Je suis en train de vérifier la configuration."
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": {
+          "decision": "deny",
+          "reason": "Your last message announces an action but does not report its result. Run it and report the outcome, or state plainly that it was not run."
+        },
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "pre_agent",
+        "session_id": "s1",
+        "cwd": "/project"
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": null,
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "post_agent",
+        "session_id": "s1",
+        "cwd": "/project",
+        "response_text": "I am running the test suite now."
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": {
+          "decision": "deny",
+          "reason": "Your last message announces an action but does not report its result. Run it and report the outcome, or state plainly that it was not run."
+        },
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "pre_agent",
+        "session_id": "s1",
+        "cwd": "/project"
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": null,
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "post_agent",
+        "session_id": "s1",
+        "cwd": "/project",
+        "response_text": "I'm about to check the logs."
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": {
+          "decision": "deny",
+          "reason": "Your last message announces an action but does not report its result. Run it and report the outcome, or state plainly that it was not run."
+        },
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "pre_agent",
+        "session_id": "s1",
+        "cwd": "/project"
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": null,
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "post_agent",
+        "session_id": "s1",
+        "cwd": "/project",
+        "response_text": "Let me run the linter."
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": {
+          "decision": "deny",
+          "reason": "Your last message announces an action but does not report its result. Run it and report the outcome, or state plainly that it was not run."
+        },
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "pre_agent",
+        "session_id": "s1",
+        "cwd": "/project"
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": null,
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "post_agent",
+        "session_id": "s1",
+        "cwd": "/project",
+        "response_text": "I will fix the failing test."
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": {
+          "decision": "deny",
+          "reason": "Your last message announces an action but does not report its result. Run it and report the outcome, or state plainly that it was not run."
+        },
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "pre_agent",
+        "session_id": "s1",
+        "cwd": "/project"
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": null,
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "post_agent",
+        "session_id": "s1",
+        "cwd": "/project",
+        "response_text": "Lancement de la build."
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": {
+          "decision": "deny",
+          "reason": "Your last message announces an action but does not report its result. Run it and report the outcome, or state plainly that it was not run."
+        },
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "pre_agent",
+        "session_id": "s1",
+        "cwd": "/project"
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": null,
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "post_agent",
+        "session_id": "s1",
+        "cwd": "/project",
+        "response_text": "Now the wiki page."
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": {
+          "decision": "deny",
+          "reason": "Your last message announces an action but does not report its result. Run it and report the outcome, or state plainly that it was not run."
+        },
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "pre_agent",
+        "session_id": "s1",
+        "cwd": "/project"
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": null,
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "post_agent",
+        "session_id": "s1",
+        "cwd": "/project",
+        "response_text": "Next, the tests."
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": {
+          "decision": "deny",
+          "reason": "Your last message announces an action but does not report its result. Run it and report the outcome, or state plainly that it was not run."
+        },
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "pre_agent",
+        "session_id": "s1",
+        "cwd": "/project"
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": null,
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "post_agent",
+        "session_id": "s1",
+        "cwd": "/project",
+        "response_text": "The parser is fixed.\n\nNow the wiki page.\n"
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": {
+          "decision": "deny",
+          "reason": "Your last message announces an action but does not report its result. Run it and report the outcome, or state plainly that it was not run."
+        },
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+      }
+    }
+  ]
+}

@@ -18,6 +18,76 @@ use crate::server::{ApprovalCallback, ApprovalDecisionType, Client};
 
 pub use input::{handle_key, handle_mouse, key_action, wheel, KeyAction};
 
+/// One row of the approval prompt, derived from what the server offered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovalOption {
+    Once,
+    Session,
+    Permanent,
+    FolderSession,
+    TimedSession,
+    Deny,
+}
+
+pub const DIRECTORY_RECURSIVE_SCOPE: &str = "directory_recursive";
+
+pub fn options_for(detail: &crate::server::ApprovalDetail) -> Vec<ApprovalOption> {
+    let mut options = vec![
+        ApprovalOption::Once,
+        ApprovalOption::Session,
+        ApprovalOption::Permanent,
+    ];
+    if detail
+        .path_scope_choices
+        .iter()
+        .any(|choice| choice == DIRECTORY_RECURSIVE_SCOPE)
+    {
+        options.push(ApprovalOption::FolderSession);
+    }
+    if detail.grant_ttl_hours.is_some() {
+        options.push(ApprovalOption::TimedSession);
+    }
+    options.push(ApprovalOption::Deny);
+    options
+}
+
+impl ApprovalOption {
+    pub fn label(self, ttl_hours: Option<f64>) -> String {
+        match self {
+            Self::Once => "Allow once".to_owned(),
+            Self::Session => "Allow for remainder of this session".to_owned(),
+            Self::Permanent => "Always allow".to_owned(),
+            Self::FolderSession => "Allow this folder for this session".to_owned(),
+            Self::TimedSession => match ttl_hours {
+                Some(hours) if hours.fract() == 0.0 => {
+                    format!("Allow for {} hours", hours as u64)
+                }
+                Some(hours) => format!("Allow for {hours} hours"),
+                None => "Allow for this session".to_owned(),
+            },
+            Self::Deny => "Deny".to_owned(),
+        }
+    }
+
+    pub fn decision(
+        self,
+        ttl_hours: Option<f64>,
+    ) -> (ApprovalDecisionType, Option<&'static str>, Option<f64>) {
+        match self {
+            Self::Once => (ApprovalDecisionType::Approve, None, None),
+            Self::Session => (ApprovalDecisionType::ApproveForSession, None, None),
+            Self::Permanent => (ApprovalDecisionType::ApprovePermanently, None, None),
+            Self::FolderSession => (
+                ApprovalDecisionType::ApproveForSession,
+                Some(DIRECTORY_RECURSIVE_SCOPE),
+                None,
+            ),
+            Self::TimedSession => (ApprovalDecisionType::ApproveForSession, None, ttl_hours),
+            Self::Deny => (ApprovalDecisionType::Deny, None, None),
+        }
+    }
+}
+
 const DEFAULT_TYPING_DEBOUNCE_MS: u64 = 1000;
 const TYPING_DEBOUNCE_ENV_VAR: &str = "VIBE_TYPING_GRACE_PERIOD_MS";
 pub const MAX_PENDING_APPROVALS: usize = 64;
@@ -197,11 +267,12 @@ pub fn on_callback_call(app: &mut App, params: &Value) -> bool {
     }
 }
 
-fn respond(app: &mut App, client: &Arc<Client>, decision: ApprovalDecisionType) {
+fn respond(app: &mut App, client: &Arc<Client>, option: ApprovalOption) {
     let Some(callback) = app.approval.active.as_ref() else {
         return;
     };
-    app.approval.responding = request::send(app, client, callback, decision);
+    let ttl_hours = callback.detail.grant_ttl_hours;
+    app.approval.responding = request::send(app, client, callback, option, ttl_hours);
 }
 
 pub fn apply_event(app: &mut App, event: Event) {

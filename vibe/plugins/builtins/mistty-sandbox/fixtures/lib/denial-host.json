@@ -1,0 +1,13 @@
+{
+  "call": "denial",
+  "args": {
+    "text": "curl: (6) Could not resolve host: example.test"
+  },
+  "expect": {
+    "result": {
+      "message": "sandbox denied network to example.test",
+      "path": null,
+      "host": "example.test"
+    }
+  }
+}

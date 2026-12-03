@@ -20,13 +20,15 @@ fn composer() -> (App, (u16, u16)) {
     app.session.cwd = Some("/tmp/project".into());
     app.session.tokens = (0, 600_000);
     app.session.startup_config.active_model = MODEL.into();
-    let at = model_cell(&redraw(&mut app));
+    let buffer = redraw(&mut app);
+    let at = model_cell(&app, &buffer);
     (app, at)
 }
 
-/// The composer border holding the model (the lowest row naming it, under the banner), and its first column.
-fn model_cell(buffer: &Buffer) -> (u16, u16) {
-    (0..buffer.area.height)
+/// The composer border holding the model (the lowest row above the bottom bar naming it), and its first column.
+fn model_cell(app: &App, buffer: &Buffer) -> (u16, u16) {
+    let bar = vibe_rs::ui::bottom_bar::height(app, buffer.area.width);
+    (0..buffer.area.height.saturating_sub(bar))
         .rev()
         .find_map(|y| {
             let text = row(buffer, y);
@@ -118,7 +120,7 @@ fn a_click_on_the_mode_or_the_border_does_not_open_the_picker() {
     let (mut app, _) = composer();
     app.agents.active_policy.display_name = "Accept Edits".into();
     let buffer = redraw(&mut app);
-    let (x, y) = model_cell(&buffer);
+    let (x, y) = model_cell(&app, &buffer);
     click(&mut app, column(&row(&buffer, y), "accept edits"), y);
     click(&mut app, x - 3, y);
 

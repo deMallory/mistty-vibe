@@ -1,0 +1,14 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mistty-enforcer",
+  "version": "0.1.0",
+  "description": "Judges turns and tool calls against judge-marked corpus rules and refuses what breaks one, naming the rule.",
+  "author": {
+    "name": "deMallory"
+  },
+  "extensions": {
+    "ai.mistral.vibe": {
+      "schemaVersion": 1
+    }
+  }
+}

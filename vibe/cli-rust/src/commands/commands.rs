@@ -112,6 +112,7 @@ const COMMANDS: &[Command] = &[
     cmd(&["/compact"], "Compact conversation history by summarizing. Optionally pass instructions to guide the summary", false).args("[instructions]").drops_queue(),
     cmd(&["/exit", ":q", ":quit", "exit", "quit"], "Exit the application", true),
     cmd(&["/status"], "Display agent statistics and model and provider details", true),
+    cmd(&["/usage"], "Show session usage: tokens, model calls and cost", true),
     cmd(&["/context"], "Show what fills the context window (system prompt, skills, conversation)", true),
     cmd(&["/whoami"], "Display the Mistral signed-in user, workspace, and plan", true),
     cmd(&["/proxy-setup"], "Configure proxy and SSL certificate settings", true).after_jobs(),
@@ -138,10 +139,12 @@ const COMMANDS: &[Command] = &[
     cmd(&["/rewind"], "Rewind to a previous message (or press Esc twice)", false).drops_queue(),
     cmd(&["/branch", "/fork"], "Fork the current conversation into a new resumable session, leaving this session unchanged. Resume the copy with `vibe --resume <id>`.", true).after_jobs(),
     cmd(&["/retry"], "Retry a failed or interrupted response; optionally pass additional instructions", false).args("[instructions]"),
+    cmd(&["/talk"], "Hold the running turn at its next tool boundary and talk to it; resume releases the hold", true).args("[resume]"),
     cmd(&["/loop"], "Manage scheduled loops, or schedule one: /loop [schedule] [prompt]", true).args("[schedule] [prompt]"),
     cmd(&["/data-retention"], "Show data retention information", true),
     cmd(&["/release-notes", "/whatsnew"], "Browse the release notes of every Vibe version", true),
     cmd(&["/theme"], "Select theme", true).after_jobs(),
+    cmd(&["/tools"], "Open internal tools and the component pantry", true),
 ];
 
 const PASTE_IMAGE: Command = cmd(

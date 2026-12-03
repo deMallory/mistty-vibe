@@ -8,7 +8,7 @@ from scenarios.rail._fixtures import CTRL_X, DOWN, SETUP, handshake
 __all__ = ["handshake"]
 
 # The thumb covers row 37 of column 118; the drag ends above the track, on the top border (1-based SGR coordinates).
-_DRAG = "\x1b[<0;118;37M\x1b[<32;118;27M\x1b[<0;118;27m"
+_DRAG = "\x1b[<0;118;35M\x1b[<32;118;25M\x1b[<0;118;25m"
 
 timeline: Timeline = [*SETUP, CTRL_X, "b", DOWN, "\r", _DRAG]
 

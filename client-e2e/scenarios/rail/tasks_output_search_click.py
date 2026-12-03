@@ -7,9 +7,9 @@ from scenarios.rail._fixtures import CTRL_X, DOWN, ESCAPE, SETUP, handshake
 
 __all__ = ["handshake"]
 
-# While searching, the search row is row 38 and the text above it (1-based SGR coordinates).
-_FIELD = "\x1b[<0;10;38M\x1b[<0;10;38m"
-_TEXT = "\x1b[<0;10;30M\x1b[<0;10;30m"
+# While searching, the search row is row 36 and the text above it (1-based SGR coordinates).
+_FIELD = "\x1b[<0;10;36M\x1b[<0;10;36m"
+_TEXT = "\x1b[<0;10;28M\x1b[<0;10;28m"
 
 timeline: Timeline = [
     *SETUP,

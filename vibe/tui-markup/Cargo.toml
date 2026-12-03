@@ -1,0 +1,20 @@
+[package]
+name = "tui-markup"
+version = "0.1.0"
+edition = "2021"
+license = "Proprietary"
+publish = false
+
+[dependencies]
+ratatui = { version = "0.30", default-features = false }
+# taffy 0.15.0, pinned for slice 2 (docs/design/html-to-tui-pipeline.md 7.7).
+# Feature set confirmed against the 0.15.0 manifest: std, taffy_tree, flexbox.
+# Cargo.lock checksum: 3c8480887e8803986d96a7173729565520d4bbb721ad6b7ad6941a22897207aa
+taffy = { version = "=0.15.0", default-features = false, features = ["std", "taffy_tree", "flexbox"] }
+# unicode-width 0.2.0 (ratatui's own locked version) measures text leaves in cells.
+# Cargo.lock checksum: 1fc81956842c57dac11422a97c3b8195a1ff727f06e85c84ed2e8aa277c9a0fd
+unicode-width = "=0.2.0"
+# unicode-segmentation 1.13.3 (the client's locked version) segments grapheme
+# clusters for the paint pass.
+# Cargo.lock checksum: c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8
+unicode-segmentation = "=1.13.3"

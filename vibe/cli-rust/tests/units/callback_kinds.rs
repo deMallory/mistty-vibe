@@ -206,10 +206,11 @@ fn approval_character_shortcuts_require_no_modifiers() {
     let ctrl_y = ctrl('y');
     let alt_three = KeyEvent::new(KeyCode::Char('3'), KeyModifiers::ALT);
 
-    assert_eq!(approval::key_action(&enter), Some(KeyAction::Submit));
-    assert_eq!(approval::key_action(&bare_y), Some(KeyAction::Choose(0)));
-    assert_eq!(approval::key_action(&ctrl_y), None);
-    assert_eq!(approval::key_action(&alt_three), None);
+    assert_eq!(approval::key_action(&enter, 4), Some(KeyAction::Submit));
+    assert_eq!(approval::key_action(&bare_y, 4), Some(KeyAction::Choose(0)));
+    assert_eq!(approval::key_action(&ctrl_y, 4), None);
+    assert_eq!(approval::key_action(&alt_three, 4), None);
+    assert_eq!(approval::key_action(&alt_three, 0), None);
 }
 
 #[tokio::test]

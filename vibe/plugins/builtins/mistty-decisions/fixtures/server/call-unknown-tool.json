@@ -1,0 +1,20 @@
+{
+  "target": "server",
+  "env": { "PLUGIN_DATA": "/vibe-home/logs/data/root/mistty-decisions" },
+  "input": [
+    { "id": 1, "method": "tools/call", "params": { "name": "other", "arguments": {} } }
+  ],
+  "expect": {
+    "exit_code": 0,
+    "replies": [
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "content": [ { "type": "text", "text": "Unknown tool 'other'." } ],
+          "isError": true
+        }
+      }
+    ]
+  }
+}

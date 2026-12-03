@@ -1,5 +1,6 @@
 //! Transcript reducer: raw JSON and its typed render projection, kept in sync by id.
 
+pub mod fold;
 mod folds;
 mod goal_notice;
 pub(crate) mod grouping;
@@ -520,6 +521,15 @@ impl Transcript {
         Some(&self.entries[index].raw)
     }
 
+    /// Bump one entry's revision so cached layouts and result bodies rebuild.
+    pub fn touch(&mut self, id: &str) {
+        let Some(&index) = self.indices.get(id) else {
+            return;
+        };
+        self.next_rev += 1;
+        self.entries[index].rev = self.next_rev;
+    }
+
     fn bump_event(&mut self, params: &Value) {
         if let Some(id) = params["eventId"].as_u64() {
             self.last_event_id = id;
@@ -740,6 +750,10 @@ impl Transcript {
         }
     }
 
+    pub fn show_reasoning(&self) -> bool {
+        self.show_reasoning
+    }
+
     pub fn set_show_reasoning(&mut self, show: bool) {
         if self.show_reasoning != show {
             self.show_reasoning = show;
@@ -884,6 +898,14 @@ impl Transcript {
             !stored.local
                 && stored.id != skip
                 && matches!(&stored.typed, HistoryEntry::Effect(effect) if !effect.is_terminal())
+        })
+    }
+
+    /// Whether a reasoning entry still streams, so an `entryUpdated` patch
+    /// keeps the loading label on `Thinking` instead of resetting it.
+    pub fn has_live_reasoning(&self) -> bool {
+        self.entries.iter().any(|stored| {
+            matches!(&stored.typed, HistoryEntry::Reasoning(_)) && stored.typed.in_progress()
         })
     }
 

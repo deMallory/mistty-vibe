@@ -1,0 +1,5 @@
+{
+  "target": "hook",
+  "input": { "hook_event_name": "session_start", "session_id": "s1" },
+  "expect": { "exit_code": 0, "reply": null }
+}

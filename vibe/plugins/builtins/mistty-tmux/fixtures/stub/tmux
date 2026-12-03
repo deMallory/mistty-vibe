@@ -1,0 +1,9 @@
+#!/bin/sh
+# Stub tmux for the mistty-tmux fixtures. Records each call's argv to
+# $TMUX_STUB_LOG: arguments separated by \037, calls by \036. Exits
+# ${TMUX_STUB_EXIT:-0}. Never talks to a real tmux server.
+for arg in "$@"; do
+  printf '%s\037' "$arg" >> "$TMUX_STUB_LOG"
+done
+printf '\036' >> "$TMUX_STUB_LOG"
+exit "${TMUX_STUB_EXIT:-0}"

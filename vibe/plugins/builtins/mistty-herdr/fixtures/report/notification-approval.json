@@ -1,0 +1,11 @@
+{
+  "event": { "hook_event_name": "notification", "notification_type": "approval_requested", "message": "Allow the write?" },
+  "expect": {
+    "exit_code": 0,
+    "stdout": "",
+    "calls": [
+      [ "pane", "report-agent", "pane-1", "--source", "mistty", "--agent", "vibe", "--state", "blocked", "--seq", "<seq>", "--message", "Allow the write?" ]
+    ],
+    "state_text": "{\"seq\": <seq>, \"status\": \"blocked\"}"
+  }
+}

@@ -21,7 +21,7 @@ handshake = {
 }
 
 # The input box's top border is row 35; "mistral-medium-3.5[medium]" fills columns 78-103 of 120.
-_CLICK = "\x1b[<0;85;35M\x1b[<0;85;35m"
+_CLICK = "\x1b[<0;85;33M\x1b[<0;85;33m"
 
 request_methods = {"config/reload"}
 timeline: Timeline = ["draft text", _CLICK, "\x1b[B", "\x1b[B", "\r", "\r"]

@@ -2068,6 +2068,7 @@ class DurableSessionRuntime:  # noqa: PLR0904 - implements the Runtime port surf
                         callback.callback_id,
                         {"code": "callback_closed", "message": reason},
                         failed=True,
+                        answered_by="harness",
                     )
                 await self._apply(
                     RustInterruptEvent(expected_turn_id=turn_id, reason=reason)
@@ -2752,11 +2753,21 @@ class DurableSessionRuntime:  # noqa: PLR0904 - implements the Runtime port surf
         return cast(JsonObject, callback.routing) if callback is not None else None
 
     def resolve_callback(
-        self, callback_id: str, result: JsonValue, *, failed: bool = False
+        self,
+        callback_id: str,
+        result: JsonValue,
+        *,
+        failed: bool = False,
+        answered_by: str,
     ) -> bool:
         """Store a callback result; return whether the store recorded it."""
         self._guard_open()
-        if self._store.resolve_callback(callback_id, result, failed=failed) is None:
+        if (
+            self._store.resolve_callback(
+                callback_id, result, failed=failed, answered_by=answered_by
+            )
+            is None
+        ):
             logger.warning(
                 "Unified callback result dropped; the callback is not pending",
                 extra={
@@ -2778,13 +2789,22 @@ class DurableSessionRuntime:  # noqa: PLR0904 - implements the Runtime port surf
         return True
 
     async def resolve_callback_durable(
-        self, callback_id: str, result: JsonValue, *, failed: bool = False
+        self,
+        callback_id: str,
+        result: JsonValue,
+        *,
+        failed: bool = False,
+        answered_by: str,
     ) -> bool:
         async with self._lock:
             owner = self._process_callback_reservations.get(callback_id)
             with self._store.use_journal_reservation(owner):
                 recorded = await asyncio.to_thread(
-                    self.resolve_callback, callback_id, result, failed=failed
+                    self.resolve_callback,
+                    callback_id,
+                    result,
+                    failed=failed,
+                    answered_by=answered_by,
                 )
             self._process_callback_reservations.pop(callback_id, None)
             return recorded
@@ -5360,6 +5380,7 @@ class DurableSessionRuntime:  # noqa: PLR0904 - implements the Runtime port surf
                         "message": "Approval request closed after App Server restart",
                     },
                     failed=True,
+                    answered_by="harness",
                 )
 
     def _terminal_task_done(self, task: asyncio.Task[None]) -> None:
@@ -5756,6 +5777,7 @@ class DurableSessionRuntime:  # noqa: PLR0904 - implements the Runtime port surf
                 "message": "The approval policy decided the call after a restart",
             },
             failed=True,
+            answered_by="harness",
         )
 
     def _asked_again_after_restart(self, action: RustAction) -> bool:

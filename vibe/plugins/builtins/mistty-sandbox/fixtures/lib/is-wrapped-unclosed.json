@@ -1,0 +1,9 @@
+{
+  "call": "is_wrapped",
+  "args": {
+    "command": "echo 'x"
+  },
+  "expect": {
+    "result": false
+  }
+}

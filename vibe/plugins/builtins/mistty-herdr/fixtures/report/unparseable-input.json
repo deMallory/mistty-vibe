@@ -1,0 +1,4 @@
+{
+  "input": "{not json",
+  "expect": { "exit_code": 0, "stdout": "", "calls": [], "state_text": null }
+}

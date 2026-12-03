@@ -1,0 +1,35 @@
+{
+  "call": "policy_then_bwrap",
+  "args": {
+    "argv": [
+      "/bin/echo",
+      "hi"
+    ],
+    "cwd": "/repo",
+    "paths": [
+      "/repo"
+    ],
+    "network": "allow"
+  },
+  "expect": {
+    "result": [
+      "bwrap",
+      "--ro-bind",
+      "/",
+      "/",
+      "--dev",
+      "/dev",
+      "--proc",
+      "/proc",
+      "--bind",
+      "/repo",
+      "/repo",
+      "--die-with-parent",
+      "--chdir",
+      "/repo",
+      "--",
+      "/bin/echo",
+      "hi"
+    ]
+  }
+}

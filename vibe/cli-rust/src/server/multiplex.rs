@@ -23,6 +23,10 @@ pub const CLOSE_ACK_TIMEOUT: Duration = Duration::from_secs(15);
 pub struct MuxClient {
     slots: Arc<Slots>,
     child: Mutex<Option<ChildHandle>>,
+    /// The per-launch secret (base64) delivered on this process's fd 3
+    ///. Per process, so only one channel of the multiplex can ever
+    /// present it at initialize.
+    launch_secret: Option<String>,
 }
 
 /// Keeps a channel open; dropping it closes the channel.
@@ -34,7 +38,7 @@ pub struct ChannelGuard {
 impl MuxClient {
     /// Start the app-server; no channel opens until `open_channel`.
     pub fn spawn(launch: &Launch) -> Result<Self> {
-        let (child, stdin, stdout) =
+        let (child, stdin, stdout, launch_secret) =
             ChildHandle::launch(launch, &["--multiplex"], &app_server_env())?;
         let (to_child, from_slots) = mpsc::unbounded_channel();
         write_lines(stdin, from_slots);
@@ -43,7 +47,13 @@ impl MuxClient {
         Ok(Self {
             slots,
             child: Mutex::new(Some(child)),
+            launch_secret,
         })
+    }
+
+    /// The per-launch secret (base64) of this multiplexed process.
+    pub fn launch_secret(&self) -> Option<String> {
+        self.launch_secret.clone()
     }
 
     /// A client for one run, served by its own channel. `open` is sent with

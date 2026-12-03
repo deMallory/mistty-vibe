@@ -1,0 +1,12 @@
+{
+  "target": "hook",
+  "input": { "hook_event_name": "pre_agent", "session_id": "child-2", "parent_session_id": "child-1", "prompt": "go" },
+  "stage": { "mistty-hub/decisions/roots.json": "@state/roots-child.json" },
+  "expect": {
+    "exit_code": 0,
+    "reply": null,
+    "files": {
+      "mistty-hub/decisions/roots.json": "{\n  \"child-1\": \"root\",\n  \"child-2\": \"child-1\"\n}"
+    }
+  }
+}

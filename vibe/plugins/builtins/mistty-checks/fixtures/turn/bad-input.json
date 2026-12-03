@@ -1,0 +1,12 @@
+{
+  "steps": [
+    {
+      "raw": "not json",
+      "expect": {
+        "exit_code": 0,
+        "reply": null,
+        "record": null
+      }
+    }
+  ]
+}

@@ -2,7 +2,7 @@ use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::core::features::compaction::CompactionTrigger;
+use crate::core::features::compaction::{CompactionFailureReason, CompactionTrigger};
 use crate::core::features::notifications::Notification;
 use crate::core::step_protocol::Action;
 use crate::core::tools::external::ExternalTool;
@@ -150,6 +150,9 @@ pub(crate) enum WarningCode {
     /// Pre-tool-call hooks returned arguments that do not satisfy the tool's
     /// input schema. The call fails without running.
     PreToolCallArgumentsInvalid,
+    /// The turn is parked waiting out a model-provider outage; the Runtime
+    /// probes with backoff and resends the call.
+    ProviderOutageWait,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -172,6 +175,12 @@ pub(crate) enum Observation {
         turn_id: String,
         content: Vec<ContentBlock>,
     },
+    /// ADR 0033: the Core opened the talk hold at a tool boundary. No model
+    /// step and no tool call run until the user resumes or interrupts.
+    TurnHeld { turn_id: String },
+    /// ADR 0033: the hold released. A talk resume or the pause budget ended
+    /// it, and the turn's next model step carries the talk in its context.
+    TurnReleased { turn_id: String },
     NotificationReceived {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn_id: Option<String>,
@@ -220,6 +229,10 @@ pub(crate) enum Observation {
         attempt: u32,
         trigger: CompactionTrigger,
         error: ProtocolError,
+        /// The summary-failure reason, when the failure was a rejected summary;
+        /// absent on an older Core.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<CompactionFailureReason>,
     },
     Warning {
         /// Null for a warning outside a turn, such as from a between-turn

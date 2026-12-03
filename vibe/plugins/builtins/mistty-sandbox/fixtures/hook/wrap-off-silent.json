@@ -1,0 +1,15 @@
+{
+  "hook": "wrap",
+  "event": {
+    "cwd": "/repo",
+    "tool_name": "file_system.bash",
+    "tool_input": {
+      "command": "git status"
+    },
+    "timeout": 120
+  },
+  "expect": {
+    "exit_code": 0,
+    "reply": null
+  }
+}

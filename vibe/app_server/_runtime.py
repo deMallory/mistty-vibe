@@ -164,6 +164,7 @@ from vibe.core.llm.utility_completion import (
     select_utility_model,
 )
 from vibe.core.llm.utility_credentials import UtilityCredentials
+from vibe.core.paths import GRANTS_DIR
 from vibe.core.platform_auth import (
     ApiKeyPlatformCredentialProvider,
     CachedPrincipal,
@@ -183,7 +184,7 @@ from vibe.core.system_prompt import (
 from vibe.core.telemetry.types import LaunchContext
 from vibe.core.tools.manager import ToolManager
 from vibe.core.tools.models import ToolPermission
-from vibe.core.tools.permissions import PermissionStore
+from vibe.core.tools.permissions import PermissionStore, grants_file_for
 from vibe.core.utils import get_windows_bash_path, is_windows
 from vibe.core.utils.matching import name_matches
 from vibe.core.utils.shell import VIBE_SESSION_ENV
@@ -1417,6 +1418,7 @@ class HarnessProcess:
             open_sessions=self.services.open_sessions,
             session_leases=self.services.session_leases,
             listed_rows=self.services.listed_rows,
+            uncommitted_turns=self.services.uncommitted_turns,
             build_read_context=self.build_unified_read_context,
             session_hosts=self.services.session_hosts,
             launch_context_getter=lambda: _build_launch_context_from_services(services),
@@ -1918,8 +1920,12 @@ class HarnessProcess:
         command_environment_mode: _CommandEnvironmentMode = (
             "unix" if sandbox is not None else _command_environment_mode()
         )
-        # The store is the session's memory of what the user approved
-        permissions = PermissionStore()
+        # The store is the session's memory of what the user approved. Timed
+        # and workspace grants also persist in this workspace's grant file
+        # under the Vibe home, so they survive a restart of the session.
+        permissions = PermissionStore(
+            grants_file=grants_file_for(str(workspace.cwd), GRANTS_DIR.path)
+        )
 
         def session_tools(config_getter: Callable[[], VibeConfigSchema]) -> ToolManager:
             tools = ToolManager(
@@ -2659,6 +2665,8 @@ class HarnessProcess:
             model_catalog_service=self.services.model_catalog,
             config_changes=self.services.config_changes,
             startup_timing=self.services.startup_timing,
+            governance_reports=self.services.governance_reports,
+            uncommitted_turns=self.services.uncommitted_turns,
             org_config_key=OrgConfigKeySlot(session_config.org_config_key),
             completion_budget=completion_budget,
             workspace=workspace_slot,
@@ -3015,6 +3023,7 @@ async def create_harness_server(  # noqa: PLR0913 - one hook per own-channel use
     list_on_own_channel: ListOnOwnChannel | None = None,
     request_on_own_channel: RequestOnOwnChannel | None = None,
     left_turn_session: str | None = None,
+    launch_secret: bytes | None = None,
 ) -> HarnessServer:
     """Build a server over ``transport``. With ``open_sessions``, a session
     still running when its channel closes is parked there for another channel.
@@ -3038,6 +3047,8 @@ async def create_harness_server(  # noqa: PLR0913 - one hook per own-channel use
         storage_usage=process.services.storage_usage,
         startup_timing=process.services.startup_timing,
         config_changes=process.services.config_changes,
+        governance_reports=process.services.governance_reports,
+        uncommitted_turns=process.services.uncommitted_turns,
         vibe_bot_sessions=process.services.vibe_bot_sessions,
         session_hosts=process.services.session_hosts,
         account_gateway=account_gateway or process.services.account_reads,
@@ -3056,6 +3067,7 @@ async def create_harness_server(  # noqa: PLR0913 - one hook per own-channel use
         if open_sessions is None
         else process.services.turns_in_flight_peers,
         session_states=process.services.session_states,
+        launch_secret=launch_secret,
     )
     # One process per channel, except the in-process host, which every
     # connection of one entry point shares: the selection is the same for all.

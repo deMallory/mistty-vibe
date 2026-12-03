@@ -1,0 +1,17 @@
+{
+  "call": "expand_write_roots",
+  "args": {
+    "paths": [
+      "/nowhere/a",
+      "/nowhere/a//b/./c",
+      "",
+      " /nowhere/a/ "
+    ]
+  },
+  "expect": {
+    "result": [
+      "/nowhere/a",
+      "/nowhere/a/b/c"
+    ]
+  }
+}

@@ -16,8 +16,8 @@ handshake["config/model/write"] = {
 # The startup read, then the one the switch to devstral-small asks for.
 request_methods = {"account/read"}
 
-# The input box's top border is row 35; "devstral-small[off]" fills columns 85-103 of 120.
-_ROW = 35
+# The input box's top border is row 33; "devstral-small[off]" fills columns 85-103 of 120.
+_ROW = 33
 _CLICK = f"\x1b[<0;90;{_ROW}M\x1b[<0;90;{_ROW}m"
 
 timeline: Timeline = [
@@ -32,4 +32,4 @@ timeline: Timeline = [
     "\r",
     take_snapshot(),
 ]
-screen_contains = ("─ devstral-small[off] · accept edits ─", "usage ██▍    40% · ctx")
+screen_contains = ("─ devstral-small[off] · accept edits ─", "usage ██▍    40%")

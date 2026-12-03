@@ -1,0 +1,6 @@
+{
+  "target": "cli",
+  "input": [ "--cwd", "@REPO@", "forget", "nope" ],
+  "stage": { "mistty-hub/memory/@REPO_HASH@/records.jsonl": "@state/record-release-notes.jsonl" },
+  "expect": { "exit_code": 1, "stdout": "no live record has key or hash nope\n" }
+}

@@ -65,7 +65,7 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
         Span::styled(
             glyph,
             Style::default()
-                .fg(theme::ORANGE)
+                .fg(theme::brand_accent())
                 .add_modifier(Modifier::BOLD),
         ),
         Span::raw(label),

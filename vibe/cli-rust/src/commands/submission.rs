@@ -207,6 +207,13 @@ pub fn submit(
             );
         }
         ClassifiedInput::Prompt { text } => {
+            // ADR 0033: while the turn is held, a plain prompt is a talk
+            // message into the running turn, not a queued prompt.
+            if app.session.turn_held {
+                clear_and_remember(app, &value);
+                super::talk::send_message(app, client, &text);
+                return false;
+            }
             if message_queue::mutation_in_flight(app) {
                 if message_queue::defer_prompt(app, Prompt::marked(text, chips)) {
                     clear_and_remember(app, &value);

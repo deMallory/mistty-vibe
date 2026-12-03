@@ -27,7 +27,7 @@ handshake = {
 }
 request_methods = METHODS
 
-_CLICK_TRANSLATE = click(10, 28)
+_CLICK_TRANSLATE = click(10, 26)
 
 timeline: Timeline = ["/skills\r", "\t", _CLICK_TRANSLATE, _CLICK_TRANSLATE]
 

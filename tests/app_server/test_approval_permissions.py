@@ -3,6 +3,8 @@ from __future__ import annotations
 import pytest
 
 from vibe.app_server._approval_permissions import (
+    approval_grant_directory,
+    approval_grant_expires_at,
     approval_grant_permissions,
     available_path_scopes,
 )
@@ -192,3 +194,73 @@ def test_server_rejects_a_path_scope_that_was_not_offered() -> None:
 
     with pytest.raises(ValueError, match="was not offered"):
         approval_grant_permissions(detail, decision)
+
+
+def test_timed_grant_is_accepted_when_it_matches_the_offered_ttl() -> None:
+    detail = _detail(choices=[PathGrantScope.EXACT]).model_copy(
+        update={"grant_ttl_hours": 8.0}
+    )
+    decision = ApprovalDecision(
+        type=ApprovalDecisionType.APPROVE_FOR_SESSION, grant_ttl_hours=8.0
+    )
+
+    grants = approval_grant_permissions(detail, decision)
+
+    assert len(grants) == 1
+    assert path_pattern_matches(
+        "/outside/shared/config.json", grants[0].session_pattern
+    )
+    assert (
+        approval_grant_expires_at(detail, decision, now=1_000.0) == 1_000.0 + 8 * 3600
+    )
+
+
+@pytest.mark.parametrize(
+    "decision",
+    [
+        ApprovalDecision(
+            type=ApprovalDecisionType.APPROVE_FOR_SESSION, grant_ttl_hours=4.0
+        ),
+        ApprovalDecision(
+            type=ApprovalDecisionType.APPROVE_PERMANENTLY, grant_ttl_hours=8.0
+        ),
+        ApprovalDecision(type=ApprovalDecisionType.APPROVE, grant_ttl_hours=8.0),
+    ],
+)
+def test_timed_grant_is_rejected_unless_it_is_the_offered_session_ttl(
+    decision: ApprovalDecision,
+) -> None:
+    detail = _detail(choices=[PathGrantScope.EXACT]).model_copy(
+        update={"grant_ttl_hours": 8.0}
+    )
+
+    with pytest.raises(ValueError):
+        approval_grant_permissions(detail, decision)
+
+
+def test_timed_grant_is_rejected_when_no_ttl_was_offered() -> None:
+    detail = _detail(choices=[PathGrantScope.EXACT])
+    decision = ApprovalDecision(
+        type=ApprovalDecisionType.APPROVE_FOR_SESSION, grant_ttl_hours=8.0
+    )
+
+    with pytest.raises(ValueError, match="expiry"):
+        approval_grant_permissions(detail, decision)
+
+
+def test_untimed_grant_has_no_expiry_and_no_directory() -> None:
+    detail = _detail(choices=[PathGrantScope.EXACT])
+    decision = ApprovalDecision(type=ApprovalDecisionType.APPROVE_FOR_SESSION)
+
+    assert approval_grant_expires_at(detail, decision, now=1_000.0) is None
+    assert approval_grant_directory(detail, decision) is None
+
+
+def test_recursive_path_scope_derives_the_workspace_grant_directory() -> None:
+    detail = _detail(choices=[PathGrantScope.DIRECTORY_RECURSIVE])
+    decision = ApprovalDecision(
+        type=ApprovalDecisionType.APPROVE_FOR_SESSION,
+        path_scope=PathGrantScope.DIRECTORY_RECURSIVE,
+    )
+
+    assert approval_grant_directory(detail, decision) == "/outside/shared"

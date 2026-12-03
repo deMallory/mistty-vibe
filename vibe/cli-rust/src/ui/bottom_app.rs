@@ -115,7 +115,7 @@ fn chunks(app: &App, area: Rect, box_height: u16) -> [Rect; 5] {
         Constraint::Length(super::loading_height(app, area.width)),
         Constraint::Length(goal_row::height(app)),
         Constraint::Length(box_height),
-        Constraint::Length(super::reverse_search::height(app, area.width)),
+        Constraint::Length(super::bottom_bar::height(app, area.width)),
     ])
     .areas(area)
 }

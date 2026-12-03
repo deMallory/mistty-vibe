@@ -8,6 +8,11 @@ def click(column: int, row: int) -> str:
     return f"\x1b[<0;{column};{row}M\x1b[<0;{column};{row}m"
 
 
+def right_click(column: int, row: int) -> str:
+    """A right-button press at a 1-based terminal `column` and `row`, as an SGR mouse report."""
+    return f"\x1b[<2;{column};{row}M"
+
+
 def wheel_down(column: int, row: int) -> str:
     """One wheel step down at a 1-based terminal `column` and `row`."""
     return f"\x1b[<65;{column};{row}M"

@@ -13,6 +13,7 @@ use super::tab_cells::{cells, cells_width};
 use super::theme;
 use crate::agents;
 use crate::app::{App, Status};
+use crate::completion_manager;
 use crate::mentions::Mention;
 
 /// The empty composer's placeholder while a message would steer an agent that only waits.
@@ -81,7 +82,7 @@ fn draw_box(app: &App, f: &mut Frame, area: Rect, title: Line<'static>) -> Optio
     let ignoring = crate::startup_input::ignores_input(app);
     let prompt_style = match ignoring {
         true => theme::muted_style().add_modifier(Modifier::BOLD),
-        false => theme::text(theme::ORANGE).add_modifier(Modifier::BOLD),
+        false => theme::text(theme::user_mark()).add_modifier(Modifier::BOLD),
     };
     let input_style = if editable {
         theme::text(theme::foreground())
@@ -106,8 +107,20 @@ fn draw_box(app: &App, f: &mut Frame, area: Rect, title: Line<'static>) -> Optio
     let steer =
         owns_keys && prefix.is_none() && body.is_empty() && crate::background_work::steerable(app);
     let hint = crate::commands::argument_hint(prefix, body)
-        .map(|h| (h, theme::muted_style()))
-        .or(steer.then(|| (STEER_PLACEHOLDER, theme::placeholder_style())));
+        .map(|h| (h.to_owned(), theme::muted_style()))
+        .or(steer.then(|| (STEER_PLACEHOLDER.to_owned(), theme::placeholder_style())))
+        // History ghost text: the rest of the newest entry starting with the
+        // typed text, dim, trailing the caret. The popup outranks it.
+        .or_else(|| {
+            (editable && !completion_manager::is_open(app))
+                .then(|| {
+                    app.chat_input
+                        .history
+                        .ghost(body, body_off)
+                        .map(|rest| (rest.to_owned(), theme::muted_style()))
+                })
+                .flatten()
+        });
     let mentions = app.chat_input.mentions.spans(body);
     let mention_style = if editable {
         theme::text(theme::text_primary())
@@ -154,7 +167,10 @@ fn draw_box(app: &App, f: &mut Frame, area: Rect, title: Line<'static>) -> Optio
                 mentions: row_mentions(mentions, row),
                 found: row_mentions(&found, row),
             };
-            let row_hint = hint.filter(|_| row.end() == body.len());
+            let row_hint = hint
+                .as_ref()
+                .filter(|_| row.end() == body.len())
+                .map(|(text, style)| (text.as_str(), *style));
             render_body_line(gutter, row, line_sel, caret_col, &styles, row_hint)
         })
         .collect();
@@ -270,7 +286,7 @@ fn render_body_line(
     sel: Option<(usize, usize)>,
     caret: Option<usize>,
     styles: &BodyStyles,
-    hint: Option<(&'static str, Style)>,
+    hint: Option<(&str, Style)>,
 ) -> Line<'static> {
     let input_style = styles.input;
     // The caret block: a solid $input-cursor-background
@@ -319,11 +335,11 @@ fn render_body_line(
     if caret.is_some_and(|c| c >= text.len()) {
         let split = hint.chars().next().map_or(0, char::len_utf8);
         let cell = if split == 0 { " " } else { &hint[..split] };
-        spans.push(Span::styled(cell, block));
+        spans.push(Span::styled(cell.to_owned(), block));
         hint = &hint[split..];
     }
     if !hint.is_empty() {
-        spans.push(Span::styled(hint, hint_style));
+        spans.push(Span::styled(hint.to_owned(), hint_style));
     }
     Line::from(spans)
 }

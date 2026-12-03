@@ -1,0 +1,6 @@
+{
+  "target": "cli",
+  "input": [ "--session", "root", "ratify", "all", "fine" ],
+  "stage": { "mistty-hub/decisions/root/decisions.json": "@state/store-two-open.json" },
+  "expect": { "exit_code": 0, "stdout": "2 decisions ratified.\n" }
+}

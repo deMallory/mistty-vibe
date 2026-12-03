@@ -1,0 +1,22 @@
+{
+  "call": "wrap_command",
+  "args": {
+    "command": "ls",
+    "cwd": "/repo",
+    "policy": {
+      "enabled": true,
+      "network": "allow",
+      "writable": [
+        "/repo"
+      ]
+    },
+    "platform": "darwin"
+  },
+  "expect": {
+    "result": {
+      "command": "ls",
+      "notice": "sandbox-exec is not installed; the command ran unsandboxed",
+      "sandboxed": false
+    }
+  }
+}

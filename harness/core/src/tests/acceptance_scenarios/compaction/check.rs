@@ -244,6 +244,7 @@ fn failed_automatic_compaction_keeps_provider_reported_over_budget_signal() {
                 failing_turn,
                 &fallback,
                 error.clone(),
+                None,
             ))
             .observe(turn_failed(failing_turn, error)),
     );

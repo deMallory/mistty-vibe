@@ -23,7 +23,9 @@ handshake = {
     "config/write": {"runtime": {"config": {"theme": "ansi-dark"}}},
 }
 
-# From textual-dark, fourteen rows up is ansi-dark.
+# From textual-dark, fifteen rows up is ansi-dark: the two mistty-al-* rows
+# joined the list above ansi-dark and shifted textual-dark down by two while
+# ansi-dark moved down by one.
 timeline: Timeline = [
     f"{_PROMPT}\r",
     turn_started(),
@@ -38,7 +40,7 @@ timeline: Timeline = [
     take_snapshot(),
     "\r",
     take_snapshot(),
-    "\x1b[A" * 14,
+    "\x1b[A" * 15,
     take_snapshot(),
     "\r",
     take_snapshot(),

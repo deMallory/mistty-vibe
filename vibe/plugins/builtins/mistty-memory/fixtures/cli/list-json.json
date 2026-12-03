@@ -1,0 +1,9 @@
+{
+  "target": "cli",
+  "input": [ "--cwd", "@REPO@", "list", "--json" ],
+  "stage": { "mistty-hub/memory/@REPO_HASH@/records.jsonl": "@state/record-release-notes.jsonl" },
+  "expect": {
+    "exit_code": 0,
+    "stdout": "{\"key\": \"rule/repo/release-notes\", \"type\": \"rule\", \"scope\": \"repo\", \"subject\": \"release-notes\", \"statement\": \"Every release note names the migration step.\", \"why\": \"\", \"how_to_apply\": \"Add a Migration line.\", \"status\": \"current\", \"valid_from\": \"@TODAY@\", \"valid_to\": null, \"superseded_by\": null, \"contested_with\": null, \"content_hash\": \"1c673d65f9e5e7d5\", \"source\": {\"origin\": \"cli\"}, \"seen_count\": 1, \"last_seen\": \"@TODAY@\"}\n"
+  }
+}

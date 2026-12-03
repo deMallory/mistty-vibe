@@ -106,7 +106,8 @@ pub(crate) fn selection_slice(app: &App) -> Option<SelectionSlice> {
         let expansion = entry::ExpansionView::of(&view.expanded, &value, details, view.raw);
         let railed = expansion.details.is_some_and(|step| step.expanded);
         let own =
-            (expansion.content_visible(&value)).then(|| entry::chrome(&value, expansion.entry));
+            (expansion.content_visible(&value))
+                .then(|| entry::chrome(&value, expansion.entry || expansion.preview));
         // The `Worked for` header, then a tool group's, each paint a gap and a header row first.
         let opens = |shown: bool| 2 * i32::from(shown);
         let rail = i32::from(y) + opens(details.is_some_and(|d| d.first == value.index));
@@ -129,6 +130,7 @@ pub(crate) fn selection_slice(app: &App) -> Option<SelectionSlice> {
             view.pulse_frame,
             queue,
             app.rewind.entry_id.as_deref() == Some(value.id),
+            &view.explain,
             None,
         );
         let lines = rendered.lines();

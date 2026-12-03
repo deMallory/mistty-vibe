@@ -21,8 +21,8 @@ use crate::config_edit::ConfigEdit;
 use crate::feedback::Feedback;
 use crate::message_queue::QueueController;
 use crate::selection::{
-    BottomBarSelection, ClickChain, Granularity, Region, RegionId, RowSpan, ScrollTarget,
-    TableCellHit, TableCellSelection,
+    BottomBarSelection, ClickChain, Granularity, ModalSelection, Region, RegionId, RowSpan,
+    ScrollTarget, TableCellHit, TableCellSelection,
 };
 use crate::transcript::Transcript;
 use crate::trust_folders::TrustFolders;
@@ -75,6 +75,8 @@ pub enum Surface {
     Composer,
     /// The bottom bar (working directory, model and token budget), a single selectable row.
     BottomBar,
+    /// A modal's text area (the info modal, the statusline menu), a multi-row screen range.
+    ModalText,
 }
 
 /// Mouse text-selection state, shared by both surfaces (word selection in the
@@ -91,6 +93,8 @@ pub struct SelectionState {
     pub region: Option<Selection>,
     /// Active bottom-bar selection (screen columns on the bar row), or `None`.
     pub bottom_bar: Option<BottomBarSelection>,
+    /// Active modal selection in screen cells, or `None`.
+    pub modal: Option<ModalSelection>,
     /// Composer drag anchor (byte offset), kept so word/paragraph drags snap.
     pub composer_anchor: Option<usize>,
     /// Screen cell of the last press, so a drag over chrome does not toggle it.
@@ -173,6 +177,9 @@ pub struct Session {
     pub session_id: Option<String>,
     /// The in-progress turn's id (from `turn/started`), needed to interrupt it.
     pub active_turn_id: Option<String>,
+    /// ADR 0033: the running turn is held open for a talk; snapshots set it
+    /// from the turn's `held` flag and a turn boundary clears it.
+    pub turn_held: bool,
     /// An interrupt before any answer: once the turn completes, rewind it and refill the input.
     pub taking_back: bool,
     /// That take-back's rewind is sent and not answered yet, so the input holds its submissions.
@@ -279,6 +286,8 @@ pub struct View {
     pub markdown_cache: ui::markdown::MarkdownCache,
     /// Unfolded entry ids and `tool-group:<first member id>` keys, including a lone call's future group.
     pub expanded: HashSet<String>,
+    /// The entry the next Ctrl+L cycles: the last row a click folded.
+    pub fold_target: Option<String>,
     /// The `collapse_turn_details` config value: a settled turn's steps fold into a `Worked for` group.
     pub collapse_turn_details: bool,
     /// The Ctrl+O bulk fold state applied to every group and collapsible
@@ -288,6 +297,8 @@ pub struct View {
     pub raw: bool,
     /// Per-frame hit map `(top, bottom, header, id)` in screen rows, used to route a click to its entry.
     pub entry_hitmap: Vec<(u16, u16, Option<u16>, String)>,
+    /// On-demand tool explanations: bounded cache plus in-flight requests, keyed by entry id.
+    pub explain: crate::explain::ExplainState,
     /// Markdown links painted in the current frame, used for hover and click routing.
     pub link_hitmap: Vec<ui::markdown::Link>,
     /// Wide graphemes of the last frame, whose uncovered columns the next frame repaints.
@@ -347,6 +358,8 @@ pub struct View {
     pub input_area: Rect,
     /// Mouse regions from the latest frame, bounded by the painted UI.
     pub mouse_regions: Vec<crate::mouse::MouseRegion>,
+    /// The modal text area painted last frame, which a modal drag clamps to.
+    pub modal_text_area: Option<Rect>,
     /// Captured mouse gesture and scrollbar state.
     pub mouse: crate::mouse::MouseState,
     pub banner: Banner,
@@ -355,6 +368,8 @@ pub struct View {
     pub promo: Option<String>,
     /// Spinner glyph + label gradient state, ticked every 100ms while thinking.
     pub loading: LoadingAnim,
+    /// The reasoning entry streaming right now, for the loading line's tail.
+    pub thinking_tail: Option<crate::thinking_progress::ThinkingProgress>,
     /// A background slash command is fetching, so the loading area shows a
     /// hint-free `Loading` spinner.
     pub command_loading: bool,
@@ -400,10 +415,12 @@ impl Default for View {
             transcript_cache: TranscriptCache::default(),
             markdown_cache: ui::markdown::MarkdownCache::default(),
             expanded: HashSet::new(),
+            fold_target: None,
             collapse_turn_details: false,
             tools_collapsed: true,
             raw: false,
             entry_hitmap: Vec::new(),
+            explain: crate::explain::ExplainState::default(),
             link_hitmap: Vec::new(),
             wide_cells: Default::default(),
             chrome_hitmap: Vec::new(),
@@ -432,10 +449,12 @@ impl Default for View {
             selection_scrollbar: ui::scrollbar::State::default(),
             input_area: Rect::default(),
             mouse_regions: Vec::new(),
+            modal_text_area: None,
             mouse: crate::mouse::MouseState::default(),
             banner: Banner::default(),
             promo: None,
             loading,
+            thinking_tail: None,
             command_loading: false,
             pulse_frame: 0,
             copy_light: crate::ui::copy_light::CopyLight::default(),
@@ -490,6 +509,14 @@ pub struct Completion {
     pub dismissed: bool,
     /// Subfolders listed for the `/cd ` popup.
     pub cd_dirs: crate::dir_completion::Dirs,
+    /// The typed `@session:`/`@agent:`/`@skill:`/`@tool:` lists, read at session
+    /// start and re-read once per `@kind:` popup open.
+    pub input_resources: crate::input_resources::InputResources,
+    /// Whether an `@kind:` popup was open at the last refresh: detects the
+    /// closed -> open transition that owes one re-read.
+    pub at_popup_open: bool,
+    /// An `@kind:` popup opened since the lists were last read: one re-read owed.
+    pub at_popup_unread: bool,
 }
 
 /// Voice-mode state: config projection, recording lifecycle, and mic level.
@@ -644,6 +671,43 @@ pub struct LogLevelPicker {
     pub badges: Vec<(Rect, &'static str)>,
     /// The chain as it stood when the picker opened, for the diff on apply.
     pub chain: crate::observability::level::LogLevelChain,
+}
+
+/// Ctrl+P command palette state: a modal over the server-served commands.
+#[derive(Default)]
+pub struct CommandPalette {
+    /// While set the palette owns the screen over the base view.
+    pub open: bool,
+    /// The filter query; focused while the palette is open.
+    pub search: crate::search_field::Search,
+    /// Index into the visible items of the highlighted row.
+    pub selected: usize,
+}
+
+/// Statusline menu state: a modal over the base view.
+#[derive(Default)]
+pub struct StatusMenu {
+    /// While set the menu owns every key and paste over the base view.
+    pub open: bool,
+    /// The bar cell whose bare release toggled the menu, with the menu state
+    /// from before that click, so a chained second press can restore it.
+    pub bar_click: Option<BarClick>,
+}
+
+/// A bare bar click that toggled the statusline menu.
+#[derive(Clone, Copy)]
+pub struct BarClick {
+    /// The bar cell that was pressed and released.
+    pub at: (u16, u16),
+    /// Whether the menu was open before the click.
+    pub was_open: bool,
+}
+
+/// Info modal state: opened from the statusline menu's `i` hint.
+#[derive(Default)]
+pub struct InfoModal {
+    /// While set the modal owns every key and paste over the base view.
+    pub open: bool,
 }
 
 /// `/thinking` picker state (a bottom-app).
@@ -892,9 +956,18 @@ pub struct App {
     pub log_level_picker: LogLevelPicker,
     pub thinking_picker: ThinkingPicker,
     pub mode_picker: crate::mode_picker::ModePicker,
+    pub command_palette: CommandPalette,
+    /// The statusline menu, opened by Alt+G or a click on the bottom bar.
+    pub status_menu: StatusMenu,
+    /// The info modal, opened from the statusline menu's `i` hint.
+    pub info_modal: InfoModal,
     pub artifacts_modal: ArtifactsModal,
+    /// The `/tools` hub.
+    pub tools_hub: crate::tools_hub::State,
     /// The full-screen Sessions page.
     pub sessions_page: crate::sessions_page::SessionsPage,
+    /// The watched governance status of the session.
+    pub governance: crate::governance::State,
     pub loops: crate::loops::LoopsApp,
     /// The `/storage` panel.
     pub storage: crate::storage_panel::State,
@@ -907,6 +980,11 @@ pub struct App {
     pub session_nav: crate::session_nav::SessionNav,
     /// The background tasks panel the rail's tasks item opens.
     pub tasks_panel: crate::tasks_panel::TasksPanel,
+    /// The workflow runs dock the rail's Workflows item opens.
+    pub workflows: crate::workflow_dock::WorkflowDock,
+    /// The watched session's git status; `None` until the first push, and again
+    /// when the cwd is not a repository.
+    pub git_status: Option<crate::server::GitStatusView>,
     /// The session goal, its panels and the resume choice.
     pub goal: crate::goal::State,
     pub rewind: Rewind,
@@ -1005,12 +1083,24 @@ impl App {
             self.session.taking_back = false;
             self.session.take_back_sent = false;
             self.session.session_persisted = false;
+            // The old session's governance providers go with it.
+            self.governance = Default::default();
         }
         // The console's poll task reads the current id on every tick.
         if let Some(session_tx) = &self.debug_console.session_tx {
             let _ = session_tx.send(session_id.clone());
         }
         self.session.session_id = Some(session_id);
+        // The session-peer answers exclude the calling session, so
+        // the client's handle must follow every TUI session switch (new,
+        // resume, adopt), not just the headless path.
+        if let Some(client) = self.credential_client.clone() {
+            if let Some(id) = self.session.session_id.clone() {
+                client.set_active_session_sync(&id);
+            }
+            // Watch the new session's governance feed, once per session.
+            crate::governance::subscribe(self, &client);
+        }
         // Background emitters can queue before the handshake lands.
         for event in self.session.held_telemetry.drain(..) {
             crate::telemetry::enqueue(self.telemetry_tx.as_ref(), event.name, event.properties);
@@ -1132,6 +1222,7 @@ impl App {
     /// collapsible result body at once.
     pub fn toggle_tools(&mut self) {
         self.view.tools_collapsed = !self.view.tools_collapsed;
+        self.view.fold_target = None;
         let expand = !self.view.tools_collapsed;
         let viewed_child = self.subagents.viewed_subagent_id.clone();
         let mut expanded = std::mem::take(&mut self.view.expanded);
@@ -1170,6 +1261,23 @@ impl App {
             &self.view.entry_rows,
             self.view.sticky_prompt.map_or(0, |(_, rows)| rows),
         );
+    }
+
+    /// Ctrl+L: cycle the last clicked entry through collapsed, preview, and expanded.
+    pub fn cycle_fold_target(&mut self) {
+        let Some(id) = self.view.fold_target.clone() else {
+            return;
+        };
+        let peek_cut = self.view.transcript.body_outgrows_preview(&id);
+        if self
+            .view
+            .transcript
+            .cycle_fold(&mut self.view.expanded, &id, peek_cut)
+            .is_none()
+        {
+            return;
+        }
+        self.view.transcript_cache.invalidate_layouts();
     }
 
     /// History (re)builds consult the bulk fold state: while expanded,

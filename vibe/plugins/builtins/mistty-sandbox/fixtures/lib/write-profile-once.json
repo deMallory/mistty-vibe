@@ -1,0 +1,12 @@
+{
+  "call": "write_profile",
+  "args": {
+    "text": "(version 1)\n(deny default)\n"
+  },
+  "expect": {
+    "result": "/vibe-home/mistty-hub/sandbox/profiles/6906c7cd0f1fe84d3891a055adeb34e2d5475c71dcbbd91fb83d6a813e031d5f.sb"
+  },
+  "expect_files": {
+    "mistty-hub/sandbox/profiles/6906c7cd0f1fe84d3891a055adeb34e2d5475c71dcbbd91fb83d6a813e031d5f.sb": "(version 1)\n(deny default)\n"
+  }
+}

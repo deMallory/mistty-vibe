@@ -21,7 +21,7 @@ expected_clipboard = "Permission for the bash tool\necho hello"
 _COMMAND = {"command": "echo hello"}
 
 # Drag from the title row into the command row (1-based SGR coordinates).
-_DRAG = "\x1b[<0;3;30M\x1b[<32;119;31M\x1b[<0;119;31m"
+_DRAG = "\x1b[<0;3;28M\x1b[<32;119;29M\x1b[<0;119;29m"
 
 timeline: Timeline = [
     "run the command\r",

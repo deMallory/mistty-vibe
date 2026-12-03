@@ -29,7 +29,9 @@ from mistralai_vibe_local_harness.session_api.app_server.session.models import (
     PageRequest as ApiPageRequest,
     ToolResultHistoryEntry,
     TreeCallback,
+    TurnStartedEvent,
     TurnState,
+    TurnTerminatedEvent,
 )
 from mistralai_vibe_local_harness.session_api.app_server.session.procedures import (
     CallbacksTreeParams,
@@ -62,8 +64,10 @@ from mistralai_vibe_local_harness.vibe._session_api_extensions import (
     VibeSessionReadResponse,
 )
 from vibe.app_server._approval_prompts import APPROVAL_SHOWN, ApprovalPrompts
+from vibe.app_server import _step_templates
 from vibe.app_server._harness_errors import harness_call
 from vibe.app_server._provided_tools import USER_QUESTION
+from vibe.app_server._progress_cadence import ProgressCadence
 from vibe.app_server._session_api_commands import SessionApiCommands
 from vibe.app_server._session_api_follower import SessionApiFeed
 from vibe.app_server._session_api_projection import (
@@ -106,10 +110,11 @@ from vibe.app_server.approvals._rules import ResolverApprovalRules
 from vibe.app_server.approvals._tools import ToolMode
 from vibe.app_server.approvals.policy import ConversationFacts
 from vibe.app_server.approvals.session_api import open_approval
-from vibe.app_server.events import unchanged_prefix
+from vibe.app_server.events import HistoryEntryAdded, unchanged_prefix
 from vibe.app_server.models import (
     ApprovalCallbackOutput,
     PublicCallbackEntry,
+    PublicEffectEntry,
     PublicEntryGenerationStatus,
     PublicHistoryEntry,
     PublicSessionState,
@@ -185,6 +190,8 @@ class SessionApiPath:
         self._gate: ApprovalGate | None = None
         self._subagents: SessionApiSubagents | None = None
         self._read_projections = ReadProjections()
+        # The root turn's periodic progress timer.
+        self._progress = ProgressCadence(emit=self._emit_progress)
 
     async def subagents(self) -> SessionApiSubagents:
         """The waits and stops of the root's subagents, through the Session API."""
@@ -1049,6 +1056,7 @@ class SessionApiPath:
                 if session_batch.session_id == adapter.session_id:
                     self._resolve_reads(event_ids)
         finally:
+            self._progress.cancel()
             await streams.close()
             self._resolve_reads(list(self._pending_reads))
             await adapter._finish_event_stream()
@@ -1068,6 +1076,37 @@ class SessionApiPath:
         streams.observed(session_batch.session_id, dropped)
         if session_batch.session_id == self._adapter.session_id:
             self._resolve_reads(dropped)
+
+    def _note_cadence(self, session_batch: SessionBatch, applied: AppliedBatch) -> None:
+        """Arm or cancel the progress timer, count tool calls, pause on waits."""
+        progress = self._progress
+        for item in session_batch.batch.events:
+            match item.payload:
+                case TurnStartedEvent(turn=turn):
+                    progress.cancel()
+                    progress.arm(turn.id)
+                    progress.start()
+                case TurnTerminatedEvent():
+                    progress.cancel()
+        for change in applied.history_changes:
+            if isinstance(change.entry, PublicEffectEntry):
+                progress.note_tool_call()
+        for _callback in applied.opened_callbacks:
+            progress.pause()
+        for _callback in applied.resolved_callbacks:
+            progress.resume()
+
+    def _emit_progress(self, tool_calls: int, seconds: int) -> None:
+        """Word and project one progress report."""
+        state = self._states.get(self._adapter.session_id)
+        turn_id = self._progress.turn_id
+        if state is None or turn_id is None:
+            return
+        text = _step_templates.progress_text(tool_calls, seconds)
+        for change in state.history_projection.narrate_progress(
+            turn_id, self._progress.reports, text
+        ):
+            self._adapter._publish_local_event(HistoryEntryAdded(change.entry))
 
     def _resolve_reads(self, event_ids: Sequence[str]) -> None:
         for event_id in event_ids:
@@ -1118,6 +1157,7 @@ class SessionApiPath:
         if previous is None:
             raise RuntimeError("Unified event stream has no translated state")
         if root:
+            self._note_cadence(session_batch, applied)
             translated, current = await self._root_update(state, applied, previous)
             # Only a question's resolution joins the client's history.
             self._question_resolved |= any(

@@ -1,0 +1,14 @@
+{
+  "hook": "wrap",
+  "event": {
+    "cwd": "/repo",
+    "tool_name": "file_system.bash",
+    "tool_input": {
+      "command": "/usr/bin/sandbox-exec -f p.sb /bin/bash -c 'ls'"
+    }
+  },
+  "expect": {
+    "exit_code": 0,
+    "reply": null
+  }
+}

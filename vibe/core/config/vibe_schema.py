@@ -75,9 +75,11 @@ from vibe.core.config.models import (
     MissingAPIKeyError,
     ModelConfig,
     OtelRedactionMode,
+    OutputRetentionConfig,
     ProjectContextConfig,
     ProviderConfig,
     SessionLoggingConfig,
+    SessionPeersConfig,
     TranscribeModelConfig,
     TranscribeProviderConfig,
     TTSModelConfig,
@@ -1311,6 +1313,16 @@ class VibeConfigSchema(ConfigSchema):  # noqa: PLR0904 - the effective config re
             " subagents, and refuses what it does not support yet."
         ),
     )
+    uncommitted_turn_flag_enabled: Annotated[bool, WithReplaceMerge()] = Field(
+        default=True,
+        description=(
+            "Flag a session's turn that edits files and ends without a commit"
+            " on the session row returned by session/list and session/read."
+            " The probe runs once per turn end, only through the sanitized"
+            " git runner, and never outside a repository. When false, the"
+            " field stays absent."
+        ),
+    )
 
     # Tracing
     enable_otel: Annotated[bool, WithReplaceMerge()] = Field(
@@ -1647,6 +1659,17 @@ class VibeConfigSchema(ConfigSchema):  # noqa: PLR0904 - the effective config re
     )
     session_logging: Annotated[SessionLoggingConfig, WithShallowMerge()] = Field(
         default_factory=SessionLoggingConfig
+    )
+    # The client's session-peer capability : the server only stores
+    # the key; the Rust TUI reads it to gate the capability advertisement.
+    session_peers: Annotated[SessionPeersConfig, WithShallowMerge()] = Field(
+        default_factory=SessionPeersConfig
+    )
+    # The in-memory retention caps for large tool outputs
+    # : the app server keeps a head and a tail slice of an entry's
+    # text past the cap; the full text stays in the session store.
+    output_retention: Annotated[OutputRetentionConfig, WithShallowMerge()] = Field(
+        default_factory=OutputRetentionConfig
     )
     experiments: Annotated[ExperimentsConfig, WithShallowMerge()] = Field(
         default_factory=ExperimentsConfig

@@ -320,6 +320,8 @@ impl HarnessState {
                 ActivePhase::AwaitingToolBatch { batch, .. } => {
                     batch.pending_actions(&active.turn_id)
                 }
+                // ADR 0033: a held turn hands out no action to run.
+                ActivePhase::Held => Vec::new(),
             },
         }
     }
@@ -504,6 +506,7 @@ impl HarnessState {
             return match &self.turn {
                 TurnState::Active(active) => Ok(Turn::Running {
                     turn_id: active.turn_id.clone(),
+                    held: active.in_talk,
                 }),
                 TurnState::Compacting { pending } => Ok(Turn::Compacting {
                     trigger: pending.trigger(),
@@ -520,6 +523,7 @@ impl HarnessState {
             },
             TurnState::Active(active) => Turn::Running {
                 turn_id: active.turn_id.clone(),
+                held: active.in_talk,
             },
             TurnState::Terminal { turn_id, outcome } => {
                 terminal_turn(turn_id.clone(), outcome.clone())
@@ -647,6 +651,12 @@ pub(crate) struct ActiveTurn {
     /// Agent completions this turn discarded because they reached the output
     /// token limit; bounded by `settings.turn.output_limit_recovery`.
     pub output_limit_retries: u32,
+    /// The provider-outage wait this turn is parked on, if any.
+    pub provider_retry: Option<crate::core::features::provider_retry::ProviderRetry>,
+    /// The reasoning-loop guard watching this turn's model calls.
+    pub reasoning_guard: Option<crate::core::features::reasoning_guard::ReasoningGuard>,
+    /// How many times the reasoning guard stopped a call this turn.
+    pub reasoning_trips: u32,
     /// The JSON Schema this Turn's answer must match, from the message that
     /// started it. Every agent completion of this Turn, and only of this Turn,
     /// asks for it.
@@ -659,6 +669,12 @@ pub(crate) struct ActiveTurn {
     /// steering, replies or tool results) only in its reduced view, so the input,
     /// or the replies that keep it, may no longer be messages of their own.
     pub input_reduced: bool,
+    /// ADR 0033: the user asked to talk and the hold has not opened yet. The
+    /// next tool boundary opens it; a turn that ends before then dissolves it.
+    pub hold_requested: bool,
+    /// ADR 0033: the talk hold is open, so the turn runs no step and owns no
+    /// Runtime action until a resume or an interrupt answers it.
+    pub in_talk: bool,
 }
 
 /// What the Runtime is currently waiting on for the active turn.
@@ -669,10 +685,21 @@ pub(crate) struct ActiveTurn {
 #[allow(clippy::enum_variant_names)]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum ActivePhase {
-    AwaitingCompletion { action_id: String },
-    AwaitingCompaction { pending: PendingCompaction },
-    AwaitingToolBatch { batch: ToolBatch },
-    AwaitingHook { pending: PendingLifecycleHook },
+    AwaitingCompletion {
+        action_id: String,
+    },
+    AwaitingCompaction {
+        pending: PendingCompaction,
+    },
+    AwaitingToolBatch {
+        batch: ToolBatch,
+    },
+    AwaitingHook {
+        pending: PendingLifecycleHook,
+    },
+    /// ADR 0033: the talk hold at a tool boundary. The Core waits for the
+    /// user, so the phase owns no Runtime action.
+    Held,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -739,6 +766,9 @@ impl ActivePhase {
                 }),
                 None => Ok(InterruptionResolution::Quiet),
             },
+            // ADR 0033: the held turn owns no action to discard, so the
+            // interrupt ends the turn with cause user and nothing else.
+            Self::Held => Ok(InterruptionResolution::Quiet),
         }
     }
 }

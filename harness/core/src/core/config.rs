@@ -101,6 +101,90 @@ pub(crate) struct TurnSettings {
     pub max_identical_tool_failures: Option<u32>,
     #[serde(default, skip_serializing_if = "OutputLimitRecovery::is_disabled")]
     pub output_limit_recovery: OutputLimitRecovery,
+    /// How long a turn waits out a provider outage before it fails
+    /// (`features::provider_retry`). Absent fails it on the first provider
+    /// error past the normal retries, which is how sessions recorded before
+    /// this setting replay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_retry: Option<ProviderRetrySettings>,
+    /// When a model call whose reasoning loops on itself is stopped
+    /// (`features::reasoning_guard`). Absent turns the guard off, which is how
+    /// sessions recorded before this setting replay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_guard: Option<ReasoningGuardSettings>,
+}
+
+/// The 2.x reasoning-guard limits, on by default.
+pub(crate) const DEFAULT_REASONING_GUARD_MIN_LINE_CHARS: u32 = 40;
+pub(crate) const DEFAULT_REASONING_GUARD_REPEAT_LIMIT: u32 = 6;
+pub(crate) const DEFAULT_REASONING_GUARD_WINDOW_CHARS: u64 = 60_000;
+pub(crate) const DEFAULT_REASONING_GUARD_MAX_REASONING_CHARS: u64 = 300_000;
+pub(crate) const DEFAULT_REASONING_GUARD_MAX_REASONING_MS: u64 = 900_000;
+/// The 2.x provider-outage wait, on by default : one hour.
+pub(crate) const DEFAULT_PROVIDER_RETRY_MAX_WAIT_MS: u64 = 3_600_000;
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ReasoningGuardSettings {
+    /// Shortest normalized line the repetition check counts.
+    pub min_line_chars: u32,
+    /// A line seen this many times within the window stops the call.
+    pub repeat_limit: u32,
+    /// How many trailing reasoning characters the repetition check remembers.
+    pub window_chars: u64,
+    /// Most reasoning characters one model call may stream.
+    pub max_reasoning_chars: u64,
+    /// Longest one model call may stream reasoning, from its first fragment.
+    pub max_reasoning_ms: u64,
+}
+
+impl ReasoningGuardSettings {
+    /// The 2.x limits, which the Runtime sends by default.
+    pub(crate) fn default_on() -> Self {
+        Self {
+            min_line_chars: DEFAULT_REASONING_GUARD_MIN_LINE_CHARS,
+            repeat_limit: DEFAULT_REASONING_GUARD_REPEAT_LIMIT,
+            window_chars: DEFAULT_REASONING_GUARD_WINDOW_CHARS,
+            max_reasoning_chars: DEFAULT_REASONING_GUARD_MAX_REASONING_CHARS,
+            max_reasoning_ms: DEFAULT_REASONING_GUARD_MAX_REASONING_MS,
+        }
+    }
+
+    fn validate(&self) -> Result<(), CoreError> {
+        if self.min_line_chars == 0 {
+            return Err(CoreError::invalid_configuration(
+                "settings.turn.reasoning_guard.min_line_chars",
+                "settings.turn.reasoning_guard.min_line_chars must be greater than zero",
+            ));
+        }
+        // One sighting is every line, so a limit below two stops every call.
+        if self.repeat_limit < 2 {
+            return Err(CoreError::invalid_configuration(
+                "settings.turn.reasoning_guard.repeat_limit",
+                "settings.turn.reasoning_guard.repeat_limit must be at least 2",
+            ));
+        }
+        if self.window_chars < u64::from(self.min_line_chars) {
+            return Err(CoreError::invalid_configuration(
+                "settings.turn.reasoning_guard.window_chars",
+                "settings.turn.reasoning_guard.window_chars must hold at least one line",
+            ));
+        }
+        if self.max_reasoning_chars == 0 || self.max_reasoning_ms == 0 {
+            return Err(CoreError::invalid_configuration(
+                "settings.turn.reasoning_guard",
+                "settings.turn.reasoning_guard ceilings must be greater than zero",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ProviderRetrySettings {
+    /// The longest wait, counted from the first failed call.
+    pub max_wait_ms: u64,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -410,6 +494,17 @@ pub(crate) fn validate_settings(settings: &HarnessSettings) -> Result<(), CoreEr
         ));
     }
     settings.turn.output_limit_recovery.validate()?;
+    if let Some(reasoning_guard) = &settings.turn.reasoning_guard {
+        reasoning_guard.validate()?;
+    }
+    if let Some(provider_retry) = &settings.turn.provider_retry {
+        if provider_retry.max_wait_ms == 0 {
+            return Err(CoreError::invalid_configuration(
+                "settings.turn.provider_retry.max_wait_ms",
+                "settings.turn.provider_retry.max_wait_ms must be greater than zero",
+            ));
+        }
+    }
     settings.context.validate()?;
     settings.context.notifications.validate()?;
     settings.tools.programmatic.validate()?;

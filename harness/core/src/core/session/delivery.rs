@@ -29,6 +29,11 @@ pub(super) struct StepDelivery {
     last_receipt: Option<InputReceipt>,
     model_context_cursor: Option<ModelContextCursor>,
     tool_catalog_revision: Option<u64>,
+    /// ADR 0033: the last catalog this projector delivered was the talk
+    /// hold's empty one, so its revision is stale by design and the first
+    /// completion after the resume replaces the full catalog even when the
+    /// revision did not move.
+    in_talk_catalog: bool,
 }
 
 pub(super) enum PreparedInput {
@@ -52,6 +57,11 @@ pub(super) struct ModelInputSource<'a> {
     pub(super) image_delivery: ImageDeliverySettings,
     pub(super) tools: &'a [ToolDefinition],
     pub(super) tool_catalog_revision: u64,
+    /// ADR 0033: the active turn's hold is open, so an agent completion
+    /// carries an empty tool catalog: the agent answers the talk with no
+    /// tools. The projector leaves its catalog revision untouched, so the
+    /// first completion after the resume replaces the full catalog back.
+    pub(super) in_talk: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -249,23 +259,37 @@ impl StepDelivery {
                     }
                 }
             };
-            model_input.tool_catalog =
-                if self.tool_catalog_revision == Some(source.tool_catalog_revision) {
-                    ModelToolCatalogUpdate::Keep {
-                        revision: source.tool_catalog_revision,
-                    }
-                } else {
-                    ModelToolCatalogUpdate::Replace {
-                        revision: source.tool_catalog_revision,
-                        tools: source.tools.to_vec(),
-                    }
-                };
+            model_input.tool_catalog = if source.in_talk {
+                // ADR 0033: the talk reply answers with no tools. The
+                // revision stays unsynced so the resume replaces the full
+                // catalog even when its revision did not move.
+                ModelToolCatalogUpdate::Replace {
+                    revision: source.tool_catalog_revision,
+                    tools: Vec::new(),
+                }
+            } else if self.tool_catalog_revision == Some(source.tool_catalog_revision)
+                && !self.in_talk_catalog
+            {
+                ModelToolCatalogUpdate::Keep {
+                    revision: source.tool_catalog_revision,
+                }
+            } else {
+                ModelToolCatalogUpdate::Replace {
+                    revision: source.tool_catalog_revision,
+                    tools: source.tools.to_vec(),
+                }
+            };
             updated = true;
         }
         if updated {
             self.model_context_cursor =
                 (!used_compaction_projection).then(|| source.context.cursor());
-            self.tool_catalog_revision = Some(source.tool_catalog_revision);
+            if source.in_talk {
+                self.in_talk_catalog = true;
+            } else {
+                self.in_talk_catalog = false;
+                self.tool_catalog_revision = Some(source.tool_catalog_revision);
+            }
         }
         Ok(())
     }

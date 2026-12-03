@@ -12,12 +12,12 @@ handshake = {
     "runtime/read": {"runtime": {"config": {"autocopyToClipboard": False}}},
 }
 
-# The bottom bar is the last terminal row (40); under replay it reads
-# "← sessions · /test/workdir", so "/test/workdir" sits at columns 14-26.
-_ROW = 40
-_PRESS = f"\x1b[<0;14;{_ROW}M"
-_DRAG = f"\x1b[<32;26;{_ROW}M"
-_RELEASE = f"\x1b[<0;26;{_ROW}m"
+# Without a git feed the bar is 3 rows, so the session row is terminal
+# row 39; under replay it reads "MISTTy · /test/workdir", path in columns 10-22.
+_ROW = 39
+_PRESS = f"\x1b[<0;10;{_ROW}M"
+_DRAG = f"\x1b[<32;22;{_ROW}M"
+_RELEASE = f"\x1b[<0;22;{_ROW}m"
 _COMMAND_C = "\x1b[99;9u"
 
 clipboard_contains = ("/test/workdir",)

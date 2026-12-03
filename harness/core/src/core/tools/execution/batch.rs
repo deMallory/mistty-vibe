@@ -206,6 +206,7 @@ fn start_tool_execution(
                     pending.call,
                     grant_key,
                     ApprovalName::Direct,
+                    None,
                 );
             }
         }
@@ -836,6 +837,7 @@ pub(crate) fn finish_tool_batch_hook(
                                     effective_call,
                                     grant_key,
                                     ApprovalName::Direct,
+                                    None,
                                     tools.turn_id,
                                 ));
                             }
@@ -843,6 +845,49 @@ pub(crate) fn finish_tool_batch_hook(
                         None
                     }
                 },
+                (HookSide::Pre, HookResult::PreToolCall(PreToolCallOutput::Ask { reason })) => {
+                    let arguments = pending.call.call.arguments().clone();
+                    match tools.effective_call(&pending.call, arguments)? {
+                        EffectiveCall::Invalid { detail } => {
+                            let (result, warning) =
+                                pending.invalid_pre_hook_arguments(&detail, tools.turn_id)?;
+                            observations.push(warning);
+                            Some((result, pending.call.clone()))
+                        }
+                        EffectiveCall::Valid(effective_call) => {
+                            // A hook asked for a person: a policy allow does not
+                            // skip the prompt, but a policy deny still wins.
+                            let grant_key = tools.grant_key(&effective_call);
+                            match tools.admit(&effective_call).with_hook_ask(grant_key) {
+                                Admission::Run => {
+                                    unreachable!("a hook ask never admits as run")
+                                }
+                                Admission::Deny(result) => {
+                                    let completed = completed_top_level_result(
+                                        tools,
+                                        &execution.call,
+                                        LargeOutputSource::Direct {
+                                            call: effective_call,
+                                        },
+                                        result,
+                                    );
+                                    execution.state = completed.state;
+                                    observations.extend(completed.observations);
+                                }
+                                Admission::Ask(grant_key) => {
+                                    effects.push(pending.await_approval(
+                                        effective_call,
+                                        grant_key,
+                                        ApprovalName::Direct,
+                                        Some(reason),
+                                        tools.turn_id,
+                                    ));
+                                }
+                            }
+                            None
+                        }
+                    }
+                }
                 (HookSide::Pre, HookResult::PreToolCall(PreToolCallOutput::Skip { reason })) => {
                     Some((skipped_tool_result(reason)?, pending.call.clone()))
                 }

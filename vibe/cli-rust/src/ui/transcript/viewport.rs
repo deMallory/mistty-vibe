@@ -68,6 +68,7 @@ pub(super) fn render(
     hitmaps: Hitmaps<'_>,
     mouse_position: Option<(u16, u16)>,
     transcript: &Transcript,
+    explain: &crate::explain::ExplainState,
     frame: &mut Frame,
     viewport: Viewport<'_>,
 ) {
@@ -154,6 +155,7 @@ pub(super) fn render(
                 hints: queue_hints,
             },
             rewind == Some(value.id),
+            explain,
             Some(markdown_cache),
         );
         if let Some(hangs) = hangs.as_deref_mut().filter(|_| content_visible) {
@@ -203,7 +205,8 @@ pub(super) fn render(
                 }
             }
             let railed = expansion.details.is_some_and(|step| step.expanded);
-            let own = content_visible.then(|| entry::chrome(&value, entry_expanded));
+            let own =
+                content_visible.then(|| entry::chrome(&value, entry_expanded || expansion.preview));
             let rows = (rail_top, content_top, visible_bottom);
             hits::push_chrome(chrome, rows, railed, own.unwrap_or_default());
         }

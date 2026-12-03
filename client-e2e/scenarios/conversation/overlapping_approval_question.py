@@ -14,7 +14,7 @@ from e2e.app_server.scenario import Timeline
 
 env = {"VIBE_TYPING_GRACE_PERIOD_MS": "0", "VIBE_INPUT_GRACE_PERIOD_MS": "0"}
 handshake = {"callback/result": {"accepted": True}}
-expected_titles = ("Vibe", ">> Vibe", "? Vibe", "? Vibe")
+expected_titles = ("MISTTy", ">> MISTTy", "? MISTTy", "? MISTTy")
 _QUESTIONS = [{"question": "Which mode?", "options": [{"label": "Fast"}]}]
 _INPUT = {"command": "printf 'approved\\n'"}
 

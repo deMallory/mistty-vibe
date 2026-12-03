@@ -6,7 +6,7 @@ use tokio::sync::mpsc;
 use crate::app::App;
 use crate::commands::CommandEvent;
 use crate::config;
-use crate::event_loop::{EventSources, COMMAND_CHANNEL_CAP, VOICE_CHANNEL_CAP};
+use crate::event_loop::{EventSources, COMMAND_CHANNEL_CAP, EXPLAIN_CHANNEL_CAP, VOICE_CHANNEL_CAP};
 use crate::server::Notification;
 use crate::startup::StartupEvent;
 use crate::telemetry::{TelemetryEvent, TELEMETRY_CHANNEL_CAP};
@@ -22,6 +22,7 @@ pub struct UiChannels {
     commands: mpsc::Receiver<CommandEvent>,
     voice: mpsc::Receiver<VoiceEvent>,
     telemetry: mpsc::Receiver<TelemetryEvent>,
+    explain: mpsc::Receiver<crate::explain::ExplainEvent>,
 }
 
 /// Create every UI channel and hand its send half to the app.
@@ -37,6 +38,9 @@ pub fn connect(app: &mut App) -> UiChannels {
     // Analytics queued by the reducer, sent by the event loop.
     let (telemetry_tx, telemetry) = mpsc::channel::<TelemetryEvent>(TELEMETRY_CHANNEL_CAP);
     app.telemetry_tx = Some(telemetry_tx);
+    // Explain answers for right-clicked tool rows, applied on the main thread.
+    let (explain_tx, explain) = mpsc::channel::<crate::explain::ExplainEvent>(EXPLAIN_CHANNEL_CAP);
+    app.view.explain.tx = Some(explain_tx);
     UiChannels {
         config_tx,
         config,
@@ -44,6 +48,7 @@ pub fn connect(app: &mut App) -> UiChannels {
         commands,
         voice,
         telemetry,
+        explain,
     }
 }
 
@@ -63,6 +68,7 @@ impl UiChannels {
             commands: self.commands,
             voice: self.voice,
             telemetry: self.telemetry,
+            explain: self.explain,
         }
     }
 }

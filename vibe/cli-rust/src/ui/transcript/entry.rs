@@ -43,13 +43,30 @@ pub(super) fn render(
     pulse_frame: usize,
     queue: QueueView,
     rewind: bool,
+    explain: &crate::explain::ExplainState,
     cache: Option<&mut markdown::MarkdownCache>,
 ) -> RenderedEntry {
     let Some(details) = expansion.details else {
-        return render_entry(entry, width, expansion, pulse_frame, (queue, rewind), cache);
+        return render_entry(
+            entry,
+            width,
+            expansion,
+            pulse_frame,
+            (queue, rewind),
+            explain,
+            cache,
+        );
     };
     turn_details::render(entry.index, details, width, |inner| {
-        render_entry(entry, inner, expansion, pulse_frame, (queue, rewind), cache)
+        render_entry(
+            entry,
+            inner,
+            expansion,
+            pulse_frame,
+            (queue, rewind),
+            explain,
+            cache,
+        )
     })
 }
 
@@ -59,6 +76,7 @@ fn render_entry(
     expansion: ExpansionView<'_>,
     pulse_frame: usize,
     (queue, rewind): (QueueView, bool),
+    explain: &crate::explain::ExplainState,
     cache: Option<&mut markdown::MarkdownCache>,
 ) -> RenderedEntry {
     use crate::server::HistoryEntry as H;
@@ -126,8 +144,10 @@ fn render_entry(
                     in_progress,
                     local: entry.local,
                     expanded: expansion.entry,
+                    preview: expansion.preview,
                     stream_delta: entry.stream_delta,
                 },
+                explain.row_for(entry.id),
                 entry.attached_output,
                 pulse_frame,
                 content_width,

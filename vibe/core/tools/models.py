@@ -36,3 +36,11 @@ class ApprovedRule(BaseModel):
     tool_name: str
     scope: PermissionScope
     session_pattern: str
+    expires_at: float | None = None
+    """Epoch seconds after which the rule stops covering; None never expires."""
+    directory: str | None = None
+    """The workspace grant root this rule belongs to.
+
+    A rule with a directory or an expiry persists in the per-workspace grant
+    file under the Vibe home; a plain session or call grant stays in memory.
+    """

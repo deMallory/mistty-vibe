@@ -1055,8 +1055,14 @@ class UnifiedPermissionResolver:
         required_permissions: Sequence[RequiredPermission],
         *,
         permanent: bool,
+        expires_at: float | None = None,
+        directory: str | None = None,
     ) -> None:
-        """Record what the user approved, scoped the way legacy scopes it."""
+        """Record what the user approved, scoped the way legacy scopes it.
+
+        ``expires_at``/``directory`` mark the grant as timed or workspace-scoped,
+        so the store persists it in the per-workspace grant file.
+        """
         if builtin not in RUST_BUILTIN_TOOL_SOURCES:
             name = self._provided_names.resolve(builtin)
             if name == MOVE_TO_PROJECT_TOOL_NAME and not required_permissions:
@@ -1070,6 +1076,8 @@ class UnifiedPermissionResolver:
                             tool_name=name,
                             scope=rp.scope,
                             session_pattern=rp.session_pattern,
+                            expires_at=expires_at,
+                            directory=directory,
                         )
                     )
             else:
@@ -1098,6 +1106,8 @@ class UnifiedPermissionResolver:
                             tool_name=name,
                             scope=rp.scope,
                             session_pattern=rp.session_pattern,
+                            expires_at=expires_at,
+                            directory=directory,
                         )
                     )
             else:

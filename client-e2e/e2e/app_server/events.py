@@ -107,6 +107,27 @@ def live_snapshot(*events: AppServerEvent) -> AppServerEvent:
     return _event("session/snapshot", {"sessionId": SESSION_ID, "state": state})
 
 
+def held_snapshot(held: bool = True) -> AppServerEvent:
+    """A same-session snapshot whose running turn carries the ADR 0033 `held` flag."""
+    state = json.loads(json.dumps(_fixture["handshake"]["session/start"]["state"]))
+    # The hold changes only the turn's flag: no history keeps the loaded one.
+    state["history"] = None
+    turn = {
+        "id": TURN_ID,
+        "sessionId": SESSION_ID,
+        "status": "in_progress",
+        "startedAt": _TIMESTAMP,
+        "completedAt": None,
+        "error": None,
+        "stopReason": None,
+        "queueItemId": QUEUE_ITEM_ID,
+    }
+    if held:
+        turn["held"] = True
+    state["turns"] = [turn]
+    return _event("session/snapshot", {"sessionId": SESSION_ID, "state": state})
+
+
 def paste(text: str) -> str:
     """Wrap clipboard text in terminal bracketed-paste markers."""
     return f"\x1b[200~{text}\x1b[201~"
@@ -1926,3 +1947,66 @@ def artifact_updated(artifact: dict[str, Any]) -> AppServerEvent:
         "artifacts/updated",
         {"sessionId": SESSION_ID, "emittedAt": _TIMESTAMP, "artifact": artifact},
     )
+
+
+def workflow_run(
+    run_id: str,
+    *,
+    status: str,
+    display_name: str = "",
+    phases: list[str] | None = None,
+    current_phase: str | None = None,
+) -> dict[str, Any]:
+    """One `workflows/runs/updated` run view, defaults like the lenient read."""
+    phases = phases if phases is not None else ["build", "publish"]
+    index = phases.index(current_phase) if current_phase in phases else -1
+    states = [
+        "done" if i < index else "active" if i == index else "pending"
+        for i in range(len(phases))
+    ]
+    return {
+        "runId": run_id,
+        "displayName": display_name,
+        "status": status,
+        "phases": phases,
+        "currentPhase": current_phase,
+        "phaseStates": states,
+        "agentsAdmitted": 1,
+        "agentBudget": 8,
+        "elapsedMs": 42_000,
+    }
+
+
+def workflow_runs_updated(*runs: dict[str, Any]) -> AppServerEvent:
+    """The `workflows/runs/updated` push: the dock's whole run list."""
+    return _event("workflows/runs/updated", {"runs": list(runs)})
+
+
+def git_status_updated(
+    *,
+    branch: str | None = None,
+    worktree: str | None = None,
+    insertions: int = 0,
+    deletions: int = 0,
+    pull_request: int | None = None,
+    conflicts: bool = False,
+    staged: bool = False,
+    unstaged: bool = False,
+    untracked: bool = False,
+    repo: bool = True,
+) -> AppServerEvent:
+    """The `workspace/git/statusUpdated` push; `repo=False` sends a null git view."""
+    git = None
+    if repo:
+        git = {
+            "branch": branch,
+            "worktree": worktree,
+            "insertions": insertions,
+            "deletions": deletions,
+            "conflicts": conflicts,
+            "staged": staged,
+            "unstaged": unstaged,
+            "untracked": untracked,
+            "pullRequest": pull_request,
+        }
+    return _event("workspace/git/statusUpdated", {"sessionId": SESSION_ID, "git": git})

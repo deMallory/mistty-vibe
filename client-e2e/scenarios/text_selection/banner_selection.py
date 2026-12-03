@@ -22,7 +22,9 @@ from e2e.app_server.scenario import Timeline
 
 # Force the OSC 52 copy path so the copy notice is deterministic across hosts.
 env = {"SSH_TTY": "/dev/pts/0"}
-expected_clipboard = "Mistral Vibe v0.0.0-eval\nmistral-medium-3.5[medium]\nType /help for more information"
+expected_clipboard = (
+    "MISTTy v0.0.0-eval\nmistral-medium-3.5[medium]\nType /help for more information"
+)
 
 # The info block occupies 0-based chat rows 1-3 (SGR 2-4) from column 14, right
 # of the cat: the version line, the model line, and the `Type /help` line. Drag

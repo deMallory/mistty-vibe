@@ -56,6 +56,10 @@ pub(super) fn running(app: &App) -> Vec<Hint> {
     // Vim Insert mode takes Esc to Normal mode, so only Ctrl+C interrupts.
     let esc_interrupts =
         !crate::vim::inserting(app) || !crate::vim::owns(app, &KeyCode::Esc.into());
+    // ADR 0033: while the turn is held, Enter sends a talk message into it.
+    let mut hints = (app.session.turn_held)
+        .then(|| vec![(key::ENTER, action::TALK)])
+        .unwrap_or_default();
     // Ctrl+C cancels a queued prompt before interrupting.
     if !message_queue::has_removable(app) {
         let keys = if esc_interrupts {
@@ -63,12 +67,13 @@ pub(super) fn running(app: &App) -> Vec<Hint> {
         } else {
             key::CTRL_C
         };
-        return vec![(keys, action::INTERRUPT)];
+        hints.push((keys, action::INTERRUPT));
+        return hints;
     }
-    match esc_interrupts {
-        true => vec![(key::ESC, action::INTERRUPT)],
-        false => Vec::new(),
+    if esc_interrupts {
+        hints.push((key::ESC, action::INTERRUPT));
     }
+    hints
 }
 
 /// Push `(prefix key to action · …)`; only `(prefix)` without hints, nothing without either.

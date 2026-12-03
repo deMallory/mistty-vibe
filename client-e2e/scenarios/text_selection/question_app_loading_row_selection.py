@@ -22,7 +22,7 @@ _QUESTIONS = [
 ]
 
 # Drag along the loading row above the question box (1-based SGR coordinates).
-_DRAG_LOADING_ROW = "\x1b[<0;3;30M\x1b[<32;40;30M\x1b[<0;40;30m"
+_DRAG_LOADING_ROW = "\x1b[<0;3;28M\x1b[<32;40;28M\x1b[<0;40;28m"
 
 timeline: Timeline = [
     "pick a color\r",

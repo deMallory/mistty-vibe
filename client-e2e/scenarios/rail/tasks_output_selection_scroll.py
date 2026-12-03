@@ -9,8 +9,8 @@ __all__ = ["handshake"]
 
 env = {"SSH_TTY": "/dev/pts/0"}
 
-# batch-29 and batch-30 are the first two text rows, 29 and 30 (1-based SGR coordinates).
-_DRAG = "\x1b[<0;3;29M\x1b[<32;40;30M\x1b[<0;40;30m"
+# batch-29 and batch-30 are the first two text rows, 27 and 28 (1-based SGR coordinates).
+_DRAG = "\x1b[<0;3;27M\x1b[<32;40;28M\x1b[<0;40;28m"
 
 timeline: Timeline = [*SETUP, CTRL_X, "b", DOWN, "\r", _DRAG, "k", "k", take_snapshot()]
 

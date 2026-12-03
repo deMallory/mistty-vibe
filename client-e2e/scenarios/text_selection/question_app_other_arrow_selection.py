@@ -34,7 +34,7 @@ _QUESTIONS = [
 
 _DOWN = "\x1b[B"
 # From the title row down to the right edge of the field's last visible row.
-_DRAG_TO_FIELD_END = "\x1b[<0;3;27M\x1b[<32;117;36M\x1b[<0;117;36m"
+_DRAG_TO_FIELD_END = "\x1b[<0;3;25M\x1b[<32;117;34M\x1b[<0;117;34m"
 
 timeline: Timeline = [
     "which db\r",

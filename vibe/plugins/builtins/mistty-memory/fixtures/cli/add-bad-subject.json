@@ -1,0 +1,9 @@
+{
+  "target": "cli",
+  "input": [ "--cwd", "@REPO@", "add", "--type", "rule", "--subject", "Not A Slug", "--statement", "x" ],
+  "expect": {
+    "exit_code": 2,
+    "stdout": "",
+    "stderr": "refused: subject is not a kebab-case slug: 'Not A Slug'\n"
+  }
+}

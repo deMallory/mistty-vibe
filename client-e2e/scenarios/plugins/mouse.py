@@ -13,6 +13,6 @@ request_methods = METHODS
 screen_contains = ("Location    /opt/vibe/plugins/docs", "r reload  Esc back")
 
 # Press and release on the docs row, in 1-based terminal coordinates.
-_CLICK_DOCS = "\x1b[<0;10;32M\x1b[<0;10;32m"
+_CLICK_DOCS = "\x1b[<0;10;30M\x1b[<0;10;30m"
 
 timeline: Timeline = ["/plugins\r", _CLICK_DOCS]

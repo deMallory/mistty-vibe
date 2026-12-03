@@ -212,11 +212,19 @@ def is_authorization_rejection(exc: BaseException) -> bool:
 
 
 def build_stdio_params(
-    command: list[str], *, env: dict[str, str] | None = None, cwd: str | None = None
+    command: list[str],
+    *,
+    env: dict[str, str] | None = None,
+    cwd: str | None = None,
+    server: str = "",
 ) -> StdioServerParameters:
     from mcp.client.stdio import StdioServerParameters
+    from vibe.core.config.models import expand_mcp_stdio_env_mapping
 
-    return StdioServerParameters(command=command[0], args=command[1:], env=env, cwd=cwd)
+    prepared = None if env is None else expand_mcp_stdio_env_mapping(env, server=server)
+    return StdioServerParameters(
+        command=command[0], args=command[1:], env=prepared, cwd=cwd
+    )
 
 
 async def enter_stdio_session(
@@ -248,8 +256,9 @@ async def list_tools_stdio(
     env: dict[str, str] | None = None,
     cwd: str | None = None,
     startup_timeout_sec: float | None = None,
+    server: str = "",
 ) -> list[RemoteTool]:
-    params = build_stdio_params(command, env=env, cwd=cwd)
+    params = build_stdio_params(command, env=env, cwd=cwd, server=server)
     timeout = startup_timeout_sec or None
     async with contextlib.AsyncExitStack() as stack:
         session = await enter_stdio_session(stack, params, init_timeout=timeout)

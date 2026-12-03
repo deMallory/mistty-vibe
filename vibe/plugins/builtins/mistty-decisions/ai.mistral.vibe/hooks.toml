@@ -1,0 +1,8 @@
+# One script, two jobs: in a child, map it to its parent so its lines reach
+# the root's log; in a root, hand over the undo of each reversed line.
+
+[[hooks]]
+name = "decisions-turn"
+type = "pre_agent"
+timeout = 10
+command = "python3 \"${PLUGIN_ROOT}/hooks/decisions_turn.py\""

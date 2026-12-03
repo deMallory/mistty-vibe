@@ -34,11 +34,17 @@ pub mod method {
     pub const SESSION_SUBAGENTS_READ: &str = "session/subagents/read";
     pub const RUNTIME_READ: &str = "runtime/read";
     pub const CONFIG_READ: &str = "config/read";
+    /// The typed `@session:`/`@agent:`/`@skill:`/`@tool:` lists, in one read.
+    pub const INPUT_RESOURCES_READ: &str = "input/resources/read";
+    /// experimental watch of one session's governance status.
+    pub const GOVERNANCE_STATUS_WATCH: &str = "governance/status/watch";
     /// The JSON schema of the user config, each builtin tool's settings included.
     pub const CONFIG_SCHEMA: &str = "config/schema";
     pub const WORKSPACE_PROMPT_PREPARE: &str = "workspace/prompt/prepare";
     /// Whether the cwd is trusted, plus what the gate must show when it is not.
     pub const WORKSPACE_TRUST_STATUS: &str = "workspace/trust/status";
+    /// internal tool modules for the `/tools` hub. The app-server method lands in a later PR; the client tolerates its absence.
+    pub const INTERNAL_TOOLS_READ: &str = "internal_tools/read";
     /// The answer the user gave the gate.
     pub const WORKSPACE_TRUST_DECISION: &str = "workspace/trust/decision";
     /// Untrusted local config folders the client warns about once per folder.
@@ -83,6 +89,12 @@ pub mod method {
     pub const SESSION_FORK: &str = "session/fork";
     /// Cancel the in-progress turn.
     pub const TURN_INTERRUPT: &str = "turn/interrupt";
+    /// ADR 0033: hold the running turn at its next tool boundary for a talk.
+    pub const TURN_TALK_OPEN: &str = "turn/talk/open";
+    /// ADR 0033: one user message inside an open talk hold.
+    pub const TURN_TALK_MESSAGE: &str = "turn/talk/message";
+    /// ADR 0033: release an open talk hold; the turn continues with the talk.
+    pub const TURN_TALK_RESUME: &str = "turn/talk/resume";
     /// Compact conversation history by summarizing.
     pub const SESSION_COMPACT: &str = "session/compact";
     /// Run or interrupt a user-entered `!` command.
@@ -187,6 +199,8 @@ pub mod method {
     pub const TELEMETRY_RECORD: &str = "telemetry/record";
     /// Ask the narration resource for the spoken summary of a finished turn.
     pub const NARRATION_SUMMARIZE: &str = "narration/summarize";
+    /// Ask the narration resource to explain one tool call in plain language.
+    pub const NARRATION_EXPLAIN: &str = "narration/explain";
     /// Remove a managed worktree (app-server `WorkspaceWorktreeRemoveParams`).
     pub const WORKSPACE_WORKTREE_REMOVE: &str = "workspace/git/worktrees/remove";
     /// The session's PR/MR artifacts (app-server `artifacts/list`).
@@ -203,6 +217,12 @@ pub mod method {
     pub const STORAGE_LEFTOVERS_CLEAN: &str = "storage/leftovers/clean";
     /// Delete sessions, then the worktrees no session still claims; then a refresh.
     pub const STORAGE_SESSIONS_DELETE: &str = "storage/sessions/delete";
+    /// Watch the process's workflow runs; changes arrive as `workflows/runs/updated`.
+    pub const WORKFLOWS_RUNS_WATCH: &str = "workflows/runs/watch";
+    /// Pause, stop or resume a run; a gate answer is a `resume`.
+    pub const WORKFLOWS_CONTROL: &str = "workflows/control";
+    /// Watch the attached session's git status; changes arrive as `workspace/git/statusUpdated`.
+    pub const WORKSPACE_GIT_STATUS_WATCH: &str = "workspace/git/status/watch";
 }
 
 /// Callback kinds the client advertises at `initialize` and knows how to answer.
@@ -212,6 +232,13 @@ pub const CALLBACK_KINDS: [&str; 2] = ["approval", "user_input"];
 pub mod server_method {
     /// The server asks the client to resolve an open callback (e.g. approval).
     pub const CALLBACK_CALL: &str = "callback/call";
+    /// the server's session tools ask for the other live sessions.
+    pub const SESSION_PEER_LIST: &str = "session/peer/list";
+    /// one peer session's saved transcript, paged from the end.
+    pub const SESSION_PEER_READ: &str = "session/peer/read";
+    /// steering another session; the client refuses until a later
+    /// slice ships the opt-in and the delivery channel.
+    pub const SESSION_PEER_SEND: &str = "session/peer/send";
 }
 
 /// Server -> client notification methods this client reduces.
@@ -263,6 +290,12 @@ pub mod notification {
     pub const ARTIFACTS_CREATED: &str = "artifacts/created";
     /// A session artifact changed (markViewed, provider sync).
     pub const ARTIFACTS_UPDATED: &str = "artifacts/updated";
+    /// The watched workflow runs changed.
+    pub const WORKFLOWS_RUNS_UPDATED: &str = "workflows/runs/updated";
+    /// the watched session's governance providers changed.
+    pub const GOVERNANCE_STATUS_UPDATED: &str = "governance/statusUpdated";
+    /// the watched session's git status changed; `git` null when not a repo.
+    pub const WORKSPACE_GIT_STATUS_UPDATED: &str = "workspace/git/statusUpdated";
 }
 
 // JSON-RPC envelopes.
@@ -385,6 +418,11 @@ impl RpcError {
 pub struct InitializeParams {
     pub client_info: ClientInfo,
     pub capabilities: ClientCapabilities,
+    /// base64 of the per-launch secret the spawner wrote to the
+    /// app-server's fd 3. Presented once here as the launch claim; absent on
+    /// Windows and on older servers, which then see no claim (ADR 0014).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub launch_secret: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -413,6 +451,12 @@ pub struct ClientCapabilities {
     pub callback_kinds: Vec<String>,
     pub client_tools: Vec<String>,
     pub disabled_notifications: Vec<String>,
+    /// the client answers `session/peer/list` and `session/peer/read`
+    /// from the session store; `send` stays refused until steering ships. Off
+    /// unless `[sessionPeers] enabled` is set in `$VIBE_HOME/config.toml`, so
+    /// the wire is unchanged by default.
+    #[serde(skip_serializing_if = "skip_default_bool")]
+    pub session_peers: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -576,6 +620,33 @@ pub struct TurnInterruptParams {
     pub expected_turn_id: String,
 }
 
+/// ADR 0033: hold the running turn for a talk at its next tool boundary.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnTalkOpenParams {
+    pub session_id: String,
+    pub expected_turn_id: String,
+}
+
+/// ADR 0033: one user message inside an open hold; the agent answers with no tools.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnTalkMessageParams {
+    pub idempotency_key: Option<String>,
+    pub session_id: String,
+    pub expected_turn_id: String,
+    pub message: Vec<ContentBlock>,
+    pub client_user_message_id: Option<String>,
+}
+
+/// ADR 0033: release an open hold; the turn's next step carries the talk.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnTalkResumeParams {
+    pub session_id: String,
+    pub expected_turn_id: String,
+}
+
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ShellCommandAction {
@@ -657,6 +728,26 @@ pub struct ConfigEffectiveReadParams {
 pub struct NarrationSummarizeResponse {
     #[serde(default)]
     pub summary: Option<String>,
+}
+
+/// App-server `NarrationExplainParams`: one tool call for the explainer. The
+/// optional `output` goes out as `null` while the call still runs.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NarrationExplainParams {
+    pub session_id: String,
+    pub kind: String,
+    pub input: String,
+    pub output: Option<String>,
+}
+
+/// App-server `NarrationExplainResponse`: `explanation` is absent or null when
+/// the server cannot produce one (no provider, backend failure).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NarrationExplainResponse {
+    #[serde(default)]
+    pub explanation: Option<String>,
 }
 
 // Response / notification params (server -> client). Parsed leniently.
@@ -822,6 +913,9 @@ pub struct MessageEntry {
     pub role: String,
     #[serde(default)]
     pub source: Option<String>,
+    /// a harness-derived step entry's shape: plan, step, or recap.
+    #[serde(default)]
+    pub step_kind: Option<String>,
     #[serde(default, deserialize_with = "crate::utils::json::lenient")]
     pub content: Vec<MessageContent>,
     #[serde(default)]

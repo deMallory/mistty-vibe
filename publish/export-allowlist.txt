@@ -1,0 +1,60 @@
+# Export allowlist for the this fork fork: the mistty-3.x tree.
+#
+# The branch's base, upstream v3.1.5 (fb7511a7), is already public upstream, so
+# unlike the 2.x export no kept path is private content. The list still names
+# every path so the export is built on purpose, not by habit: a new path must
+# be added here before it ships.
+#
+# Format, for publish/export.py:
+#   one git pathspec per line, relative to the repo root; a trailing / means the whole folder
+#   a line starting with ! removes a path from a folder kept above it
+#   blank lines and # comments are ignored
+# A path no line names stays out. Everything kept still goes through the scrub
+# rules (publish/scrub.toml), gitleaks and denylist.txt; one hit fails the export.
+
+# Code
+vibe/
+harness/
+tests/
+scripts/
+client-e2e/
+build_backend/
+pyinstaller/
+distribution/
+
+# Agent and repo config
+.agents/
+.vibe/
+.vscode/
+AGENTS.md
+MISTTY.md
+# Only ci.yml ships: release.yml and build-and-upload.yml upload to Mistral's
+# infrastructure, and CODEOWNERS and the issue templates point at Mistral's
+# team, Discord and Discussions
+.github/workflows/ci.yml
+
+# Docs
+docs/
+
+# Root files
+README.md
+LICENSE
+CHANGELOG.md
+CONTRIBUTING.md
+SECURITY.md
+Makefile
+pyproject.toml
+uv.lock
+flake.nix
+flake.lock
+action.yml
+lgtm.yaml
+pytest_vibe.py
+rust-toolchain.toml
+vibe-acp.spec
+vibe-app-server.spec
+.gitignore
+.gitleaks.toml
+.pre-commit-config.yaml
+.python-version
+.typos.toml

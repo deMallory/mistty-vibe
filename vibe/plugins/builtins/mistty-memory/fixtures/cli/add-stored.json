@@ -1,0 +1,9 @@
+{
+  "target": "cli",
+  "input": [ "--cwd", "@REPO@", "add", "--type", "rule", "--subject", "release-notes", "--statement", "Every release note names the migration step.", "--how", "Add a Migration line." ],
+  "expect": {
+    "exit_code": 0,
+    "stdout": "stored: rule/repo/release-notes 1c673d65f9e5e7d5\n",
+    "files": { "mistty-hub/memory/@REPO_HASH@/records.jsonl": "@state/record-release-notes.jsonl" }
+  }
+}

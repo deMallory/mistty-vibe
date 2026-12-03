@@ -10,6 +10,9 @@ use crate::app::{App, Status};
 use crate::hints::Hint;
 use crate::ui::theme;
 
+/// Below this many cells of room a tail reads as noise, so the line keeps its head only.
+const MIN_TAIL: usize = 4;
+
 /// The loading line's spans drawn at `width`; `None` when there is nothing to show or a startup failure shows instead.
 pub(super) fn spans(app: &App, width: u16) -> Option<Vec<Span<'static>>> {
     let full = build(app, Some(width), true)?;
@@ -133,6 +136,18 @@ fn build(app: &App, width: Option<u16>, show_egg: bool) -> Option<Vec<Span<'stat
         )
     });
     spans.extend(note.clone());
+    // while a turn thinks with reasoning rows hidden, the line
+    // carries the reasoning tail's last line, muted and cut to the room left,
+    // so it never adds a row.
+    if let (Some(progress), Some(width)) = (crate::thinking_progress::tail(app), width) {
+        let used = usize::from(super::spans_width(&spans));
+        let room = usize::from(width).saturating_sub(used + 2);
+        if room >= MIN_TAIL {
+            let text = crate::utils::text::ellipsize(&progress.latest, room);
+            spans.push(Span::raw("· "));
+            spans.push(Span::styled(text, theme::muted_style()));
+        }
+    }
     match (waiting, width) {
         (true, Some(width)) => Some(shrink(spans, &timer, &hints, note, width)),
         _ => Some(spans),

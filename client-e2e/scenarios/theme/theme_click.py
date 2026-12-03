@@ -5,7 +5,8 @@ from __future__ import annotations
 from e2e.app_server.scenario import Timeline, take_snapshot
 
 # Press and release on the dracula row, in 1-based terminal coordinates.
-_CLICK_DRACULA = "\x1b[<0;10;30M\x1b[<0;10;30m"
+# dracula sits one row lower since the mistty-al-paper row joined the list.
+_CLICK_DRACULA = "\x1b[<0;10;31M\x1b[<0;10;31m"
 
 timeline: Timeline = [
     "/theme",

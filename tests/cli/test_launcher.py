@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import shlex
 import subprocess
@@ -170,6 +171,101 @@ def test_source_checkout_builds_when_release_missing(
     assert call["file"] == str(release_bin)
 
 
+def _checkout_paths(
+    tmp_path: Path, bundled_mtime: int, release_mtime: int
+) -> tuple[Path, Path, Path]:
+    manifest = tmp_path / "cli-rust" / "Cargo.toml"
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.touch()
+    bundled = tmp_path / "_bin" / "vibe-rs"
+    bundled.parent.mkdir(parents=True, exist_ok=True)
+    bundled.touch()
+    os.utime(bundled, (bundled_mtime, bundled_mtime))
+    release_bin = tmp_path / "cli-rust" / "target" / "release" / "vibe-rs"
+    release_bin.parent.mkdir(parents=True, exist_ok=True)
+    release_bin.touch()
+    os.utime(release_bin, (release_mtime, release_mtime))
+    return manifest, bundled, release_bin
+
+
+def test_checkout_prefers_a_newer_release_build_over_a_stale_bundled_binary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    manifest, bundled, release_bin = _checkout_paths(tmp_path, 1_000, 2_000)
+    monkeypatch.setattr(launcher, "_BUNDLED_BIN", bundled)
+    monkeypatch.setattr(launcher, "_MANIFEST", manifest)
+    monkeypatch.setattr(launcher, "_RELEASE_BIN", release_bin)
+    monkeypatch.setattr(launcher, "_PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr("sys.platform", "linux")
+    calls = _capture_execvpe(monkeypatch)
+
+    launcher.exec_rust_cli([])
+
+    (call,) = calls
+    assert call["file"] == str(release_bin)
+    assert str(release_bin) in capsys.readouterr().err
+
+
+def test_checkout_keeps_a_newer_bundled_binary_over_an_older_release_build(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    manifest, bundled, release_bin = _checkout_paths(tmp_path, 2_000, 1_000)
+    monkeypatch.setattr(launcher, "_BUNDLED_BIN", bundled)
+    monkeypatch.setattr(launcher, "_MANIFEST", manifest)
+    monkeypatch.setattr(launcher, "_RELEASE_BIN", release_bin)
+    monkeypatch.setattr(launcher, "_PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr("sys.platform", "linux")
+    calls = _capture_execvpe(monkeypatch)
+
+    launcher.exec_rust_cli([])
+
+    (call,) = calls
+    assert call["file"] == str(bundled)
+
+
+def test_wheel_install_runs_the_bundled_binary_even_with_a_newer_release_build(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    manifest, bundled, release_bin = _checkout_paths(tmp_path, 1_000, 2_000)
+    monkeypatch.setattr(launcher, "_BUNDLED_BIN", bundled)
+    monkeypatch.setattr(launcher, "_MANIFEST", tmp_path / "cli-rust" / "missing.toml")
+    monkeypatch.setattr(launcher, "_RELEASE_BIN", release_bin)
+    monkeypatch.setattr(launcher, "_PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr("sys.argv", [str(tmp_path / "venv" / "bin" / "vibe")])
+    monkeypatch.setattr("sys.platform", "linux")
+    calls = _capture_execvpe(monkeypatch)
+
+    launcher.exec_rust_cli([])
+
+    (call,) = calls
+    assert call["file"] == str(bundled)
+
+
+def test_checkout_follows_a_bundled_symlink_to_an_older_target(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    manifest, bundled, release_bin = _checkout_paths(tmp_path, 2_000, 2_000)
+    # The bundled path is a symlink whose target is old: stat() follows the
+    # link, so the release build must still win.
+    target = tmp_path / "elsewhere" / "vibe-rs-old"
+    target.parent.mkdir(parents=True)
+    target.touch()
+    os.utime(target, (1_000, 1_000))
+    bundled.unlink()
+    bundled.symlink_to(target)
+    monkeypatch.setattr(launcher, "_BUNDLED_BIN", bundled)
+    monkeypatch.setattr(launcher, "_MANIFEST", manifest)
+    monkeypatch.setattr(launcher, "_RELEASE_BIN", release_bin)
+    monkeypatch.setattr(launcher, "_PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr("sys.platform", "linux")
+    calls = _capture_execvpe(monkeypatch)
+
+    launcher.exec_rust_cli([])
+
+    (call,) = calls
+    assert call["file"] == str(release_bin)
+
+
 def test_build_release_forwards_cargo_build_flags(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -178,11 +274,17 @@ def test_build_release_forwards_cargo_build_flags(
     monkeypatch.setattr(launcher, "_RELEASE_BIN", release_bin)
     monkeypatch.setattr(launcher, "_PROJECT_ROOT", tmp_path)
     monkeypatch.setenv("CARGO_BUILD_FLAGS", "--no-default-features")
+    monkeypatch.delenv("CARGO_HOME", raising=False)
+    monkeypatch.setenv("VIBE_HOME", str(tmp_path))
 
     recorded: list[list[str]] = []
+    envs: list[dict[str, str]] = []
 
-    def _fake_run(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess:
+    def _fake_run(
+        cmd: list[str], cwd: Path | None = None, env: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess:
         recorded.append(cmd)
+        envs.append(env or {})
         release_bin.touch()
         return subprocess.CompletedProcess(cmd, returncode=0)
 
@@ -191,6 +293,86 @@ def test_build_release_forwards_cargo_build_flags(
 
     assert recorded
     assert "--no-default-features" in recorded[0]
+    assert envs[0]["CARGO_HOME"]  # always set for the fallback build
+
+
+def test_build_release_uses_vibe_home_cargo_home_and_announces_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    home = tmp_path / "mistty-home"
+    monkeypatch.delenv("CARGO_HOME", raising=False)
+    # Isolate Path.home(): outside a sandbox ~/.cargo is writable and would win.
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("VIBE_HOME", str(home))
+    manifest = tmp_path / "cli-rust" / "Cargo.toml"
+    release_bin = tmp_path / "cli-rust" / "target" / "release" / "vibe-rs"
+    release_bin.parent.mkdir(parents=True)
+    monkeypatch.setattr(launcher, "_MANIFEST", manifest)
+    monkeypatch.setattr(launcher, "_RELEASE_BIN", release_bin)
+    monkeypatch.setattr(launcher, "_PROJECT_ROOT", tmp_path)
+
+    envs: list[dict[str, str]] = []
+
+    def _fake_run(
+        cmd: list[str], cwd: Path | None = None, env: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess:
+        envs.append(env or {})
+        release_bin.touch()
+        return subprocess.CompletedProcess(cmd, returncode=0)
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    launcher._build_release()
+
+    expected = home / "cargo-home"
+    assert envs[0]["CARGO_HOME"] == str(expected)
+    assert expected.is_dir()
+    announced = capsys.readouterr().err
+    assert str(expected) in announced
+    assert str(manifest) in announced
+    assert str(release_bin.parent) in announced
+
+
+def test_build_release_honors_env_cargo_home(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    custom = tmp_path / "custom-cargo"
+    monkeypatch.setenv("CARGO_HOME", str(custom))
+    monkeypatch.delenv("VIBE_HOME", raising=False)
+    release_bin = tmp_path / "vibe-rs"
+    monkeypatch.setattr(launcher, "_MANIFEST", tmp_path / "Cargo.toml")
+    monkeypatch.setattr(launcher, "_RELEASE_BIN", release_bin)
+    monkeypatch.setattr(launcher, "_PROJECT_ROOT", tmp_path)
+
+    envs: list[dict[str, str]] = []
+
+    def _fake_run(
+        cmd: list[str], cwd: Path | None = None, env: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess:
+        envs.append(env or {})
+        release_bin.touch()
+        return subprocess.CompletedProcess(cmd, returncode=0)
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    launcher._build_release()
+
+    assert envs[0]["CARGO_HOME"] == str(custom)
+
+
+def test_cargo_home_prefers_a_writable_default_cargo(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    cargo = tmp_path / ".cargo"
+    cargo.mkdir()
+    monkeypatch.delenv("CARGO_HOME", raising=False)
+    monkeypatch.delenv("VIBE_HOME", raising=False)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+
+    assert launcher._cargo_home() == cargo
+
+    # Not writable: falls through to <VIBE_HOME>/cargo-home.
+    cargo.chmod(0o500)
+    monkeypatch.setenv("VIBE_HOME", str(tmp_path / "mistty-home"))
+    assert launcher._cargo_home() == tmp_path / "mistty-home" / "cargo-home"
 
 
 def test_missing_bundle_and_source_exits(

@@ -17,6 +17,6 @@ screen_contains = ("Local MCP Servers", "Available Connectors")
 screen_excludes = ("The alpha tool",)
 
 # Drag across the "filesystem" server name (1-based SGR coordinates).
-_DRAG = "\x1b[<0;6;34M\x1b[<32;15;34M\x1b[<0;15;34m"
+_DRAG = "\x1b[<0;6;32M\x1b[<32;15;32M\x1b[<0;15;32m"
 
 timeline: Timeline = ["/mcp\r", _DRAG]

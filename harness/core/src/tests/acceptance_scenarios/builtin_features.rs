@@ -521,8 +521,10 @@ fn system_text(completion: &Value) -> String {
         .to_string()
 }
 
+#[cfg(feature = "upstream-fixtures")]
 const RETIRED_EDIT_GUIDANCE: &str = "file_system.search_replace is deprecated and cannot execute. Use edit, or tools.file_system.edit in run_typescript.";
 
+#[cfg(feature = "upstream-fixtures")]
 fn frozen_edit_fixture(name: &str) -> String {
     std::fs::read_to_string(format!(
         "{}/tests/fixtures/checkpoints/retired-v1-search-replace/{name}",
@@ -531,12 +533,14 @@ fn frozen_edit_fixture(name: &str) -> String {
     .expect("frozen edit fixture exists")
 }
 
+#[cfg(feature = "upstream-fixtures")]
 fn frozen_edit_action(key: &str) -> Value {
     let actions: Value =
         serde_json::from_str(&frozen_edit_fixture("search-replace-actions.json")).unwrap();
     actions[key].clone()
 }
 
+#[cfg(feature = "upstream-fixtures")]
 fn retired_edit_failure(action: &Value) -> Value {
     json!({
         "type": "tool_failed",
@@ -555,6 +559,7 @@ fn retired_edit_failure(action: &Value) -> Value {
     })
 }
 
+#[cfg(feature = "upstream-fixtures")]
 fn edit_ask_config() -> HarnessConfig {
     let mut config_value = serde_json::to_value(config()).unwrap();
     config_value["settings"]["tools"]["permissions"] = json!({
@@ -573,6 +578,7 @@ fn edit_ask_config() -> HarnessConfig {
 /// *Prepare*: A checkpoint saved before the edit tool took the model's argument names, with a direct edit already issued as `file_system.search_replace`.
 /// *Do*: Restore it with current configuration and deliver the Runtime's saved result.
 /// *Assert*: The issued Action keeps its old name and arguments, its result settles, and the model is called.
+#[cfg(feature = "upstream-fixtures")]
 #[test]
 fn frozen_retired_search_replace_direct_call_settles_with_its_saved_result() {
     // Prepare
@@ -606,6 +612,7 @@ fn frozen_retired_search_replace_direct_call_settles_with_its_saved_result() {
 /// *Prepare*: The same checkpoint, restored by a Runtime that has no saved result for the retired Action.
 /// *Do*: Deliver the Runtime's `deprecated_tool` failure.
 /// *Assert*: The model sees the failure for its `edit` call and can call the tool again.
+#[cfg(feature = "upstream-fixtures")]
 #[test]
 fn frozen_retired_search_replace_direct_call_fails_without_running() {
     // Prepare
@@ -643,6 +650,7 @@ fn frozen_retired_search_replace_direct_call_fails_without_running() {
 /// *Prepare*: A checkpoint saved with a direct edit awaiting approval under the retired name and its grant key.
 /// *Do*: Restore it, approve the saved approval, fail the retired call, and let the model edit again.
 /// *Assert*: The approval keeps its old grant key; the new edit asks again under `file_system.edit` with a different key, so a grant saved for the old call never approves it.
+#[cfg(feature = "upstream-fixtures")]
 #[test]
 fn frozen_retired_search_replace_approval_keeps_its_key_and_the_new_edit_asks_again() {
     // Prepare
@@ -701,6 +709,7 @@ fn frozen_retired_search_replace_approval_keeps_its_key_and_the_new_edit_asks_ag
 /// *Prepare*: A checkpoint saved with a `run_typescript` program waiting on `tools.file_system.edit`, issued as `file_system.search_replace`.
 /// *Do*: Restore it and deliver the Runtime's saved result.
 /// *Assert*: The program receives the result and finishes, and the model is called.
+#[cfg(feature = "upstream-fixtures")]
 #[test]
 fn frozen_retired_search_replace_program_call_settles_with_its_saved_result() {
     // Prepare

@@ -1,0 +1,29 @@
+# Rule enforcement : the judge-marked corpus rules get teeth.
+# pre_tool denies a call that breaks a marked rule, post_agent sends the turn
+# back when the final answer breaks one, and pre_agent adds the digest of the
+# marked rules and the open verdicts. All hooks run one script; it dispatches
+# on hook_event_name. The judge server URL comes from the plugin config, never
+# a default host: no config and no MISTTY_ENFORCER_URL means the plugin stays
+# off and says so once.
+
+[[hooks]]
+name = "enforce-digest"
+type = "pre_agent"
+match = "main"
+timeout = 10
+description = "Adds the judge-marked rules and the open verdicts as context only the model sees"
+command = "python3 \"${PLUGIN_ROOT}/hooks/enforce.py\""
+
+[[hooks]]
+name = "enforce-pretool"
+type = "pre_tool"
+timeout = 30
+description = "Refuses a tool call that breaks a judge-marked rule, naming the rule id"
+command = "python3 \"${PLUGIN_ROOT}/hooks/enforce.py\""
+
+[[hooks]]
+name = "enforce-turn"
+type = "post_agent"
+timeout = 30
+description = "Sends the turn back when the final answer breaks a judge-marked rule, naming the rule id"
+command = "python3 \"${PLUGIN_ROOT}/hooks/enforce.py\""

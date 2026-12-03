@@ -16,6 +16,7 @@ pub(super) fn build<'a>(
     markdown_cache: &mut markdown::MarkdownCache,
     expanded: &HashSet<String>,
     transcript: &Transcript,
+    explain: &crate::explain::ExplainState,
     width: u16,
     (paused, raw, details): (bool, bool, Option<DetailsContext>),
     limit: u16,
@@ -63,6 +64,8 @@ pub(super) fn build<'a>(
                 queue_top = Some(top);
             }
             let entry_expanded = entry.is_open(expanded);
+            let entry_preview =
+                expanded.contains(&crate::transcript::fold::preview_key(entry.id));
             let group_expanded = entry
                 .group
                 .as_ref()
@@ -71,6 +74,7 @@ pub(super) fn build<'a>(
             let key = effective_revision(
                 entry.rev,
                 entry_expanded,
+                entry_preview,
                 entry.group.is_some(),
                 group_expanded,
                 group_first,
@@ -87,6 +91,7 @@ pub(super) fn build<'a>(
                     width,
                     entry::ExpansionView {
                         entry: entry_expanded,
+                        preview: entry_preview,
                         group: group_expanded,
                         raw,
                         details: step,
@@ -97,6 +102,7 @@ pub(super) fn build<'a>(
                         ..entry::QueueView::default()
                     },
                     false,
+                    explain,
                     Some(markdown_cache),
                 );
                 let prewrapped = rendered.prewrapped(width);
@@ -143,15 +149,17 @@ impl DetailsContext {
 fn effective_revision(
     revision: u64,
     entry_expanded: bool,
+    entry_preview: bool,
     grouped: bool,
     group_expanded: bool,
     group_first: bool,
     queue_header: bool,
 ) -> u64 {
     revision
-        .wrapping_mul(32)
-        .wrapping_add(u64::from(grouped) * 16)
-        .wrapping_add(u64::from(entry_expanded) * 8)
+        .wrapping_mul(64)
+        .wrapping_add(u64::from(grouped) * 32)
+        .wrapping_add(u64::from(entry_expanded) * 16)
+        .wrapping_add(u64::from(entry_preview) * 8)
         .wrapping_add(u64::from(group_expanded) * 4)
         .wrapping_add(u64::from(group_first) * 2)
         .wrapping_add(u64::from(queue_header))

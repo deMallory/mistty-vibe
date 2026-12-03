@@ -281,6 +281,14 @@ def _http_session(
     )
 
 
+def _stdio_env_for_child(server: ResolvedMCPServerConfig) -> dict[str, str] | None:
+    if not server.env:
+        return None
+    from mistralai_vibe_local_harness.vibe._mcp_env import expand_mcp_stdio_env_mapping
+
+    return expand_mcp_stdio_env_mapping(server.env, server=server.name)
+
+
 class _StdioConnection(MCPClientConnection):
     def __init__(
         self, stack: AsyncExitStack, session: ClientSession, stderr: Any
@@ -309,7 +317,7 @@ class _StdioConnection(MCPClientConnection):
                     StdioServerParameters(
                         command=server.command,
                         args=list(server.args),
-                        env=dict(server.env) or None,
+                        env=_stdio_env_for_child(server),
                         cwd=str(server.cwd) if server.cwd is not None else None,
                     ),
                     errlog=stderr,

@@ -1,0 +1,17 @@
+# One script, two points of the turn; it reads hook_event_name from stdin.
+# pre_agent adds the ledger as turn context, post_agent writes the turn's entry.
+# Both run on the main agent only and never block a turn.
+
+[[hooks]]
+name = "ledger-recall"
+type = "pre_agent"
+match = "main"
+timeout = 30
+command = "python3 \"${PLUGIN_ROOT}/hooks/ledger_turn.py\""
+
+[[hooks]]
+name = "ledger-write"
+type = "post_agent"
+match = "main"
+timeout = 30
+command = "python3 \"${PLUGIN_ROOT}/hooks/ledger_turn.py\""

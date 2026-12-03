@@ -33,10 +33,10 @@ _QUESTIONS = [
 
 # A press on the "1." prefix anchors no selection, so dragging along the
 # option row copies nothing and never navigates (1-based SGR coordinates).
-_PREFIX_DRAG = "\x1b[<0;4;34M\x1b[<32;30;34M\x1b[<0;30;34m"
+_PREFIX_DRAG = "\x1b[<0;4;32M\x1b[<32;30;32M\x1b[<0;30;32m"
 # Drag from the title row down across the first option's label: the copy keeps
 # the title and the label but cuts the prefix cells out of the option row.
-_DRAG_ACROSS_OPTION = "\x1b[<0;3;32M\x1b[<32;35;34M\x1b[<0;35;34m"
+_DRAG_ACROSS_OPTION = "\x1b[<0;3;30M\x1b[<32;35;32M\x1b[<0;35;32m"
 
 timeline: Timeline = [
     "pick a color\r",

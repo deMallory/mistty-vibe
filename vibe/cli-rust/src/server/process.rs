@@ -122,6 +122,9 @@ pub struct Client {
     server_pid: AtomicU32,
     /// Server-bound CLI auth mechanism: 0 unset, 1 `api_key`, 2 `oidc`.
     cli_auth_mechanism: AtomicU8,
+    /// The per-launch secret (base64) delivered on the child's fd 3;
+    /// presented once at initialize as the launch claim. `None` on Windows.
+    launch_secret: Option<String>,
 }
 
 /// How to launch the backend; defaults to `uv run --quiet --python
@@ -180,12 +183,19 @@ impl Client {
             .iter()
             .map(|dsn| (CRASH_REPORT_DSN_ENV, dsn.as_str()))
             .collect();
-        let (child, stdin, stdout) = ChildHandle::launch(&launch, &[], &env)?;
+        let (child, stdin, stdout, launch_secret) = ChildHandle::launch(&launch, &[], &env)?;
         let (to_writer, writer_rx) = mpsc::unbounded_channel::<Option<String>>();
         // Single owner of stdin, so frame order follows event-handling order.
         wire::write_lines(stdin, writer_rx);
-        let (client, notif_rx, crash_rx) = Client::wire(stdout, to_writer);
+        let (mut client, notif_rx, crash_rx) = Client::wire(stdout, to_writer);
+        client.launch_secret = launch_secret;
         Ok((client, child, notif_rx, crash_rx))
+    }
+
+    /// The per-launch secret (base64) the spawner wrote to the app-server's fd 3
+    ///; the initialize handshake presents it once as the launch claim.
+    pub fn launch_secret(&self) -> Option<String> {
+        self.launch_secret.clone()
     }
 
     /// Send a typed request and await its result payload.
@@ -251,10 +261,24 @@ impl Client {
 
     /// The session the deny path substitutes when a callback omits `sessionId`.
     pub async fn set_active_session(&self, id: &str) {
+        self.set_active_session_sync(id);
+    }
+
+    /// Same handle, without an async context: the TUI's session switches
+    /// and anything else that runs outside a task.
+    pub fn set_active_session_sync(&self, id: &str) {
         *self
             .active_session
             .lock()
             .unwrap_or_else(|err| err.into_inner()) = Some(id.to_owned());
+    }
+
+    /// The session `set_active_session` last set (test seam).
+    pub fn active_session(&self) -> Option<String> {
+        self.active_session
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .clone()
     }
 
     /// Fire-and-forget notification (e.g. `initialized`).

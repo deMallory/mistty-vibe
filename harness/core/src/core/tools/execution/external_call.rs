@@ -7,6 +7,7 @@ use crate::core::hooks::{
 };
 use crate::core::step_protocol::{Action, Observation};
 use crate::core::tools::external::ExternalToolCall;
+use crate::core::wire::content::ContentBlock;
 use crate::core::wire::tool::ToolResult;
 
 /// An external tool call that Core has not committed yet: a direct call from
@@ -30,6 +31,8 @@ pub(crate) enum ExternalCallStage {
         approval_action_id: String,
         grant_key: GrantKey,
         name: ApprovalName,
+        /// Set when a pre-tool hook asked for this approval.
+        hook_reason: Option<Vec<ContentBlock>>,
     },
     Pending {
         /// Host time of the step that dispatched the tool Action. Checkpoints
@@ -66,6 +69,18 @@ pub(crate) enum Admission {
     Ask(GrantKey),
 }
 
+impl Admission {
+    /// Combine the policy's verdict with a pre-tool hook's ask: deny beats
+    /// ask beats allow. A policy deny still refuses a hook ask; a hook ask
+    /// turns even a policy allow into an ask.
+    pub(crate) fn with_hook_ask(self, grant_key: GrantKey) -> Self {
+        match self {
+            Self::Deny(result) => Self::Deny(result),
+            _ => Self::Ask(grant_key),
+        }
+    }
+}
+
 impl PendingExternalCall {
     pub(crate) fn awaiting_pre_hook(call: ExternalToolCall, hook_binding_ids: Vec<String>) -> Self {
         Self {
@@ -90,12 +105,14 @@ impl PendingExternalCall {
         call: ExternalToolCall,
         grant_key: GrantKey,
         name: ApprovalName,
+        hook_reason: Option<Vec<ContentBlock>>,
     ) -> Self {
         Self {
             stage: ExternalCallStage::AwaitingApproval {
                 approval_action_id: action_id::approval(&call.action_id),
                 grant_key,
                 name,
+                hook_reason,
             },
             call,
         }
@@ -119,6 +136,7 @@ impl PendingExternalCall {
                 approval_action_id,
                 grant_key,
                 name,
+                hook_reason,
             } => Action::approval(
                 approval_action_id.clone(),
                 turn_id,
@@ -132,6 +150,7 @@ impl PendingExternalCall {
                         .expect("direct approval call has a model-visible name"),
                     ApprovalName::Programmatic(name) => name.display_name(),
                 },
+                hook_reason.clone(),
             ),
             ExternalCallStage::Pending { .. } => Action::external_tool(&self.call, turn_id),
             ExternalCallStage::AwaitingPostHook {
@@ -238,9 +257,10 @@ impl PendingExternalCall {
         call: ExternalToolCall,
         grant_key: GrantKey,
         name: ApprovalName,
+        hook_reason: Option<Vec<ContentBlock>>,
         turn_id: &str,
     ) -> Action {
-        *self = Self::awaiting_approval(call, grant_key, name);
+        *self = Self::awaiting_approval(call, grant_key, name, hook_reason);
         self.action(turn_id)
     }
 
@@ -265,5 +285,85 @@ impl PendingExternalCall {
             duration_ms,
         };
         self.action(turn_id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::hooks::{PreToolCallOutput, combine_pre_tool_call_outputs};
+    use crate::core::tools::result::permission_denied_result;
+    use crate::core::wire::content::text_content;
+    use serde_json::json;
+
+    fn grant_key() -> GrantKey {
+        // Any well-formed key stands in for a derived one here.
+        GrantKey::try_from("a".repeat(64)).expect("test key is valid")
+    }
+
+    fn ask() -> PreToolCallOutput {
+        PreToolCallOutput::Ask {
+            reason: text_content("ask-reason".to_string()),
+        }
+    }
+
+    fn deny() -> PreToolCallOutput {
+        PreToolCallOutput::Skip {
+            reason: text_content("deny-reason".to_string()),
+        }
+    }
+
+    fn allow() -> PreToolCallOutput {
+        PreToolCallOutput::Continue {
+            effective_arguments: json!({"command": "ls"}),
+        }
+    }
+
+    #[test]
+    fn two_hooks_deny_beats_ask_beats_allow() {
+        // One hook answers ask and another deny: deny wins.
+        assert!(matches!(
+            combine_pre_tool_call_outputs(ask(), deny()),
+            PreToolCallOutput::Skip { .. }
+        ));
+        assert!(matches!(
+            combine_pre_tool_call_outputs(deny(), ask()),
+            PreToolCallOutput::Skip { .. }
+        ));
+        // Ask plus allow: the ask wins.
+        assert!(matches!(
+            combine_pre_tool_call_outputs(ask(), allow()),
+            PreToolCallOutput::Ask { .. }
+        ));
+        assert!(matches!(
+            combine_pre_tool_call_outputs(allow(), ask()),
+            PreToolCallOutput::Ask { .. }
+        ));
+    }
+
+    #[test]
+    fn hook_ask_beats_policy_allow() {
+        let admission = Admission::Run.with_hook_ask(grant_key());
+        assert!(matches!(admission, Admission::Ask(_)));
+    }
+
+    #[test]
+    fn hook_ask_keeps_policy_ask() {
+        let admission = Admission::Ask(grant_key()).with_hook_ask(grant_key());
+        assert!(matches!(admission, Admission::Ask(_)));
+    }
+
+    #[test]
+    fn hook_ask_still_asks_under_auto_approve() {
+        // Auto-approve/bypass turns the policy's ask into a run; a hook ask
+        // must still produce an ask, never a silent allow.
+        let admission = Admission::Run.with_hook_ask(grant_key());
+        assert!(matches!(admission, Admission::Ask(_)));
+    }
+
+    #[test]
+    fn policy_deny_beats_hook_ask() {
+        let admission = Admission::Deny(permission_denied_result()).with_hook_ask(grant_key());
+        assert!(matches!(admission, Admission::Deny(_)));
     }
 }

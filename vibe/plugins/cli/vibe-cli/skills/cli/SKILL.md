@@ -256,6 +256,11 @@ A text run whose agent finishes without an answer says so on stderr.
   unfinished one and its error or interrupt row. Optional instructions are
   passed to the model for the retry. Relevant error messages also hint at this
   command; with nothing to retry, it says so.
+- `/talk` - Hold the running turn at its next tool boundary and talk to it
+  while it pauses: prompts become talk messages the agent answers with no
+  tools, and `/talk resume` continues the turn with the talk in its context.
+  It runs as a side-channel command while a turn generates; with nothing
+  running, it says so.
 - `/pr` - List the session's pull requests and merge requests (needs
   `enable_pr_monitoring`, on by default) in the rail's PR window, like
   `Ctrl+X` then `p`. Opening it refreshes their status.
@@ -461,6 +466,8 @@ A text run whose agent finishes without an answer says so on stderr.
 - `/agent` - List the agents; `/agent <name>` switches the session to one
 - `/leanstall` - Install the Lean 4 agent (leanstral)
 - `/unleanstall` - Uninstall the Lean 4 agent
+- `/usage` - Show session usage: tokens, model calls and cost
+- `/tools` - Open internal tools and the component pantry: a modal list of the app server's tool modules (Enter opens one's text, `←/tab` goes back) with the local component pantry of markup stories last. Runs as a side-channel command while a turn generates
 - `/plugins` - Display the plugins this session is running (Unified Harness only). Shows each plugin's name, scope, source format, content digest, and
   components (skills, MCP servers, agents, hooks, knowledge, connectors, tools).
   `Enter` opens a plugin's page: its description, then Author, Version, Scope,
@@ -716,9 +723,11 @@ Only one side-channel command runs at a time. Besides read-only commands
 (`/help`, `/status`, `/copy`, ...), this includes settings a running turn
 never reads (`/theme`, `/log-level`, `/voice`, `/proxy-setup`,
 `/trusted-folders`), whose changes
-are saved at once, `/branch`, which forks the conversation as it was before
+are saved at once, `/talk`, which holds the running turn for a talk
+(see Talking to a Busy Agent), `/branch`, which forks the conversation as it was before
 the running turn, and `/sessions`, whose page lists and edits other sessions
-but refuses to switch sessions until the turn ends. These still wait for a compaction or agent install to finish.
+but refuses to switch sessions until the turn ends, and `/tools`, whose hub
+lists the internal tools and the component pantry beside the turn. These still wait for a compaction or agent install to finish.
 `/goal` and its subcommands also work while a turn runs: the app server tells
 the model about the change before its next turn.
 

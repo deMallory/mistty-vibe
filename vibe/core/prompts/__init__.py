@@ -34,6 +34,7 @@ class UtilityPrompt(Prompt):
     DANGEROUS_DIRECTORY = auto()
     PROJECT_CONTEXT = auto()
     SESSION_TITLE = auto()
+    TOOL_USAGE_EXPLAIN = auto()
     TURN_SUMMARY = auto()
     VISION_DESCRIBE = auto()
     WORKTREE_NAME = auto()

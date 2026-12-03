@@ -8,6 +8,7 @@ use ratatui::Frame;
 
 use super::{
     artifacts_modal, goal_panel, goal_row, hint_line, subagent_list, tasks_window, theme, todo,
+    workflow_dock,
 };
 use crate::app::App;
 use crate::goal::format;
@@ -61,6 +62,7 @@ fn content_rows(app: &App, item: Item, width: u16, cap: u16) -> u16 {
         Item::Loops => 0,
         Item::Agents => subagent_list::height(app),
         Item::Tasks => tasks_window::content_rows(app, width, cap),
+        Item::Workflows => workflow_dock::content_rows(app, width, cap),
         Item::Prs => crate::artifacts_modal::option_count(app) as u16,
         Item::Goal => goal_lines(app, width).len() as u16,
         Item::Plan => plan_lines(app, width).len() as u16,
@@ -90,6 +92,10 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
         tasks_window::draw(app, f, area, content);
         return super::selection::overlay_region(app, f, crate::selection::RegionId::RailWindow);
     }
+    if item == Item::Workflows {
+        workflow_dock::draw(app, f, area, content);
+        return super::selection::overlay_region(app, f, crate::selection::RegionId::RailWindow);
+    }
     let text = match item {
         Item::Goal => goal_lines(app, content.width),
         Item::Plan => plan_lines(app, content.width),
@@ -108,7 +114,7 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
             subagent_list::draw(app, f, list);
         }
         Item::Prs => artifacts_modal::draw_rows(app, f, content),
-        Item::Loops | Item::Tasks => {}
+        Item::Loops | Item::Tasks | Item::Workflows => {}
         Item::Goal | Item::Plan => {
             let top = match app.rail.scroll {
                 Scroll::Current => current_row(app, content.width),
@@ -119,7 +125,36 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
             lines(f, content, text, app.rail.scroll_top);
         }
     }
+    tint_hovered_row(app, f, area, item);
     super::selection::overlay_region(app, f, crate::selection::RegionId::RailWindow);
+}
+
+/// Tint the content row under the pointer with the faint hover, for the text
+/// windows only. The subagent list carries its own hover marker, and a full-row
+/// tint over the tasks or workflows list would cover its highlighted row.
+fn tint_hovered_row(app: &App, f: &mut Frame, area: Rect, item: Item) {
+    if item == Item::Agents {
+        return;
+    }
+    let Some((x, y)) = app.view.mouse_position else {
+        return;
+    };
+    if x <= area.x
+        || x >= area.right().saturating_sub(1)
+        || y <= area.y
+        || y >= area.bottom().saturating_sub(1)
+    {
+        return;
+    }
+    super::list_hover::tint(
+        f.buffer_mut(),
+        Rect {
+            x: area.x + 1,
+            y,
+            width: area.width.saturating_sub(2),
+            height: 1,
+        },
+    );
 }
 
 /// The border, `─ title ─` on the left of the top edge, the hints that fit on the right of the bottom edge.
@@ -156,8 +191,8 @@ fn title(app: &App, item: Item) -> Vec<Span<'static>> {
     let bold = theme::text(theme::foreground()).add_modifier(Modifier::BOLD);
     let muted = theme::muted_style();
     let (head, detail) = match item {
-        // The loop manager has its own box, the tasks window its own title.
-        Item::Loops | Item::Tasks => return Vec::new(),
+        // The loop manager has its own box, the tasks and workflows windows their own title.
+        Item::Loops | Item::Tasks | Item::Workflows => return Vec::new(),
         Item::Agents => match app.subagents.viewed_child() {
             Some(child) => (
                 format!("Viewing {}", crate::subagents::display_name(&child.name)),
@@ -205,7 +240,7 @@ fn hints(app: &App, item: Item, scrolls: bool) -> Vec<Hint> {
             Some(goal) => goal_panel::detail_hints(goal),
             None => vec![hints::CLOSE],
         },
-        Item::Loops | Item::Plan | Item::Tasks => vec![hints::CLOSE],
+        Item::Loops | Item::Plan | Item::Tasks | Item::Workflows => vec![hints::CLOSE],
     };
     if scrolls {
         hints.insert(0, (key::NAV, action::SCROLL));

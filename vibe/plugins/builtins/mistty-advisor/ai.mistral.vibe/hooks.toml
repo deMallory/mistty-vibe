@@ -1,0 +1,15 @@
+# One script at two points of the turn: score the tool output (post_tool) and
+# the user prompt (pre_agent) on the side. The hook spawns a detached scorer
+# and returns at once; it never blocks a turn and never denies.
+
+[[hooks]]
+name = "advisor-post-tool"
+type = "post_tool"
+command = "python3 \"${PLUGIN_ROOT}/hooks/advisor.py\""
+timeout = 5
+
+[[hooks]]
+name = "advisor-pre-agent"
+type = "pre_agent"
+command = "python3 \"${PLUGIN_ROOT}/hooks/advisor.py\""
+timeout = 5

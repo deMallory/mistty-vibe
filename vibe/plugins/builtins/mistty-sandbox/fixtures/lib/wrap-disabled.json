@@ -1,0 +1,20 @@
+{
+  "call": "wrap_command",
+  "args": {
+    "command": "echo hi",
+    "cwd": "/repo",
+    "policy": {
+      "enabled": false,
+      "network": "deny",
+      "writable": []
+    },
+    "platform": "darwin"
+  },
+  "expect": {
+    "result": {
+      "command": "echo hi",
+      "notice": null,
+      "sandboxed": false
+    }
+  }
+}

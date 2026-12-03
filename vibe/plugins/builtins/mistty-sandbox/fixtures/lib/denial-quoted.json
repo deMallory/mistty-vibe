@@ -1,0 +1,13 @@
+{
+  "call": "denial",
+  "args": {
+    "text": "cp: cannot open '/etc/x': Permission denied"
+  },
+  "expect": {
+    "result": {
+      "message": "sandbox denied write to /etc/x",
+      "path": "/etc/x",
+      "host": null
+    }
+  }
+}

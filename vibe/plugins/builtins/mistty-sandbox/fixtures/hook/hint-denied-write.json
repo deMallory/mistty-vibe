@@ -1,0 +1,23 @@
+{
+  "hook": "hint",
+  "event": {
+    "cwd": "/repo",
+    "tool_name": "file_system.bash",
+    "tool_input": {
+      "command": "/usr/bin/sandbox-exec -f p.sb /bin/bash -c 'touch /etc/x'"
+    },
+    "tool_output": {
+      "returncode": 1,
+      "stdout": "",
+      "stderr": "touch: /etc/x: Operation not permitted"
+    }
+  },
+  "expect": {
+    "exit_code": 0,
+    "reply": {
+      "hook_specific_output": {
+        "additional_context": "sandbox denied write to /etc/x. The user can add the folder to writable_paths in /vibe-home/mistty-hub/sandbox/config.toml. Ask them; do not retry the command another way."
+      }
+    }
+  }
+}

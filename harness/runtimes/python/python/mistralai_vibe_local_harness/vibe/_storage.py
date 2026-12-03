@@ -2248,6 +2248,9 @@ class CallbackResolvedPayloadV1(_StoredModel):
     callback_id: str
     state: Literal["resolved", "failed"]
     result: JsonValue
+    # Who answered: "user", "harness", "unclaimed", or a peer session id.
+    # Always written; None only on records persisted before this field existed.
+    answered_by: str | None = None
 
 
 class ReceiptSucceededPayloadV1(_StoredModel):
@@ -4929,7 +4932,12 @@ class UnifiedSessionStore:  # noqa: PLR0904 - cohesive session store surface
         return record
 
     def resolve_callback(
-        self, callback_id: str, result: JsonValue, *, failed: bool = False
+        self,
+        callback_id: str,
+        result: JsonValue,
+        *,
+        failed: bool = False,
+        answered_by: str,
     ) -> CallbackResolvedRecordV1 | None:
         """Journal a callback result, or nothing when no registration is pending.
 
@@ -4937,11 +4945,16 @@ class UnifiedSessionStore:  # noqa: PLR0904 - cohesive session store surface
         as an interrupt closing a callback whose answer already landed, is
         dropped rather than journalled, because a reader that enforces one
         result per registration could then never load the store again.
+
+        ``answered_by`` names who settled the callback: "user" for the owning
+        client's answer, "harness" for a local close, "unclaimed" for any other
+        connection, or a peer session id for a granted peer answer.
         """
         payload = CallbackResolvedPayloadV1(
             callback_id=callback_id,
             state="failed" if failed else "resolved",
             result=result,
+            answered_by=answered_by,
         )
         with self._publication_lock, self._journal_capacity_lock:
             callback = next(

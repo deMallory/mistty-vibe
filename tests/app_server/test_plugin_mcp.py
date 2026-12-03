@@ -169,6 +169,14 @@ class _FakeRoot:
     async def read_mcp(self) -> SessionMCPState:
         return self._state
 
+    async def call_mcp_server_tool(
+        self, *, server_name: str, remote_name: str, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
+        # SessionMCPControl is runtime_checkable: without this method the
+        # isinstance checks in mcp_catalog reject this root as a backend with
+        # no catalog control.
+        return {}
+
     async def reconfigure_mcp(
         self, configuration: ResolvedMCPCatalog, *, force_remote_discovery: bool
     ) -> SessionMCPState:

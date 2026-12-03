@@ -175,6 +175,7 @@ fn provided_tool_name_collisions_reject_session_creation() {
 /// *Assert*: Session creation rejects the first kind with an error naming the tool and its schema,
 /// and accepts the second kind.
 ///
+#[cfg(feature = "upstream-fixtures")]
 #[test]
 fn input_schema_whose_type_is_not_object_rejects_session_creation() {
     // Prepare

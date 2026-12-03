@@ -1,0 +1,15 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mistty-checks",
+  "version": "0.1.0",
+  "description": "Sends a turn back when its final answer claims something the turn did not do, such as tests that never ran.",
+  "author": {
+    "name": "deMallory"
+  },
+  "extensions": {
+    "ai.mistral.vibe": {
+      "schemaVersion": 1,
+      "toolNamespace": "mistty_checks"
+    }
+  }
+}

@@ -31,7 +31,12 @@ fn empty_summary_falls_back_to_a_standalone_request_then_fails_without_losing_ca
     runtime.apply(
         reasoning_only_completion(&retry),
         failed(turn_id, error.clone())
-            .observe(context_compaction_failed(turn_id, &retry, error.clone()))
+            .observe(context_compaction_failed(
+                turn_id,
+                &retry,
+                error.clone(),
+                Some("empty_summary"),
+            ))
             .observe(turn_failed(turn_id, error)),
     );
 
@@ -111,7 +116,7 @@ fn summary_with_tool_calls_after_the_fallback_fails_with_its_reason() {
     runtime.apply(
         summary_with_tool_call_completion(&retry, "do not accept this either"),
         failed(turn_id, error.clone())
-            .observe(context_compaction_failed(turn_id, &retry, error.clone()))
+            .observe(context_compaction_failed(turn_id, &retry, error.clone(), None))
             .observe(turn_failed(turn_id, error)),
     );
 }
@@ -149,7 +154,7 @@ fn malformed_summary_after_the_fallback_fails_with_its_reason() {
         runtime.apply(
             text_completion(&retry, malformed),
             failed(turn_id, error.clone())
-                .observe(context_compaction_failed(turn_id, &retry, error.clone()))
+                .observe(context_compaction_failed(turn_id, &retry, error.clone(), None))
                 .observe(turn_failed(turn_id, error)),
         );
     }
@@ -293,7 +298,11 @@ fn manual_compaction_falls_back_after_invalid_summary_then_returns_idle() {
 
     runtime.apply(
         reasoning_only_completion(&retry),
-        idle().observe(manual_context_compaction_failed(&retry, error)),
+        idle().observe(manual_context_compaction_failed(
+            &retry,
+            error,
+            Some("empty_summary"),
+        )),
     );
 }
 
@@ -326,7 +335,7 @@ fn a_failed_standalone_request_fails_the_compaction() {
     runtime.apply(
         completion_failed(&fallback, "model_stream_failed", "provider failed again"),
         failed(turn_id, error.clone())
-            .observe(context_compaction_failed(turn_id, &fallback, error.clone()))
+            .observe(context_compaction_failed(turn_id, &fallback, error.clone(), None))
             .observe(turn_failed(turn_id, error)),
     );
 }

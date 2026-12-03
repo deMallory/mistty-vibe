@@ -1,0 +1,9 @@
+# Recall: the records that match the message go to the model as context.
+# Capture has no hook: the model stores a record through the memory skill.
+
+[[hooks]]
+name = "memory-recall"
+type = "pre_agent"
+match = "main"
+timeout = 10
+command = "python3 \"${PLUGIN_ROOT}/hooks/memory_recall.py\""

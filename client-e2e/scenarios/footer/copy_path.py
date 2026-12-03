@@ -8,15 +8,15 @@ from e2e.app_server.scenario import Timeline, resize, take_snapshot
 env = {"SSH_TTY": "/dev/pts/0"}
 
 _COLUMNS = 20
-_LEFT = "…/workdir ⧉"
-_RIGHT = "ctx   0%"
-screen_rows = {ROWS - 1: _LEFT.ljust(_COLUMNS - len(_RIGHT)) + _RIGHT}
+_RIGHT = "ctx        0/600k"
+screen_rows = {ROWS - 1: _RIGHT}
 
-# SGR mouse coordinates are 1-indexed; the icon is the cell after the cwd and its space.
-_ICON_COL = len(_LEFT)
-_HOVER = f"\x1b[<35;{_ICON_COL};{ROWS}M"
-# Many fonts draw the icon two cells wide, so the click lands on its right half.
-_CLICK = f"\x1b[<0;{_ICON_COL + 1};{ROWS}M\x1b[<0;{_ICON_COL + 1};{ROWS}m"
+# SGR mouse coordinates are 1-indexed. The bar's session row (ROWS - 1) paints the
+# shortened cwd `…/workdir` and its copy icon in the last column.
+_ICON_COL = _COLUMNS
+_SESSION_ROW = ROWS - 1
+_HOVER = f"\x1b[<35;{_ICON_COL};{_SESSION_ROW}M"
+_CLICK = f"\x1b[<0;{_ICON_COL};{_SESSION_ROW}M\x1b[<0;{_ICON_COL};{_SESSION_ROW}m"
 
 expected_clipboard = "/test/workdir"
 screen_contains = ("Copied",)

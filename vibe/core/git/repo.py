@@ -24,6 +24,12 @@ from vibe.core.git.errors import (
 )
 from vibe.core.git.fetch import UnsafeGitFetchError, fetch_remote
 from vibe.core.git.remote import GitHubRemoteInfo, find_github_remote, find_remote_url
+from vibe.core.git.statusline import (
+    WorkingTreeStatus,
+    parse_porcelain,
+    parse_shortstat,
+    worktree_name,
+)
 from vibe.core.trusted_folders import TrustedFoldersManager, trusted_folders_manager
 from vibe.utils.platform import (
     configure_git_python_executable,
@@ -35,6 +41,7 @@ _DEFAULT_REMOTE = "origin"
 # Generous enough that it only fires when the remote is unreachable rather than
 # slow, since the caller carries on with the stale ref either way.
 _FETCH_TIMEOUT_SECONDS = 10
+_TREE_SNAPSHOT_TIMEOUT_SECONDS = 2.0
 # Git must never stop to ask. A remote needing credentials otherwise opens a
 # helper, which on Windows is a dialog behind the app, and blocks until someone
 # notices. Failing is the right answer for a refresh the caller treats as
@@ -462,6 +469,84 @@ class GitRepo:  # noqa: PLR0904 - every git operation goes through here
         )
         return bool(status.strip()) or bool(
             options and has_indexed_submodules(self._repo)
+        )
+
+    def tree_snapshot(self) -> str:
+        """``status --porcelain=v2 --branch -z``, read through the sanitized runner.
+
+        The same guards as `has_uncommitted_changes`: the ``-c`` overrides
+        switch off fsmonitor, hooks and the repository's own filter drivers,
+        and `untrusted_status_options` keeps git out of an untrusted
+        repository's submodules. ``GIT_OPTIONAL_LOCKS=0`` keeps the read from
+        taking the index lock a commit in the user's own shell would trip on.
+        The wait is bounded with ``communicate`` rather than
+        ``kill_after_timeout``, which raises on Windows before git runs at
+        all, like `fetch_branch` does.
+        """
+        options = untrusted_status_options(
+            self._repo, self.trust_store, trust_root=self._trust_root
+        )
+        try:
+            proc = self._sanitized_git().status(
+                "--porcelain=v2",
+                "--branch",
+                "-z",
+                *options,
+                as_process=True,
+                env={"GIT_OPTIONAL_LOCKS": "0"},
+                universal_newlines=True,
+            )
+        except self._gitpy.git_command_error as e:
+            raise GitError(f"Failed to read the tree snapshot: {e}") from e
+        try:
+            out, stderr = proc.communicate(timeout=_TREE_SNAPSHOT_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired as e:
+            proc.kill()
+            proc.communicate()
+            raise GitError(
+                "Timed out reading the tree snapshot after"
+                f" {_TREE_SNAPSHOT_TIMEOUT_SECONDS}s."
+            ) from e
+        if proc.returncode != 0:
+            raise GitError(
+                f"Failed to read the tree snapshot: {(stderr or '').strip()}"
+            )
+        return out
+
+    def working_tree_status(self) -> WorkingTreeStatus:
+        """Branch, worktree, uncommitted diff size and status markers.
+
+        GIT_OPTIONAL_LOCKS=0 keeps this periodic read from taking the index
+        lock that a commit in the user's own shell would then trip on.
+        """
+        env = {"GIT_OPTIONAL_LOCKS": "0"}
+        # Same guard as has_uncommitted_changes: in an untrusted repository the
+        # status and diff calls must not recurse into submodules, whose own
+        # filter drivers the sanitized overrides never reach.
+        options = untrusted_status_options(
+            self._repo, self.trust_store, trust_root=self._trust_root
+        )
+        try:
+            porcelain = self._sanitized_git().status(
+                "--porcelain", "-z", *options, env=env
+            )
+            unstaged = self._sanitized_git().diff("--shortstat", *options, env=env)
+            staged = self._sanitized_git().diff(
+                "--cached", "--shortstat", *options, env=env
+            )
+            git_dir = self._sanitized_git().rev_parse("--git-dir", env=env)
+        except self._gitpy.git_command_error as e:
+            raise GitError(f"Failed to read the working tree status: {e}") from e
+        unstaged_ins, unstaged_del = parse_shortstat(unstaged)
+        staged_ins, staged_del = parse_shortstat(staged)
+        remote = self.github_remote()
+        return WorkingTreeStatus(
+            branch=self.branch(),
+            worktree=worktree_name(git_dir),
+            insertions=unstaged_ins + staged_ins,
+            deletions=unstaged_del + staged_del,
+            markers=parse_porcelain(porcelain),
+            github_repo=None if remote is None else f"{remote.owner}/{remote.repo}",
         )
 
     def github_remote(self) -> GitHubRemoteInfo | None:

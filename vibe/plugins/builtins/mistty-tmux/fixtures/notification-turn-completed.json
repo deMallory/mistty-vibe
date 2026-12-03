@@ -1,0 +1,10 @@
+{
+  "event": { "hook_event_name": "notification", "notification_type": "turn_completed", "session_id": "abc123" },
+  "env": { "TMUX": "/tmp/tmux-1000/default,1234,0", "TMUX_PANE": "/pane" },
+  "expect": {
+    "exit_code": 0,
+    "calls": [
+      [ "set-option", "-p", "-t", "/pane", "@mistty_state", "idle" ]
+    ]
+  }
+}

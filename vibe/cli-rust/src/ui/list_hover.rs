@@ -70,9 +70,12 @@ pub(super) fn paint_button(buffer: &mut Buffer, area: Rect) {
 }
 
 /// The list under `target` that Python draws as a Textual `OptionList`.
+/// This fork also tints the approval and question options on hover, as 2.x did.
 fn list(app: &mut App, target: MouseTarget) -> Option<&dyn OptionView> {
     match target {
-        MouseTarget::Approval | MouseTarget::Question | MouseTarget::SubagentList => None,
+        MouseTarget::Approval => Some(&app.approval.list),
+        MouseTarget::Question => Some(&app.question_app.list),
+        MouseTarget::SubagentList => None,
         MouseTarget::McpOAuth => Some(&app.mcp_oauth.list),
         MouseTarget::ConnectorAuth => Some(&app.connector_auth.list),
         _ => mouse::option_list(app, target).map(|list| &*list),

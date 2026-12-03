@@ -26,7 +26,7 @@ fn report(app: &mut App, state: ProgramState, message: &str) {
                 message
             } else {
                 match state {
-                    ProgramState::Working | ProgramState::Done => "Vibe",
+                    ProgramState::Working | ProgramState::Done => "MISTTy",
                     ProgramState::Error => "Task failed",
                     _ => "",
                 }
@@ -100,7 +100,7 @@ fn status_transitions_preserve_open_dialogs_and_their_messages() {
         ] {
             app.set_status(status);
             assert!(vibe_rs::terminal_notifier::take_program_report(&mut app).is_none());
-            assert_eq!(vibe_rs::terminal_notifier::title(&app), "? Vibe");
+            assert_eq!(vibe_rs::terminal_notifier::title(&app), "? MISTTy");
         }
         app.terminal_notifier
             .remember_completion(ProgramState::Error);

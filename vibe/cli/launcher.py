@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shlex
 import sys
+import time
 
 # Kept intentionally tiny: the `vibe` console script lands here and only execs
 # the Rust TUI, so it must not import the rest of the Python package.
@@ -57,6 +58,9 @@ def exec_rust_cli(
     if invocation:
         env[_INVOCATION_BIN_ENV] = invocation
     binary = _rust_cli_binary()
+    if _MANIFEST.exists():
+        age = max(0.0, time.time() - _mtime(binary))
+        print(f"vibe: running {binary} (built {age:.0f}s ago)", file=sys.stderr)
     selected = _app_server_env(env, app_server_cmd, bundled=binary == _BUNDLED_BIN)
     # Stale values from the parent env must not shadow the selected app-server.
     for name in _APP_SERVER_ENV_KEYS:
@@ -121,16 +125,30 @@ def _bare_name_on_path(normalized: str, path_env: str | None) -> str | None:
     return None
 
 
+def _mtime(path: Path) -> float:
+    """The file's mtime, following symlinks; -inf when the path is absent."""
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return float("-inf")
+
+
 def _rust_cli_binary() -> Path:
-    if _BUNDLED_BIN.exists():
-        return _BUNDLED_BIN
     if not _MANIFEST.exists():
+        # Wheel install: the bundled binary is the only one the wheel ships.
+        if _BUNDLED_BIN.exists():
+            return _BUNDLED_BIN
         sys.exit(
             f"Rust CLI not bundled at {_BUNDLED_BIN} and no source checkout at "
             f"{_MANIFEST}."
         )
-    if not _RELEASE_BIN.exists():
-        _build_release()
+    # Source checkout: a binary built from this tree wins over a stale bundled
+    # leftover (vibe/_bin is gitignored); a tie goes to the release build.
+    if _RELEASE_BIN.exists() and _mtime(_RELEASE_BIN) >= _mtime(_BUNDLED_BIN):
+        return _RELEASE_BIN
+    if _BUNDLED_BIN.exists():
+        return _BUNDLED_BIN
+    _build_release()
     return _RELEASE_BIN
 
 
@@ -150,10 +168,36 @@ def _app_server_env(
     return selected
 
 
+def _cargo_home() -> Path:
+    """The CARGO_HOME the fallback build uses.
+
+    The env var when set; else ~/.cargo when it exists and is writable, so a
+    user with a working cargo home does not download the registry again; else
+    <VIBE_HOME>/cargo-home (for mistty3, its own home), so the build never
+    needs a writable ~/.cargo.
+    """
+    if home := os.environ.get("CARGO_HOME"):
+        return Path(home).expanduser()
+    default = Path.home() / ".cargo"
+    if default.is_dir() and os.access(default, os.W_OK):
+        return default
+    vibe_home = os.environ.get("VIBE_HOME")
+    base = Path(vibe_home).expanduser() if vibe_home else Path.home() / ".vibe"
+    return base / "cargo-home"
+
+
 def _build_release() -> None:
     import subprocess
 
-    print("Building vibe-rs (first run, this may take a while)...", file=sys.stderr)
+    cargo_home = _cargo_home()
+    cargo_home.mkdir(parents=True, exist_ok=True)
+    print(
+        "Building vibe-rs (first run, this may take a while)...\n"
+        f"  CARGO_HOME: {cargo_home}\n"
+        f"  manifest:   {_MANIFEST}\n"
+        f"  target:     {_RELEASE_BIN.parent}",
+        file=sys.stderr,
+    )
     cmd = [
         "cargo",
         "build",
@@ -164,8 +208,9 @@ def _build_release() -> None:
         "vibe-rs",
         *shlex.split(os.environ.get("CARGO_BUILD_FLAGS", "")),
     ]
+    env = {**os.environ, "CARGO_HOME": str(cargo_home)}
     try:
-        result = subprocess.run(cmd, cwd=_PROJECT_ROOT)
+        result = subprocess.run(cmd, cwd=_PROJECT_ROOT, env=env)
     except FileNotFoundError:
         sys.exit(
             "cargo not found; install Rust (https://rustup.rs) to run vibe from a "

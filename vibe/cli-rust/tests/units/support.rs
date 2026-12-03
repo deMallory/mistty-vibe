@@ -184,15 +184,27 @@ pub fn rows(buffer: &Buffer) -> Vec<String> {
     (0..buffer.area.height).map(|y| row(buffer, y)).collect()
 }
 
-/// The bottom bar drawn alone on a one-row terminal of `width` cells.
+/// The bottom bar drawn alone on a terminal of `width` cells, tall enough for every row.
 pub fn bottom_bar(app: &mut App, width: u16) -> Buffer {
-    render(width, 1, |frame| {
+    let height = vibe_rs::ui::bottom_bar::height(app, width).max(1);
+    render(width, height, |frame| {
         vibe_rs::ui::bottom_bar::draw(app, frame, frame.area())
     })
 }
 
 pub fn bottom_bar_row(app: &mut App, width: u16) -> String {
     row(&bottom_bar(app, width), 0)
+}
+
+/// Every bar row, top to bottom.
+pub fn bottom_bar_rows(app: &mut App, width: u16) -> Vec<String> {
+    rows(&bottom_bar(app, width))
+}
+
+/// The bar's last row: the context row when no git push arrived.
+pub fn bottom_bar_last_row(app: &mut App, width: u16) -> String {
+    let buffer = bottom_bar(app, width);
+    row(&buffer, buffer.area.height - 1)
 }
 
 /// Paint the status rail alone on a `width`-cell row.

@@ -64,33 +64,8 @@ impl Banner {
         let mut lines = LinkedLines::default();
         lines.push_gap();
 
+        let info = self.info_lines(config, model);
         let meta = Style::default().fg(theme::foreground());
-        let brand = Style::default()
-            .fg(theme::ORANGE)
-            .add_modifier(Modifier::BOLD);
-        let cmd = Style::default().fg(theme::secondary());
-
-        let model = [
-            Some(model.unwrap_or(&config.active_model)),
-            self.plan_title.as_deref(),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ");
-        let info = [
-            Line::from(vec![
-                Span::styled("Mistral Vibe", brand),
-                Span::styled(format!(" v{}", config.server_version), meta),
-            ]),
-            Line::from(Span::styled(model, meta)),
-            Line::from(vec![
-                Span::styled("Type ", meta),
-                Span::styled("/help", cmd),
-                Span::styled(" for more information", meta),
-            ]),
-        ];
         let grid = self.chat.render();
         let cat = grid
             .lines()
@@ -110,6 +85,37 @@ impl Banner {
             }
         }
         lines
+    }
+
+    /// The info block: brand and version, the model line, the help line.
+    pub fn info_lines(&self, config: &StartupConfig, model: Option<&str>) -> Vec<Line<'static>> {
+        let meta = Style::default().fg(theme::foreground());
+        let brand = Style::default()
+            .fg(theme::brand_accent())
+            .add_modifier(Modifier::BOLD);
+        let cmd = Style::default().fg(theme::secondary());
+
+        let model = [
+            Some(model.unwrap_or(&config.active_model)),
+            self.plan_title.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+        vec![
+            Line::from(vec![
+                Span::styled("MISTTy", brand),
+                Span::styled(format!(" v{}", config.server_version), meta),
+            ]),
+            Line::from(Span::styled(model, meta)),
+            Line::from(vec![
+                Span::styled("Type ", meta),
+                Span::styled("/help", cmd),
+                Span::styled(" for more information", meta),
+            ]),
+        ]
     }
 }
 

@@ -1,0 +1,4 @@
+{
+  "input": "{not json",
+  "expect": { "exit_code": 0, "reply": { "hook_specific_output": { "additional_context": "<reminder>" } } }
+}

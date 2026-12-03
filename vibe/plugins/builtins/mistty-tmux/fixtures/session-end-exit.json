@@ -1,0 +1,11 @@
+{
+  "event": { "hook_event_name": "session_end", "reason": "exit", "session_id": "abc123" },
+  "env": { "TMUX": "/tmp/tmux-1000/default,1234,0", "TMUX_PANE": "/pane" },
+  "expect": {
+    "exit_code": 0,
+    "calls": [
+      [ "set-option", "-p", "-u", "-t", "/pane", "@mistty_state" ],
+      [ "set-option", "-p", "-u", "-t", "/pane", "@mistty_resume" ]
+    ]
+  }
+}

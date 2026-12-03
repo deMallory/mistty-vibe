@@ -25,6 +25,7 @@ pub enum Item {
     Loops,
     Agents,
     Tasks,
+    Workflows,
     Prs,
     Goal,
     Plan,
@@ -39,6 +40,7 @@ impl Item {
             Item::Goal => 'g',
             Item::Plan => 't',
             Item::Tasks => 'b',
+            Item::Workflows => 'w',
             Item::Prs => 'p',
         }
     }
@@ -138,6 +140,7 @@ pub fn items(app: &App) -> Vec<Item> {
         (!app.session.loops.is_empty(), Item::Loops),
         (agents, Item::Agents),
         (!app.session.background_tasks.is_empty(), Item::Tasks),
+        (!app.workflows.runs.is_empty(), Item::Workflows),
         (
             app.artifacts_modal.enabled && !app.session.artifacts.is_empty(),
             Item::Prs,
@@ -195,6 +198,7 @@ pub fn open(app: &mut App, client: &Arc<Client>, item: Item) {
     }
     app.rail.window = None;
     app.tasks_panel.close_output();
+    app.workflows.overlay = false;
     if item != Item::Loops {
         crate::loops::close(app);
     }
@@ -207,6 +211,10 @@ pub fn open(app: &mut App, client: &Arc<Client>, item: Item) {
         }
         Item::Tasks => {
             app.tasks_panel.list.reset();
+            app.rail.window = Some(item);
+        }
+        Item::Workflows => {
+            app.workflows.list.reset();
             app.rail.window = Some(item);
         }
         Item::Prs => crate::artifacts_modal::open(app, client),

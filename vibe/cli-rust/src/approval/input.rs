@@ -4,13 +4,21 @@ use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, MouseEvent};
 
+use super::ApprovalOption;
 use crate::app::App;
 use crate::question_app::input_grace_period;
 use crate::selection::RegionId;
-use crate::server::{ApprovalDecisionType, Client};
+use crate::server::Client;
 
-const OPTION_COUNT: usize = 4;
 const MOUSE_SCROLL_STEP: usize = 2;
+
+fn option_count(app: &App) -> usize {
+    app.approval
+        .active
+        .as_ref()
+        .map(|callback| super::options_for(&callback.detail).len())
+        .unwrap_or(0)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyAction {
@@ -23,7 +31,7 @@ pub enum KeyAction {
 }
 
 pub fn handle_key(app: &mut App, client: &Arc<Client>, key: KeyEvent) {
-    match key_action(&key) {
+    match key_action(&key, option_count(app)) {
         Some(KeyAction::NavigateUp) => navigate(app, false),
         Some(KeyAction::NavigateDown) => navigate(app, true),
         Some(KeyAction::ScrollUp) => scroll_detail(app, false, app.approval.detail_viewport.max(1)),
@@ -36,8 +44,8 @@ pub fn handle_key(app: &mut App, client: &Arc<Client>, key: KeyEvent) {
     }
 }
 
-pub fn key_action(key: &KeyEvent) -> Option<KeyAction> {
-    if !key.modifiers.is_empty() {
+pub fn key_action(key: &KeyEvent, option_count: usize) -> Option<KeyAction> {
+    if !key.modifiers.is_empty() || option_count == 0 {
         return None;
     }
     match key.code {
@@ -47,8 +55,8 @@ pub fn key_action(key: &KeyEvent) -> Option<KeyAction> {
         KeyCode::PageDown => Some(KeyAction::ScrollDown),
         KeyCode::Enter => Some(KeyAction::Submit),
         KeyCode::Char('y') => Some(KeyAction::Choose(0)),
-        KeyCode::Char('n') | KeyCode::Esc => Some(KeyAction::Choose(OPTION_COUNT - 1)),
-        _ => crate::list_nav::digit(key, OPTION_COUNT).map(KeyAction::Choose),
+        KeyCode::Char('n') | KeyCode::Esc => Some(KeyAction::Choose(option_count - 1)),
+        _ => crate::list_nav::digit(key, option_count).map(KeyAction::Choose),
     }
 }
 
@@ -77,7 +85,8 @@ fn scroll_detail(app: &mut App, down: bool, amount: usize) {
 }
 
 fn navigate(app: &mut App, down: bool) {
-    app.approval.list.step(down, OPTION_COUNT, true, |_| true);
+    let count = option_count(app);
+    app.approval.list.step(down, count, true, |_| true);
 }
 
 fn choose(app: &mut App, client: &Arc<Client>, option: usize) {
@@ -89,16 +98,17 @@ fn choose(app: &mut App, client: &Arc<Client>, option: usize) {
     {
         return;
     }
-    let decision = match option {
-        0 => ApprovalDecisionType::Approve,
-        1 => ApprovalDecisionType::ApproveForSession,
-        2 => ApprovalDecisionType::ApprovePermanently,
-        3 => ApprovalDecisionType::Deny,
-        _ => return,
+    let choice = app
+        .approval
+        .active
+        .as_ref()
+        .and_then(|callback| super::options_for(&callback.detail).get(option).copied());
+    let Some(choice) = choice else {
+        return;
     };
-    super::respond(app, client, decision);
+    super::respond(app, client, choice);
     // Every deny is a rejection, whichever key sent it.
-    if app.approval.responding && matches!(decision, ApprovalDecisionType::Deny) {
+    if app.approval.responding && matches!(choice, ApprovalOption::Deny) {
         crate::telemetry::user_cancelled_action(app, "reject_approval");
     }
 }

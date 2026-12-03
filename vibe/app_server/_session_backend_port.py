@@ -42,6 +42,8 @@ from vibe.app_server.protocol import (
     ContextInjectParams,
     ContextInjectResponse,
     EmptyResponse,
+    InputResourcesReadParams,
+    InputResourcesReadResponse,
     ModelConfigWriteParams,
     ProtocolErrorCode,
     RuntimeMutationResponse,
@@ -105,6 +107,12 @@ from vibe.app_server.protocol import (
     TurnStartResponse,
     TurnSteerParams,
     TurnSteerResponse,
+    TurnTalkMessageParams,
+    TurnTalkMessageResponse,
+    TurnTalkOpenParams,
+    TurnTalkOpenResponse,
+    TurnTalkResumeParams,
+    TurnTalkResumeResponse,
 )
 from vibe.core.trusted_folders import TrustedFoldersManager
 
@@ -344,6 +352,10 @@ class SessionMCPState:
 class SessionMCPControl(Protocol):
     async def read_mcp(self) -> SessionMCPState: ...
 
+    async def call_mcp_server_tool(
+        self, *, server_name: str, remote_name: str, arguments: dict[str, JsonValue]
+    ) -> dict[str, JsonValue]: ...
+
     async def reconfigure_mcp(
         self, configuration: ResolvedMCPCatalog, *, force_remote_discovery: bool
     ) -> SessionMCPState: ...
@@ -462,7 +474,7 @@ class SessionBackendResult[ResponseT: ProtocolModel]:
     runtime_updated: bool = False
 
 
-class SessionBackend(Protocol):
+class SessionBackend(Protocol):  # noqa: PLR0904 - mirrors what the adapter calls today
     @property
     def session_id(self) -> str: ...
 
@@ -542,12 +554,28 @@ class SessionBackend(Protocol):
         self, params: TurnInterruptParams
     ) -> SessionBackendResult[TurnInterruptResponse]: ...
 
+    async def talk_open(
+        self, params: TurnTalkOpenParams
+    ) -> SessionBackendResult[TurnTalkOpenResponse]: ...
+
+    async def talk_message(
+        self, params: TurnTalkMessageParams
+    ) -> SessionBackendResult[TurnTalkMessageResponse]: ...
+
+    async def talk_resume(
+        self, params: TurnTalkResumeParams
+    ) -> SessionBackendResult[TurnTalkResumeResponse]: ...
+
     async def inject_context(
         self, params: ContextInjectParams
     ) -> SessionBackendResult[ContextInjectResponse]: ...
 
     async def respond_to_callback(
-        self, params: CallbackResultParams
+        self,
+        params: CallbackResultParams,
+        *,
+        peer_author_session_id: str | None = None,
+        answered_by: str | None = None,
     ) -> SessionBackendResult[CallbackResultResponse]: ...
 
     async def compact(
@@ -643,7 +671,12 @@ class SessionBackendOpenCallbacks(Protocol):
     async def read_open_callbacks(self) -> list[PublicCallbackEntry]: ...
 
     async def reject_callback_delivery(
-        self, session_id: str, callback_id: str, error: CallbackResultError
+        self,
+        session_id: str,
+        callback_id: str,
+        error: CallbackResultError,
+        *,
+        answered_by: str | None = None,
     ) -> None: ...
 
 
@@ -857,6 +890,19 @@ class SessionBackendHostHistoryList(Protocol):
     async def list_history(
         self, params: SessionHistoryListParams
     ) -> SessionHistoryListResponse: ...
+
+
+@runtime_checkable
+class SessionBackendHostInputResources(Protocol):
+    """Optional selected-backend ownership of the typed ``@`` completion lists.
+
+    The sessions half is the merged listing ``session/list`` serves, so the
+    host answers ``input/resources/read`` the way it lists sessions.
+    """
+
+    async def read_input_resources(
+        self, params: InputResourcesReadParams
+    ) -> InputResourcesReadResponse: ...
 
 
 @runtime_checkable

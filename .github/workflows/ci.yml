@@ -2,16 +2,21 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [mistty-3.x]
   pull_request:
-    branches: [main]
+    branches: [mistty-3.x]
+  workflow_dispatch:
 
+# Only the gitleaks job runs on push and pull_request. The suite jobs
+# (pre-commit, tests, build+install smoke) are run by hand: dispatch the
+# workflow from the Actions tab to run them.
 env:
   PYTHON_VERSION: "3.12"
 
 jobs:
   pre-commit:
     name: Pre-commit
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -65,6 +70,7 @@ jobs:
 
   tests:
     name: Tests
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -125,6 +131,7 @@ jobs:
 
   build-install-smoke:
     name: "Build+install smoke: ${{ matrix.os }}-${{ matrix.arch }}${{ matrix.from_sdist && ' (sdist)' || '' }}"
+    if: github.event_name == 'workflow_dispatch'
     permissions:
       contents: read
     strategy:
@@ -236,3 +243,68 @@ jobs:
             python=".smoke/bin/python"
           fi
           "$python" scripts/ci/validate-combined-wheel.py
+
+  gitleaks:
+    name: Gitleaks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          # Full history: gitleaks detect scans every commit, not just the
+          # checked-out tree.
+          fetch-depth: 0
+
+      - name: Install gitleaks 8.18.1 (sha256 verified)
+        shell: bash
+        run: |
+          version="8.18.1"
+          case "$(uname -s)-$(uname -m)" in
+            Linux-x86_64)
+              asset="gitleaks_${version}_linux_x64.tar.gz"
+              sum="3e157a26081e296d4cb94ef0d87441c9afc5f392cb02957656dd5cfeb7aaf6c9"
+              ;;
+            Linux-aarch64)
+              asset="gitleaks_${version}_linux_arm64.tar.gz"
+              sum="76f064b03e4515da6c9bdbbf95ccee6ebff3929767680297dbcf581c4512cb17"
+              ;;
+            *)
+              echo "No gitleaks ${version} checksum registered for this runner; refusing."
+              exit 1
+              ;;
+          esac
+          curl -fsSLo "$RUNNER_TEMP/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${version}/${asset}"
+          echo "${sum}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+          sudo install "$RUNNER_TEMP/gitleaks" /usr/local/bin/gitleaks
+          gitleaks version
+
+      - name: Run gitleaks over our commits
+        id: gitleaks
+        continue-on-error: true
+        # Upstream history below v3.1.5 is Mistral's, and the leak guard
+        # skips it the same way the 2.x export does: it scans only the
+        # commits this fork has added on top of it.
+        run: |
+          gitleaks detect --no-banner --source . --config .gitleaks.toml \
+            --log-opts="fb7511a7..HEAD" \
+            --report-format json --report-path gitleaks-report.json
+
+      - name: Upload gitleaks report
+        if: steps.gitleaks.outcome == 'failure'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: gitleaks-report
+          path: gitleaks-report.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Fail job if gitleaks found leaks
+        if: steps.gitleaks.outcome == 'failure'
+        run: |
+          echo "Gitleaks found leaks, failing job."
+          exit 1

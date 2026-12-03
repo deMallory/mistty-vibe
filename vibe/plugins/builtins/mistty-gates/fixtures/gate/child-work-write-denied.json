@@ -1,0 +1,21 @@
+{
+  "state": "work",
+  "event": {
+    "session_id": "s1",
+    "cwd": "/repo",
+    "parent_session_id": "p1",
+    "hook_event_name": "pre_tool",
+    "tool_name": "file_system.write_file",
+    "tool_input": {
+      "file_path": "src/app.py",
+      "content": "x"
+    }
+  },
+  "expect": {
+    "exit_code": 0,
+    "reply": {
+      "decision": "deny",
+      "reason": "Refused: work mode allows no edit until the user approves the plan. Write the plan to plan.md, then the user runs `mistty-gov approve`. The user runs it in their own terminal: ask them, then retry. Never run it yourself."
+    }
+  }
+}

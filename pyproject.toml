@@ -173,8 +173,12 @@ features = ["extension-module"]
 
 [project.scripts]
 vibe = "vibe.cli.launcher:main"
+mistty3 = "vibe.cli.mistty3_launcher:main"
 vibe-acp = "vibe.acp.entrypoint:main"
 vibe-app-server = "vibe.app_server.stdio:main"
+mistty-gov = "vibe.cli.plugin_clis:mistty_gov"
+mistty-decisions = "vibe.cli.plugin_clis:mistty_decisions"
+mistty-memory = "vibe.cli.plugin_clis:mistty_memory"
 
 [tool.uv]
 constraint-dependencies = [
@@ -258,12 +262,19 @@ enableExperimentalFeatures = true
 reportMissingTypeStubs = false
 reportPrivateImportUsage = false
 
+# The vendored starlark 0.6.0 ships its own typing story; it is never
+# type-checked or edited in this fork.
+exclude = ["vibe/plugins/builtins/mistty-workflows/lib/starlark"]
+
 include = ["build_backend/**/*.py", "vibe/**/*.py", "tests/**/*.py", "pyinstaller/unified_runtime.py"]
 venvPath = "."
 venv = ".venv"
 
 [tool.ruff]
 include = ["build_backend/**/*.py", "vibe/**/*.py", "tests/**/*.py", "pyinstaller/unified_runtime.py"]
+# The workflows plugin vendors starlark 0.6.0 verbatim; the lint and format
+# sweeps never touch it.
+extend-exclude = ["vibe/plugins/builtins/mistty-workflows/lib/starlark"]
 line-length = 88
 target-version = "py312"
 preview = true
@@ -293,6 +304,10 @@ ignore = ["D203", "D205", "D213", "ANN401", "PLR6301"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["ANN", "PLR"]
+# Bundled plugins are vendored from the hub repo; their noqa comments
+# (codes this config does not enable, e.g. E402, BLE001) stay verbatim so a
+# later hub change is merged by hand, never stripped by the lint sweep.
+"vibe/plugins/builtins/**" = ["RUF100"]
 
 
 [tool.ruff.lint.flake8-tidy-imports]

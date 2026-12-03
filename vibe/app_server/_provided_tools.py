@@ -177,6 +177,7 @@ from vibe.core.tools.builtins.todo import (
     TodoConfig,
     TodoItem,
     TodoResult,
+    TodoStatus,
     read_todos,
     write_todos,
 )
@@ -495,6 +496,49 @@ class VibeProvidedTools:
         # in-place rewind keeps the session alive, and a list that outlived the
         # truncated history would let `todo read` return the discarded entries.
         self._todos: dict[str, list[TodoItem]] = {}
+
+    def mirror_workflow_run(
+        self, session_id: str, run_id: str, phases: list[str], phase_states: list[str]
+    ) -> None:
+        """Make the session's todo list the live run's phase design.
+
+        Only a run that declares phases mirrors: a phaseless run never wipes
+        the agent's own list. In place, so the live executor closure and every
+        ``todo read`` see the new items without a rebuild.
+        """
+        if not phases:
+            return
+        status_by_state = {
+            "done": TodoStatus.COMPLETED,
+            "active": TodoStatus.IN_PROGRESS,
+        }
+        items = [
+            TodoItem(
+                id=f"{run_id}:{index}",
+                content=title,
+                status=status_by_state.get(state, TodoStatus.PENDING),
+            )
+            for index, (title, state) in enumerate(
+                zip(phases, phase_states, strict=True)
+            )
+        ]
+        self._todos.setdefault(session_id, [])[:] = items
+
+    def settle_workflow_run(self, session_id: str, run_id: str, status: str) -> None:
+        """Close a settled run's own mirrored items.
+
+        A completed run completes its own items. A run that ended without
+        completing cancels its own open items, so no phase reads as still
+        running after the run died; items already completed stay completed.
+        """
+        prefix = f"{run_id}:"
+        for item in self._todos.get(session_id, []):
+            if not item.id.startswith(prefix):
+                continue
+            if status == "completed":
+                item.status = TodoStatus.COMPLETED
+            elif item.status in {TodoStatus.IN_PROGRESS, TodoStatus.PENDING}:
+                item.status = TodoStatus.CANCELLED
 
     def runner_factory(  # noqa: PLR0913 - one optional hook per tool family, all keyword-only
         self,

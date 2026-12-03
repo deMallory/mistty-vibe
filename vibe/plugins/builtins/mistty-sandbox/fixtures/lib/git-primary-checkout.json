@@ -1,0 +1,13 @@
+{
+  "call": "git_linked_worktree_paths",
+  "args": {
+    "cwd": "/repo/primary"
+  },
+  "expect": {
+    "result": []
+  },
+  "bin": [
+    "git"
+  ],
+  "git_repo": "linked"
+}

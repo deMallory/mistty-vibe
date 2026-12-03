@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import (
     AbstractAsyncContextManager,
@@ -11,6 +12,7 @@ from contextlib import (
 from dataclasses import dataclass, field
 from enum import StrEnum, auto
 import functools
+import hmac
 import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -20,6 +22,7 @@ from pydantic import JsonValue, TypeAdapter, ValidationError
 from mistralai_vibe_local_harness.vibe import store_read_caller
 from vibe import __version__
 from vibe.app_server._account import AccountGateway
+from vibe.app_server._callback_wait import CallbackWaits
 from vibe.app_server._client_provided_tools import (
     ClientToolCall,
     ClientToolError,
@@ -40,8 +43,12 @@ from vibe.app_server._credential_selection import (
     ConnectionCredentialSelection,
     select_platform_credentials,
 )
+from vibe.app_server._decisions_feed import DecisionsFeed
 from vibe.app_server._dispatch import DispatchResult, RequestFailure, method_not_found
 from vibe.app_server._execution import cancel_tasks, raise_if_cancelled
+from vibe.app_server._gates_write import GateWriteError, approve as approve_gate
+from vibe.app_server._git_status import GitStatusWatcher
+from vibe.app_server._governance_feed import GovernanceFeed, GovernanceReports
 from vibe.app_server._host import HostRequestHandler
 from vibe.app_server._identity import IdentityGateway
 from vibe.app_server._idle_release import (
@@ -71,6 +78,7 @@ from vibe.app_server._left_turns_claim import LeftTurnsClaim
 from vibe.app_server._local_projects import LocalProjectStore
 from vibe.app_server._local_projects_controller import LOCAL_PROJECT_METHODS
 from vibe.app_server._model import ProtocolModel, validate_wire
+from vibe.app_server._open_asks import OpenAskFeed, open_ask_clearers
 from vibe.app_server._open_sessions import OpenSessions
 from vibe.app_server._parked_sessions import (
     attach_parked,
@@ -111,6 +119,7 @@ from vibe.app_server._session_backend_port import (
     SessionBackendHostConfigRead,
     SessionBackendHostDelete,
     SessionBackendHostHistoryList,
+    SessionBackendHostInputResources,
     SessionBackendHostLeaseWatch,
     SessionBackendHostMove,
     SessionBackendHostPin,
@@ -136,7 +145,11 @@ from vibe.app_server._session_lease_subscription import SessionLeaseSubscription
 from vibe.app_server._session_link import SessionLink
 from vibe.app_server._session_message import waiting_text
 from vibe.app_server._session_peer_routing import ChannelPeerRouting
-from vibe.app_server._session_peers import SessionPeerError
+from vibe.app_server._session_peers import (
+    PeerGrantStore,
+    SessionPeerError,
+    peer_answer_author,
+)
 from vibe.app_server._session_spawn import SessionSpawnError
 from vibe.app_server._session_states import (
     FollowedBackend,
@@ -144,7 +157,9 @@ from vibe.app_server._session_states import (
     followed_state,
 )
 from vibe.app_server._setup_oidc import SetupOidcHandler
+from vibe.app_server._status_question import QUESTION, QueuedQuestion, StatusQuestion
 from vibe.app_server._storage_usage import StorageUsageService, touch_stale_marker
+from vibe.app_server._suggestions import HISTORY_WINDOW, SuggestionsFeed
 from vibe.app_server._turns_in_flight import (
     ProcessView,
     held_roots,
@@ -155,9 +170,16 @@ from vibe.app_server._turns_in_flight import (
     read_process,
 )
 from vibe.app_server._turns_in_flight_peers import TurnsInFlightPeers
+from vibe.app_server._uncommitted_turn import (
+    OBSERVED_METHODS,
+    UncommittedTurnFlag,
+    UncommittedTurns,
+)
+from vibe.app_server._session_data_store import read_session_metadata
 from vibe.app_server._unified_scheduled_loops import (
     load_stored_loops,
     stored_loops_path,
+    unified_session_dir,
 )
 from vibe.app_server._vibe_bot import (
     VIBE_BOT_ANSWER_LOCAL_METHOD,
@@ -195,13 +217,20 @@ from vibe.app_server._worktree_deletion import (
     DeletedSessionsWorktrees,
     remove_deleted_sessions_worktrees,
 )
+from vibe.app_server._workflows import WorkflowsFeedService, feed_service
 from vibe.app_server.connector_catalog import ConnectorCatalogService
 from vibe.app_server.events import (
     CallbackRequested,
     ConnectorAuthorizationRequiredEvent,
     MCPAuthorizationRequiredEvent,
 )
-from vibe.app_server.models import OpenCallbackState, PublicCallbackEntry
+from vibe.app_server.models import (
+    OpenCallbackState,
+    PublicCallbackEntry,
+    PublicHistoryEntry,
+    SessionTextContentBlock,
+    TurnUserInputEntry,
+)
 from vibe.app_server.protocol import (
     SERVER_METHODS,
     SESSION_SPAWN_METHOD,
@@ -225,16 +254,22 @@ from vibe.app_server.protocol import (
     ConfigSubscribeParams,
     ConfigWriteParams,
     ContextInjectParams,
+    DecisionsWatchParams,
     EmptyResponse,
     EventBatch,
     EventNotificationParams,
     EventsReadParams,
+    GitStatusWatchParams,
+    GovernanceApproveParams,
+    GovernanceStatusWatchParams,
     ImportDiscoveryParams,
     ImportJobReadParams,
     ImportJobStartParams,
     ImportJobUpdatedParams,
     InitializeParams,
     InitializeResponse,
+    InputResourcesReadParams,
+    InputSuggestionsWatchParams,
     InvalidParamsData,
     InvalidParamsIssue,
     JsonRpcErrorResponse,
@@ -250,6 +285,8 @@ from vibe.app_server.protocol import (
     MCPAuthUrlParams,
     ModelConfigWriteParams,
     Notification,
+    OpenAskReadParams,
+    OpenAskWatchParams,
     PageRequest,
     PeerDelivery,
     PendingCallbackAnswerParams,
@@ -346,6 +383,9 @@ from vibe.app_server.protocol import (
     TurnStartParams,
     TurnStartResponse,
     TurnSteerParams,
+    TurnTalkMessageParams,
+    TurnTalkOpenParams,
+    TurnTalkResumeParams,
     UnansweredProcess,
     format_invalid_params_issues,
     validate_callback_acknowledgement,
@@ -408,6 +448,8 @@ _SESSION_ATTACHMENT_CANDIDATES = frozenset({
 # turn announces itself, and announcing it twice would reset what the client
 # tracks for it.
 _RUNNING_TURN_ANNOUNCEMENT_METHODS = frozenset({"session/resume", "session/continue"})
+# The owning client's key in its connection's open-ask feed.
+_OWNER_ASKS = object()
 
 # How long open callbacks wait for that announcement to reach the client before
 # they are sent anyway: a stuck event stream must not hide a question.
@@ -452,6 +494,9 @@ _SESSION_BACKEND_METHODS = frozenset({
     "turn/retry",
     "turn/start",
     "turn/steer",
+    "turn/talk/message",
+    "turn/talk/open",
+    "turn/talk/resume",
 })
 
 
@@ -520,6 +565,17 @@ class AppServer:  # noqa: PLR0904 - serves every session request a client and it
     # session can still ask about its account's lenders.
     _lending: AccountPlatformCredentialProvider | None = None
     _client_instance: str | None = None
+    # This connection's peer handshake claim, from ``initialize``; the author
+    # a peer answer names, never a field on a request.
+    _peer_author_session_id: str | None = None
+    # Whether this connection presented the per-launch secret at initialize
+    # and only such a connection may answer as "user" or approve gates.
+    _launch_owner: bool = False
+    # This connection's workflows/runs/updated, from its first watch.
+    _stop_workflow_updates: Callable[[], None] | None = None
+    # Created on the first workflow dispatch; class-level default keeps
+    # __init__ under the statement budget.
+    _workflows_service: WorkflowsFeedService | None = None
 
     def __init__(  # noqa: PLR0913, PLR0915 - one collaborator per concern, all keyword-only
         self,
@@ -539,6 +595,8 @@ class AppServer:  # noqa: PLR0904 - serves every session request a client and it
         storage_usage: StorageUsageService | None = None,
         startup_timing: StartupTiming | None = None,
         config_changes: ConfigChanges | None = None,
+        governance_reports: GovernanceReports | None = None,
+        uncommitted_turns: UncommittedTurns | None = None,
         vibe_bot_sessions: VibeBotLocalSessions | None = None,
         session_hosts: SessionHosts,
         configure_agent_plugins: Callable[
@@ -554,17 +612,25 @@ class AppServer:  # noqa: PLR0904 - serves every session request a client and it
         left_turn_session: str | None = None,
         turns_in_flight_peers: TurnsInFlightPeers | None = None,
         session_states: SessionStatesWatch | None = None,
+        launch_secret: bytes | None = None,
     ) -> None:
         self._root: SessionBackend | None = None
         self._session_states = session_states
         # The connection's ``sessionStates`` changes, until it ends.
         self._stop_session_states: Callable[[], None] | None = None
+        # The per-launch secret read from fd 3 at boot; memory only, never
+        # logged, never in env or argv.
+        self._launch_secret = launch_secret
         self._setup_oidc = SetupOidcHandler(
             lambda client: self._host_handler.setup_telemetry(client),
             on_auth_mechanism_selected=self._select_connection_auth_mechanism,
             on_credentials_changed=self._on_cli_oidc_credentials_changed,
         )
         self._transport: JsonRpcTransport | None = transport
+        # Which transport this connection came in on. Only "stdio" is the
+        # spawner-owned pipe (the vibe-rs child), so only it may answer as
+        # "user"; anything else records "unclaimed".
+        self._transport_kind = transport_kind
         self._initialization = InitializationState.UNINITIALIZED
         self._client_info: ClientInfo | None = None
         self._client_capabilities = ClientCapabilities()
@@ -588,6 +654,47 @@ class AppServer:  # noqa: PLR0904 - serves every session request a client and it
         self._crash_reporting_task: asyncio.Task[None] | None = None
         self._crash_reporting_tasks: set[asyncio.Task[None]] = set()
         self._leases = SessionLeaseSubscription(self._send_notification)
+        # this connection's governance status watch, until it ends.
+        self._governance = GovernanceFeed(
+            self._send_notification, governance_reports or GovernanceReports()
+        )
+        # asks the watched session one status question when
+        # a turn ends uncommitted, and notices callbacks waiting ten minutes.
+        self._status_question = StatusQuestion(
+            self._ask_status_question, self._drop_status_question
+        )
+        self._callback_waits = CallbackWaits(
+            self._send_notification, open_ids=self._open_callback_ids
+        )
+        # watches the attached session's turns for the uncommitted
+        # flag, published into the process-wide store the rows read.
+        self._uncommitted = UncommittedTurnFlag(
+            uncommitted_turns or UncommittedTurns(),
+            on_flag=self._status_question.on_flag,
+        )
+        # this connection's git status watch, until it ends.
+        self._git_status = GitStatusWatcher(self._send_notification)
+        # the open-ask feed this connection watches, until it ends.
+        self._peer_grants = PeerGrantStore()
+        self._open_asks = OpenAskFeed(
+            callbacks=self._read_open_callbacks_for_feed,
+            root_id=lambda: None if self._root is None else self._root.session_id,
+            title=self._session_title,
+            clearers=lambda _root, callbacks: open_ask_clearers(
+                self._peer_grants, callbacks
+            ),
+        )
+        self._open_ask_watch_task: asyncio.Task[None] | None = None
+        # the decision log watch, until the connection ends.
+        self._decisions = DecisionsFeed(self._send_notification)
+        self._decisions_watch_task: asyncio.Task[None] | None = None
+        # the next-step suggestion watch, until the connection ends.
+        self._suggestions = SuggestionsFeed(
+            self._send_notification,
+            read_history=self._read_history_for_suggestions,
+            project=self._session_project,
+        )
+        self._suggestions_watch_task: asyncio.Task[None] | None = None
         # The connection's artifacts/subscribe, until it ends.
         self._unsubscribe_artifacts: Callable[[], None] | None = None
         # The connection's config/subscribe, until it ends.
@@ -808,6 +915,11 @@ class AppServer:  # noqa: PLR0904 - serves every session request a client and it
                 owner,
             )
         self._configure_crash_reporting(backend)
+        # a watch already running follows the newly attached session.
+        project = await self._session_project(backend.session_id)
+        self._git_status.retarget(
+            backend.session_id, str(project) if project is not None else None
+        )
         # The client treats a turn as running only after `turn/started`. Queue
         # that announcement before the forwarder, so recovered history updates
         # and token deltas cannot reach the client first and be discarded.
@@ -867,6 +979,12 @@ class AppServer:  # noqa: PLR0904 - serves every session request a client and it
             return
         if isinstance(envelope.event, CallbackRequested):
             await self._deliver_callback(envelope.event.callback)
+            await self._callback_waits.opened(envelope.event.callback)
+            # a delivered callback can open an ask. Other events do
+            # not read the callbacks here: on the Session API path that read
+            # is one RPC per streamed delta. Turn end, answer and attach
+            # refresh instead.
+            await self._open_asks.observe()
         elif isinstance(envelope.event, ConnectorAuthorizationRequiredEvent):
             await self._forward_connector_authorization(envelope.event)
         elif isinstance(envelope.event, MCPAuthorizationRequiredEvent):
@@ -882,6 +1000,17 @@ class AppServer:  # noqa: PLR0904 - serves every session request a client and it
             and envelope.session_id is not None
             and not envelope.child_session
         ):
+            # each turn end refreshes the governance feed, catching
+            # a state file changed outside the server.
+            self._governance.turn_ended(envelope.session_id)
+            # a turn end may have answered or closed a waiting callback.
+            await self._callback_waits.retain()
+            # a turn end can settle an ask, and the decision log
+            # hook writes on turn end, so re-read those; a turn end also
+            # moves the suggestion facts.
+            await self._open_asks.refresh()
+            await self._decisions.refresh()
+            await self._suggestions.refresh()
             service = self._connector_catalog_service
             if service is not None:
                 runtime_updated = await service.converge_pending_connector_candidate(
@@ -889,6 +1018,81 @@ class AppServer:  # noqa: PLR0904 - serves every session request a client and it
                 )
                 if runtime_updated is not None:
                     await self._route_notification("runtime/updated", runtime_updated)
+        await self._observe_uncommitted(envelope)
+
+    async def _observe_uncommitted(self, envelope: SessionBackendEvent) -> None:
+        """Feed the uncommitted-turn watcher from the session's events."""
+        method = envelope.method
+        if (
+            envelope.session_id is None
+            or envelope.child_session
+            or envelope.params is None
+            or method not in OBSERVED_METHODS
+        ):
+            return
+        session_id = envelope.session_id
+        if session_id != self._uncommitted.watched:
+            project = await self._session_project(session_id)
+            config = (await self._host_handler.user_config_orchestrator()).config
+            self._uncommitted.retarget(
+                session_id,
+                str(project) if project is not None else None,
+                enabled=config.uncommitted_turn_flag_enabled,
+                trust_store=self._host_handler.harness_trust_store(),
+            )
+            self._status_question.retarget(
+                session_id, enabled=config.uncommitted_turn_flag_enabled
+            )
+        self._uncommitted.observe(method, envelope.params)
+        self._status_question.observe(session_id, method, envelope.params)
+
+    async def _ask_status_question(self, session_id: str) -> QueuedQuestion | None:
+        """Enqueue the status question, but only when the
+        session is idle and the queue empty; a turn already running means the
+        question is dropped, not queued behind the user's own work.
+        """
+        root = self._root
+        if root is None:
+            return None
+        result = await root.enqueue_turn(
+            TurnEnqueueParams(
+                session_id=session_id,
+                entries=[
+                    TurnUserInputEntry(content=[SessionTextContentBlock(text=QUESTION)])
+                ],
+            )
+        )
+        response = result.response
+        if response.waits:
+            await root.remove_queued_turn(
+                TurnQueueRemoveParams(
+                    session_id=session_id, queue_item_id=response.queue_item_id
+                )
+            )
+            return None
+        return QueuedQuestion(queue_item_id=response.queue_item_id, start=None)
+
+    async def _drop_status_question(self, session_id: str, queue_item_id: str) -> None:
+        root = self._root
+        if root is None:
+            return
+        await root.remove_queued_turn(
+            TurnQueueRemoveParams(session_id=session_id, queue_item_id=queue_item_id)
+        )
+
+    async def _open_callback_ids(self) -> set[tuple[str, str]] | None:
+        root = self._root
+        if not isinstance(root, SessionBackendOpenCallbacks):
+            return None
+        try:
+            callbacks = await root.read_open_callbacks()
+        except Exception:
+            return None
+        return {
+            (callback.session_id, callback.callback_id)
+            for callback in callbacks
+            if isinstance(callback.state, OpenCallbackState)
+        }
 
     async def _forward_connector_authorization(
         self, event: ConnectorAuthorizationRequiredEvent
@@ -1223,10 +1427,44 @@ class AppServer:  # noqa: PLR0904 - serves every session request a client and it
         tasks = [task for task in self._request_tasks if task is not current]
         tasks.extend(self._leases.take())
         tasks.extend(self._vibe_bot.close())
+        tasks.extend(self._governance.close())
+        await self._git_status.stop()
+        await self._uncommitted.stop()
+        await self._status_question.stop()
+        await self._callback_waits.stop()
+        watch_task = self._open_ask_watch_task
+        self._open_ask_watch_task = None
+        if watch_task is not None:
+            # Cancel before the unwatch: a task created but not yet run would
+            # subscribe after it and leak its pump.
+            watch_task.cancel()
+        self._open_asks.unwatch(_OWNER_ASKS)
+        if watch_task is not None:
+            tasks.append(watch_task)
+        decisions_task = self._decisions_watch_task
+        self._decisions_watch_task = None
+        if decisions_task is not None:
+            # Cancel before the stop: a task created but not yet run would
+            # push after close and leak.
+            decisions_task.cancel()
+        self._decisions.stop()
+        if decisions_task is not None:
+            tasks.append(decisions_task)
+        suggestions_task = self._suggestions_watch_task
+        self._suggestions_watch_task = None
+        if suggestions_task is not None:
+            # Cancel before the stop: a task created but not yet run would
+            # push after close and leak.
+            suggestions_task.cancel()
+        self._suggestions.stop()
+        if suggestions_task is not None:
+            tasks.append(suggestions_task)
         self._stop_artifact_subscription()
         self._stop_storage_updates_now()
         self._stop_process_subscriptions()
         self._stop_session_states_now()
+        self._stop_workflow_updates_now()
+        self._stop_config_subscription()
         backend_events = self._backend_event_task
         self._backend_event_task = None
         self._backend_event_backend = None
@@ -1250,10 +1488,44 @@ class AppServer:  # noqa: PLR0904 - serves every session request a client and it
         tasks = [task for task in self._request_tasks if task is not current]
         tasks.extend(self._leases.take())
         tasks.extend(self._vibe_bot.close())
+        tasks.extend(self._governance.close())
+        await self._git_status.stop()
+        await self._uncommitted.stop()
+        await self._status_question.stop()
+        await self._callback_waits.stop()
+        watch_task = self._open_ask_watch_task
+        self._open_ask_watch_task = None
+        if watch_task is not None:
+            # Cancel before the unwatch: a task created but not yet run would
+            # subscribe after it and leak its pump.
+            watch_task.cancel()
+        self._open_asks.unwatch(_OWNER_ASKS)
+        if watch_task is not None:
+            tasks.append(watch_task)
+        decisions_task = self._decisions_watch_task
+        self._decisions_watch_task = None
+        if decisions_task is not None:
+            # Cancel before the stop: a task created but not yet run would
+            # push after close and leak.
+            decisions_task.cancel()
+        self._decisions.stop()
+        if decisions_task is not None:
+            tasks.append(decisions_task)
+        suggestions_task = self._suggestions_watch_task
+        self._suggestions_watch_task = None
+        if suggestions_task is not None:
+            # Cancel before the stop: a task created but not yet run would
+            # push after close and leak.
+            suggestions_task.cancel()
+        self._suggestions.stop()
+        if suggestions_task is not None:
+            tasks.append(suggestions_task)
         self._stop_artifact_subscription()
         self._stop_storage_updates_now()
         self._stop_process_subscriptions()
         self._stop_session_states_now()
+        self._stop_workflow_updates_now()
+        self._stop_config_subscription()
         backend_events = self._backend_event_task
         self._backend_event_task = None
         self._backend_event_backend = None
@@ -1423,12 +1695,18 @@ class AppServer:  # noqa: PLR0904 - serves every session request a client and it
             callback_id = result.get("callbackId") if isinstance(result, dict) else None
             if isinstance(callback_id, str):
                 self._mark_callback_answered(callback_id)
+                # an answered callback's wait timer stops with it.
+                await self._callback_waits.close(callback_id)
+                # an answered callback leaves the open-ask list.
+                await self._open_asks.refresh()
         if dispatched.after_response is not None:
             dispatched.after_response()
         if dispatched.session_attached:
             if request.method in _RUNNING_TURN_ANNOUNCEMENT_METHODS:
                 await self._wait_for_running_turn_announcement()
             await self._redeliver_open_callbacks(request.method)
+            # the attach redelivered the open asks; re-read them.
+            await self._open_asks.refresh()
         if dispatched.runtime_updated and self._root is not None:
             if not isinstance(self._root, SessionBackendRuntimeView):
                 raise RuntimeError(
@@ -1496,6 +1774,8 @@ class AppServer:  # noqa: PLR0904 - serves every session request a client and it
             )
         if method in VIBE_BOT_METHODS:
             return DispatchResult(await self._vibe_bot.dispatch(method, raw_params))
+        if WorkflowsFeedService.handles(method):
+            return await self._dispatch_workflows(method, raw_params)
         if method.startswith((
             "storage/usage/",
             "storage/leftovers/",
@@ -1614,6 +1894,11 @@ class AppServer:  # noqa: PLR0904 - serves every session request a client and it
         if method in {
             "session/lease/subscribe",
             "session/states/subscribe",
+            "governance/approve",
+            "governance/status/watch",
+            "workspace/git/status/watch",
+            "callback/open/watch",
+            "callback/open/read",
             "artifacts/subscribe",
             "config/subscribe",
             "session/stored/subscribe",
@@ -1892,6 +2177,16 @@ class AppServer:  # noqa: PLR0904 - serves every session request a client and it
         # metadata, so a connection with no session attached — Desktop's
         # catalogue channel — can serve it.
         host = self._session_backend_host
+        if method == "input/resources/read" and isinstance(
+            host, SessionBackendHostInputResources
+        ):
+            # The sessions half is the merged listing session/list serves, so
+            # the host answers this read even with no session attached.
+            return DispatchResult(
+                await host.read_input_resources(
+                    validate_wire(InputResourcesReadParams, raw_params)
+                )
+            )
         if method == "artifacts/list" and isinstance(host, SessionBackendHostArtifacts):
             return DispatchResult(
                 await host.list_artifacts(
@@ -2338,6 +2633,21 @@ class AppServer:  # noqa: PLR0904 - serves every session request a client and it
         )
 
     @staticmethod
+    async def _dispatch_backend_talk(
+        root: SessionBackend, method: str, raw_params: dict[str, Any]
+    ) -> SessionBackendResult[Any]:
+        """The talk-hold RPCs (ADR 0033): open, message and resume, each with
+        the expected turn ID so a stale request cannot hold another turn.
+        """
+        if method == "turn/talk/open":
+            return await root.talk_open(validate_wire(TurnTalkOpenParams, raw_params))
+        if method == "turn/talk/message":
+            return await root.talk_message(
+                validate_wire(TurnTalkMessageParams, raw_params)
+            )
+        return await root.talk_resume(validate_wire(TurnTalkResumeParams, raw_params))
+
+    @staticmethod
     async def _dispatch_backend_turn(
         root: SessionBackend, method: str, raw_params: dict[str, Any]
     ) -> DispatchResult | None:
@@ -2389,6 +2699,8 @@ class AppServer:  # noqa: PLR0904 - serves every session request a client and it
             result = await root.interrupt_turn(
                 validate_wire(TurnInterruptParams, raw_params)
             )
+        elif method in {"turn/talk/open", "turn/talk/message", "turn/talk/resume"}:
+            result = await AppServer._dispatch_backend_talk(root, method, raw_params)
         else:
             return None
         return DispatchResult(
@@ -2449,15 +2761,33 @@ class AppServer:  # noqa: PLR0904 - serves every session request a client and it
             runtime_updated=runtime_updated,
         )
 
-    @staticmethod
     async def _dispatch_backend_callback(
-        root: SessionBackend, method: str, raw_params: dict[str, Any]
+        self, root: SessionBackend, method: str, raw_params: dict[str, Any]
     ) -> DispatchResult | None:
         if method != "callback/result":
             return None
-        result = await root.respond_to_callback(
-            validate_wire(CallbackResultParams, raw_params)
-        )
+        params = validate_wire(CallbackResultParams, raw_params)
+        try:
+            # The answer's author is this connection's handshake claim,
+            # verified against the live-session leases; a request payload
+            # names no one. Only the launch-owning stdio connection answers
+            # as "user"; any other channel records "unclaimed".
+            peer_author = peer_answer_author(
+                self._peer_author_session_id, root_session_id=root.session_id
+            )
+            result = await root.respond_to_callback(
+                params,
+                peer_author_session_id=peer_author,
+                answered_by=peer_author
+                or ("user" if self._is_launch_owner() else "unclaimed"),
+            )
+        except SessionPeerError as exc:
+            # A peer answer without the grant is a typed refusal, never a 500.
+            raise RequestFailure(
+                ProtocolErrorCode.FORBIDDEN,
+                str(exc),
+                {"reason": exc.reason} if exc.reason is not None else None,
+            ) from exc
         return DispatchResult(result.response, after_response=result.after_response)
 
     async def _open_initial_session(
@@ -2523,6 +2853,8 @@ class AppServer:  # noqa: PLR0904 - serves every session request a client and it
         self._client_info = params.client_info
         self._client_account = params.account
         self._client_instance = params.client_instance
+        self._peer_author_session_id = params.peer_author_session_id
+        self._launch_owner = self._claim_launch(params.launch_secret)
         self._client_capabilities = params.capabilities
         self._listen_to_session_states()
         if params.capabilities.platform_credentials is not None:
@@ -2545,6 +2877,25 @@ class AppServer:  # noqa: PLR0904 - serves every session request a client and it
             platform_credentials=self._platform_credentials is not None,
             cli_auth_mechanism=self._credential_selection.cli_mechanism,
         )
+
+    def _claim_launch(self, presented: str | None) -> bool:
+        """The launch claim: the spawner's fd 3 secret presented
+        once at initialize, compared in constant time. A missing secret on
+        either side, or an undecodable claim, means no claim.
+        """
+        if self._launch_secret is None or presented is None:
+            return False
+        try:
+            decoded = base64.b64decode(presented.encode("ascii"), validate=True)
+        except (ValueError, UnicodeEncodeError):
+            return False
+        return hmac.compare_digest(self._launch_secret, decoded)
+
+    def _is_launch_owner(self) -> bool:
+        """Only the spawner-owned stdio pipe that presented the launch secret
+        may answer as "user" and approve governance gates.
+        """
+        return self._transport_kind == "stdio" and self._launch_owner
 
     def _initialized_client_info(self) -> ClientInfo:
         if self._client_info is None:
@@ -2708,7 +3059,63 @@ class AppServer:  # noqa: PLR0904 - serves every session request a client and it
             return
         await self._send_notification(method, params)
 
-    async def _subscribe(
+    async def _storage_root(self) -> Path | None:
+        """The backend host's session store, or None when it keeps none."""
+        host = self._session_backend_host
+        if not isinstance(host, SessionBackendHostStorageRoot):
+            return None
+        return await host.storage_root()
+
+    async def _session_project(self, session_id: str) -> Path | None:
+        """The watched session's folder, read from its stored metadata; None
+        when the backend keeps no storage root or the session is unknown.
+        """
+        storage_root = await self._storage_root()
+        if storage_root is None:
+            return None
+        metadata = await asyncio.to_thread(
+            read_session_metadata,
+            unified_session_dir(str(storage_root), session_id),
+        )
+        working_directory = (
+            metadata.environment or {} if metadata is not None else {}
+        ).get("working_directory")
+        return Path(working_directory) if working_directory else None
+
+    async def _session_title(self, session_id: str) -> str:
+        """The session's stored title; "" when the backend or session is unknown."""
+        storage_root = await self._storage_root()
+        if storage_root is None:
+            return ""
+        metadata = await asyncio.to_thread(
+            read_session_metadata,
+            unified_session_dir(str(storage_root), session_id),
+        )
+        return metadata.title or "" if metadata is not None else ""
+
+    async def _read_open_callbacks_for_feed(self) -> list[PublicCallbackEntry]:
+        """The open callbacks the feed reads: the attached root's, open ones only."""
+        callbacks = await self._read_callbacks_of(self._root, "callback/open/feed")
+        return callbacks or []
+
+    async def _read_history_for_suggestions(
+        self, session_id: str
+    ) -> list[PublicHistoryEntry]:
+        """One page of the session's projected history, for the suggestion feed."""
+        host = self._session_backend_host
+        if not isinstance(host, SessionBackendHostHistoryList):
+            return []
+        try:
+            response = await host.list_history(
+                SessionHistoryListParams(
+                    session_id=session_id, page=PageRequest(limit=HISTORY_WINDOW)
+                )
+            )
+        except SessionBackendError:
+            return []
+        return list(response.items)
+
+    async def _subscribe(  # noqa: PLR0911 - explicit route ownership
         self, method: str, raw_params: dict[str, Any]
     ) -> DispatchResult:
         """The connection's subscriptions to changes of stored sessions, and of
@@ -2734,6 +3141,76 @@ class AppServer:  # noqa: PLR0904 - serves every session request a client and it
             host, SessionBackendHostLeaseWatch
         ):
             return await self._leases.subscribe(host)
+        if method == "governance/approve":
+            params = validate_wire(GovernanceApproveParams, raw_params)
+            return await self._approve_governance(params)
+        if method == "governance/status/watch":
+            params = validate_wire(GovernanceStatusWatchParams, raw_params)
+            return await self._governance.watch(
+                params.session_id, await self._session_project(params.session_id)
+            )
+        if method == "workspace/git/status/watch":
+            params = validate_wire(GitStatusWatchParams, raw_params)
+            root = self._root
+            if root is None or root.session_id != params.session_id:
+                raise RequestFailure(
+                    ProtocolErrorCode.NOT_FOUND, "No attached session with that id"
+                )
+            project = await self._session_project(params.session_id)
+            self._git_status.watch(
+                params.session_id, str(project) if project is not None else None
+            )
+            return DispatchResult(EmptyResponse())
+        if method == "callback/open/watch":
+            validate_wire(OpenAskWatchParams, raw_params)
+
+            def _start_watch() -> None:
+                # The first view is pushed after the response (ADR 0009).
+                self._open_ask_watch_task = asyncio.create_task(
+                    self._open_asks.watch(_OWNER_ASKS, self._route_notification),
+                    name="open-asks-watch",
+                )
+
+            return DispatchResult(EmptyResponse(), after_response=_start_watch)
+        if method == "callback/open/read":
+            validate_wire(OpenAskReadParams, raw_params)
+            return DispatchResult(await self._open_asks.read())
+        if method == "session/decisions/watch":
+            params = validate_wire(DecisionsWatchParams, raw_params)
+            root = self._root
+            if root is None or root.session_id != params.session_id:
+                raise RequestFailure(
+                    ProtocolErrorCode.NOT_FOUND, "No attached session with that id"
+                )
+
+            def _start_watch() -> None:
+                # The first view is pushed after the response (ADR 0009).
+                task = self._decisions_watch_task
+                if task is not None:
+                    task.cancel()
+                self._decisions_watch_task = asyncio.create_task(
+                    self._decisions.watch(params.session_id), name="decisions-watch"
+                )
+
+            return DispatchResult(EmptyResponse(), after_response=_start_watch)
+        if method == "input/suggestions/watch":
+            params = validate_wire(InputSuggestionsWatchParams, raw_params)
+            root = self._root
+            if root is None or root.session_id != params.session_id:
+                raise RequestFailure(
+                    ProtocolErrorCode.NOT_FOUND, "No attached session with that id"
+                )
+
+            def _start_watch() -> None:
+                # The first view is pushed after the response (ADR 0009).
+                task = self._suggestions_watch_task
+                if task is not None:
+                    task.cancel()
+                self._suggestions_watch_task = asyncio.create_task(
+                    self._suggestions.watch(params.session_id), name="suggestions-watch"
+                )
+
+            return DispatchResult(EmptyResponse(), after_response=_start_watch)
         if method == "artifacts/subscribe" and isinstance(
             host, SessionBackendHostArtifacts
         ):
@@ -2741,11 +3218,68 @@ class AppServer:  # noqa: PLR0904 - serves every session request a client and it
             return DispatchResult(EmptyResponse())
         raise method_not_found(method)
 
+    async def _approve_governance(
+        self, params: GovernanceApproveParams
+    ) -> DispatchResult:
+        """``governance/approve`` opens one session's gate, but only
+        on the launch-owning connection. The state file's shape stays the
+        plugin's: the write is mirrored in ``_gates_write``, never imported
+        from the plugin, and the feed's rooted watch pushes the change.
+        """
+        if not self._is_launch_owner():
+            raise RequestFailure(
+                ProtocolErrorCode.FORBIDDEN,
+                "Only the launch-owning connection may approve governance gates",
+                {"reason": "not_launch_owner"},
+            )
+        project = await self._session_project(params.session_id)
+        if project is None:
+            raise RequestFailure(
+                ProtocolErrorCode.NOT_FOUND, "No attached session with that id"
+            )
+        try:
+            await asyncio.to_thread(
+                approve_gate, project, params.gate, params.root_cause
+            )
+        except GateWriteError as exc:
+            raise RequestFailure(
+                ProtocolErrorCode.INVALID_PARAMS, str(exc), {"reason": exc.reason}
+            ) from exc
+        return DispatchResult(EmptyResponse())
+
     def _stop_storage_updates_now(self) -> None:
         stop = self._stop_storage_updates
         self._stop_storage_updates = None
         if stop is not None:
             stop()
+
+    def _stop_workflow_updates_now(self) -> None:
+        stop = self._stop_workflow_updates
+        self._stop_workflow_updates = None
+        if stop is not None:
+            stop()
+
+    async def _dispatch_workflows(
+        self, method: str, raw_params: dict[str, Any]
+    ) -> DispatchResult:
+        from vibe.app_server._session_backend_port import SessionMCPControl
+
+        root = self._root
+        service = self._workflows_service
+        if service is None:
+            # The shared process-wide feed, so the todo mirror's retained runs
+            # and this connection's watchers drive the same poller.
+            service = self._workflows_service = feed_service()
+        response, stop = await service.dispatch(
+            method,
+            raw_params,
+            root=root if isinstance(root, SessionMCPControl) else None,
+            notify=self._route_notification,
+        )
+        if stop is not None:
+            self._stop_workflow_updates_now()
+            self._stop_workflow_updates = stop
+        return DispatchResult(response)
 
     async def _dispatch_storage_usage(
         self, method: str, raw_params: dict[str, Any]
@@ -3020,6 +3554,7 @@ class AppServer:  # noqa: PLR0904 - serves every session request a client and it
         # flight, and rejects one the client cannot answer.
         for callback in callbacks or []:
             await self._deliver_callback(callback)
+            await self._callback_waits.opened(callback)
 
     async def _reject_undeliverable_callback(
         self, callback: PublicCallbackEntry
@@ -3910,7 +4445,12 @@ class AppServer:  # noqa: PLR0904 - serves every session request a client and it
         error = CallbackResultError(message=message)
         root = self._root
         if isinstance(root, SessionBackendOpenCallbacks):
-            await root.reject_callback_delivery(session_id, callback_id, error)
+            answered_by = peer_answer_author(
+                self._peer_author_session_id, root_session_id=root.session_id
+            ) or ("user" if self._is_launch_owner() else "unclaimed")
+            await root.reject_callback_delivery(
+                session_id, callback_id, error, answered_by=answered_by
+            )
             return
         raise RuntimeError("The selected backend cannot reject callback delivery")
 

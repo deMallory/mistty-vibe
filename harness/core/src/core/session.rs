@@ -219,6 +219,7 @@ impl HarnessSession {
                     image_delivery: settings.context.effective_image_delivery(),
                     tools: self.state.resolved_tools().top_level_tools(),
                     tool_catalog_revision: self.state.tool_catalog.revision,
+                    in_talk: self.state.active().is_some_and(|active| active.in_talk),
                 };
                 return self.delivery.finish_resync(receipt, action, turn, source);
             }
@@ -248,6 +249,7 @@ impl HarnessSession {
                     image_delivery: settings.context.effective_image_delivery(),
                     tools: self.state.resolved_tools().top_level_tools(),
                     tool_catalog_revision: self.state.tool_catalog.revision,
+                    in_talk: self.state.active().is_some_and(|active| active.in_talk),
                 };
                 self.delivery
                     .finish(receipt, transition, pending_action_ids, turn, source)

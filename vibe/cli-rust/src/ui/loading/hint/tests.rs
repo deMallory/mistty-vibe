@@ -126,6 +126,25 @@ fn vim_insert_mode_takes_esc_so_only_ctrl_c_interrupts() {
 }
 
 #[test]
+fn a_held_turn_offers_enter_talk_beside_the_interrupt() {
+    let mut app = busy_app(Status::Generating {
+        since: crate::clock::now(),
+    });
+    app.session.turn_held = true;
+    assert_eq!(running(&app), [("Enter", "talk"), ("Esc", "interrupt")]);
+
+    app.vim.enabled = true;
+    assert_eq!(
+        running(&app),
+        [("Enter", "talk")],
+        "vim takes Esc and Ctrl+C still owns the queue header"
+    );
+
+    app.queue.items.clear();
+    assert_eq!(running(&app), [("Enter", "talk"), ("Ctrl+C", "interrupt")]);
+}
+
+#[test]
 fn startup_cancellation_needs_the_composer_to_own_the_keys() {
     let mut app = busy_app(Status::Starting);
     assert_eq!(queue(&app), [CANCEL_LAST_QUEUED]);

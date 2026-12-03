@@ -1,0 +1,26 @@
+# Every hook runs the same script; it reads hook_event_name from stdin.
+# Outside tmux (no TMUX or no TMUX_PANE in env) the script exits at once.
+
+[[hooks]]
+name = "tmux-working"
+type = "pre_agent"
+command = "python3 ${PLUGIN_ROOT}/hooks/tmux_state.py"
+timeout = 5
+
+[[hooks]]
+name = "tmux-resumed"
+type = "post_tool"
+command = "python3 ${PLUGIN_ROOT}/hooks/tmux_state.py"
+timeout = 5
+
+[[hooks]]
+name = "tmux-notification"
+type = "notification"
+command = "python3 ${PLUGIN_ROOT}/hooks/tmux_state.py"
+timeout = 5
+
+[[hooks]]
+name = "tmux-clear"
+type = "session_end"
+command = "python3 ${PLUGIN_ROOT}/hooks/tmux_state.py"
+timeout = 5

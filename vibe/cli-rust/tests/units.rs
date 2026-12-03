@@ -18,6 +18,10 @@ mod agent_switching;
 mod app_server_crash;
 #[path = "units/approval_keys.rs"]
 mod approval_keys;
+#[path = "units/approval_options.rs"]
+mod approval_options;
+#[path = "units/approval_question_hover.rs"]
+mod approval_question_hover;
 #[path = "units/argument_hint.rs"]
 mod argument_hint;
 #[path = "units/artifacts.rs"]
@@ -76,6 +80,10 @@ mod collapsed_pastes;
 mod color_literals;
 #[path = "units/color_system.rs"]
 mod color_system;
+#[path = "units/command_arg_completion.rs"]
+mod command_arg_completion;
+#[path = "units/command_palette.rs"]
+mod command_palette;
 #[path = "units/command_parse.rs"]
 mod command_parse;
 #[path = "units/command_result_layout.rs"]
@@ -158,6 +166,8 @@ mod effect_output;
 mod emacs_line_keys;
 #[path = "units/execution_control_flags.rs"]
 mod execution_control_flags;
+#[path = "units/explain.rs"]
+mod explain;
 #[path = "units/external_editor.rs"]
 mod external_editor;
 #[path = "units/feedback_echo.rs"]
@@ -180,6 +190,8 @@ mod file_mention_matching;
 mod file_mention_unicode;
 #[path = "units/focus.rs"]
 mod focus;
+#[path = "units/fold.rs"]
+mod fold;
 #[path = "units/fold_clicks.rs"]
 mod fold_clicks;
 #[path = "units/footer_gauge.rs"]
@@ -198,6 +210,8 @@ mod goal_notice;
 mod goal_panels;
 #[path = "units/goal_turn_end.rs"]
 mod goal_turn_end;
+#[path = "units/governance.rs"]
+mod governance;
 #[path = "units/headless_cli_flags.rs"]
 mod headless_cli_flags;
 #[path = "units/headless_final_answer.rs"]
@@ -232,6 +246,8 @@ mod image_prompt;
 mod incomplete_stream_retry;
 #[path = "units/inline_images.rs"]
 mod inline_images;
+#[path = "units/info_modal.rs"]
+mod info_modal;
 #[path = "units/input_edit_keys.rs"]
 mod input_edit_keys;
 #[path = "units/input_line_edges.rs"]
@@ -240,6 +256,8 @@ mod input_line_edges;
 mod input_mode_edges;
 #[path = "units/input_modes.rs"]
 mod input_modes;
+#[path = "units/input_resources_refresh.rs"]
+mod input_resources_refresh;
 #[path = "units/interactive_agent_config.rs"]
 mod interactive_agent_config;
 #[path = "units/interrupt_retry_hint.rs"]
@@ -390,6 +408,8 @@ mod paste_path;
 mod paste_path_list;
 #[path = "units/paste_probe.rs"]
 mod paste_probe;
+#[path = "units/pantry_markup.rs"]
+mod pantry_markup;
 #[path = "units/paused_queue_commands.rs"]
 mod paused_queue_commands;
 #[path = "units/pending_commands.rs"]
@@ -500,6 +520,8 @@ mod search_field;
 mod selection_folds;
 #[path = "units/selection_lost_release.rs"]
 mod selection_lost_release;
+#[path = "units/selection_modal.rs"]
+mod selection_modal;
 #[path = "units/selection_prompt_marker.rs"]
 mod selection_prompt_marker;
 #[path = "units/selection_spans.rs"]
@@ -518,6 +540,8 @@ mod session_nav_overlays;
 mod session_nav_plain;
 #[path = "units/session_nav_support.rs"]
 mod session_nav_support;
+#[path = "units/session_peers.rs"]
+mod session_peers;
 #[path = "units/sessions_hint.rs"]
 mod sessions_hint;
 #[path = "units/sessions_page_actions.rs"]
@@ -610,6 +634,8 @@ mod startup_failure;
 mod startup_input;
 #[path = "units/startup_resume_intent.rs"]
 mod startup_resume_intent;
+#[path = "units/status_menu.rs"]
+mod status_menu;
 #[path = "units/sticky_prompt.rs"]
 mod sticky_prompt;
 #[path = "units/sticky_prompt_hover.rs"]
@@ -644,10 +670,14 @@ mod system_proxy;
 mod tab_bar;
 #[path = "units/tab_cells.rs"]
 mod tab_cells;
+#[path = "units/talk.rs"]
+mod talk;
 #[path = "units/terminal_notifier.rs"]
 mod terminal_notifier;
 #[path = "units/todo_tracker.rs"]
 mod todo_tracker;
+#[path = "units/tools_hub.rs"]
+mod tools_hub;
 #[path = "units/transcript_snapshot_order.rs"]
 mod transcript_snapshot_order;
 #[path = "units/trust_folder_copy.rs"]
@@ -697,6 +727,8 @@ mod terminal_read;
 mod theme_detection;
 #[path = "units/thinking_picker.rs"]
 mod thinking_picker;
+#[path = "units/thinking_progress.rs"]
+mod thinking_progress;
 #[path = "units/todo_sidebar_close.rs"]
 mod todo_sidebar_close;
 #[path = "units/toggle_scroll.rs"]
@@ -768,6 +800,8 @@ mod text_case;
 mod update_uv_oracle;
 #[path = "units/update_version.rs"]
 mod update_version;
+#[path = "units/usage.rs"]
+mod usage;
 #[path = "units/usage_gauge_reads.rs"]
 mod usage_gauge_reads;
 #[path = "units/version_flag.rs"]

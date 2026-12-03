@@ -2,8 +2,9 @@ use crate::core::action_id;
 use crate::core::error::CoreError;
 
 use super::{
-    CompactionInputs, CompactionProjection, CompactionProjectionFit, CompactionTrigger,
-    PartialSummary, Rebuilt, Reduction, SummaryAcceptance, SummaryCut, SummaryCutCause,
+    CompactionFailureReason, CompactionInputs, CompactionProjection, CompactionProjectionFit,
+    CompactionTrigger, PartialSummary, Rebuilt, Reduction, SummaryAcceptance, SummaryCut,
+    SummaryCutCause,
     SummaryRejection, accept_cut_off_summary, accept_summary, minimum_replacement_fits,
 };
 
@@ -202,16 +203,22 @@ pub(crate) fn finish_compaction(
         SummaryAcceptance::Accepted(rebuilt) => {
             Ok(compacted(context, pending, *rebuilt, candidate.usage))
         }
-        SummaryAcceptance::Rejected(rejection) => {
-            fail_compaction_or_fall_back(context, pending, inputs, invalid_summary_error(rejection))
-        }
+        SummaryAcceptance::Rejected(rejection) => fail_compaction_or_fall_back(
+            context,
+            pending,
+            inputs,
+            invalid_summary_error(rejection),
+            Some(invalid_summary_reason(rejection)),
+        ),
         SummaryAcceptance::CutOff { partial } => {
             let partial = PartialSummary::new(partial, candidate.usage);
             retry_cut_off_compaction(context, pending, partial, inputs)
         }
-        SummaryAcceptance::ReplacementTooLarge => Ok(CompactionAttemptResolution::Resolve(
-            Box::new(fail_compaction(pending, replacement_too_large_error())),
-        )),
+        SummaryAcceptance::ReplacementTooLarge => {
+            Ok(CompactionAttemptResolution::Resolve(Box::new(
+                fail_compaction(pending, replacement_too_large_error(), None),
+            )))
+        }
     }
 }
 
@@ -271,12 +278,13 @@ pub(crate) fn fail_compaction_or_fall_back(
     pending: PendingCompaction,
     inputs: CompactionInputs<'_>,
     error: ProtocolError,
+    reason: Option<CompactionFailureReason>,
 ) -> Result<CompactionAttemptResolution, CoreError> {
     let next =
         pending
             .projection
             .after_failure(inputs.tools, inputs.budgets.request, inputs.prompts)?;
-    continue_or_end(context, pending, next, None, inputs, error)
+    continue_or_end(context, pending, next, None, inputs, error, reason)
 }
 
 /// Refits a summary request the provider refused as too long within the same
@@ -304,6 +312,7 @@ pub(crate) fn refit_refused_compaction(
         None,
         inputs,
         minimal_request_refused_error(error),
+        None,
     )
 }
 
@@ -328,6 +337,7 @@ fn retry_cut_off_compaction(
         partial,
         inputs,
         cut_off_summary_error(),
+        None,
     )
 }
 
@@ -342,6 +352,7 @@ fn continue_or_end(
     partial: Option<PartialSummary>,
     inputs: CompactionInputs<'_>,
     error: ProtocolError,
+    reason: Option<CompactionFailureReason>,
 ) -> Result<CompactionAttemptResolution, CoreError> {
     if let Some(projection) = next {
         context.mark_projection_replacement();
@@ -351,7 +362,7 @@ fn continue_or_end(
     }
     let Some(partial) = pending.projection.kept_partial(partial) else {
         return Ok(CompactionAttemptResolution::Resolve(Box::new(
-            fail_compaction(pending, error),
+            fail_compaction(pending, error, reason),
         )));
     };
     let acceptance = accept_cut_off_summary(
@@ -367,7 +378,7 @@ fn continue_or_end(
     // has grown the estimate correction until nothing fits.
     let SummaryAcceptance::Accepted(rebuilt) = acceptance else {
         return Ok(CompactionAttemptResolution::Resolve(Box::new(
-            fail_compaction(pending, error),
+            fail_compaction(pending, error, reason),
         )));
     };
     Ok(compacted(context, pending, *rebuilt, partial.into_usage()))
@@ -410,6 +421,16 @@ fn inputs_reduced_warning(turn_id: Option<String>, reduction: &Reduction) -> Obs
             "reduced_messages": reduction.reduced_messages,
             "view": reduction.view,
         }),
+    }
+}
+
+/// The public reason a summary was rejected.
+fn invalid_summary_reason(rejection: SummaryRejection) -> CompactionFailureReason {
+    match rejection {
+        SummaryRejection::ToolCalls => CompactionFailureReason::ToolCall,
+        SummaryRejection::EmptyReply | SummaryRejection::MalformedDelimiters => {
+            CompactionFailureReason::EmptySummary
+        }
     }
 }
 
@@ -474,6 +495,7 @@ fn minimal_request_refused_error(error: ProtocolError) -> ProtocolError {
 pub(crate) fn fail_compaction(
     pending: PendingCompaction,
     error: ProtocolError,
+    reason: Option<CompactionFailureReason>,
 ) -> CompactionResolution {
     fail_compaction_attempt(
         pending.compaction_id().to_string(),
@@ -481,6 +503,7 @@ pub(crate) fn fail_compaction(
         pending.attempt(),
         pending.into_continuation(),
         error,
+        reason,
     )
 }
 
@@ -490,6 +513,7 @@ fn fail_compaction_attempt(
     attempt: u32,
     continuation: CompactionContinuation,
     error: ProtocolError,
+    reason: Option<CompactionFailureReason>,
 ) -> CompactionResolution {
     let mut outcome = Outcome::quiet();
     outcome.observe(Observation::ContextCompactionFailed {
@@ -505,6 +529,7 @@ fn fail_compaction_attempt(
             CompactionContinuation::BetweenTurns { trigger } => *trigger,
         },
         error: error.clone(),
+        reason,
     });
     match continuation {
         CompactionContinuation::InTurn { turn_id, .. } => CompactionResolution::FailTurn {
@@ -576,6 +601,7 @@ pub(crate) fn start_compaction(
                     1,
                     continuation,
                     unfit.error(),
+                    None,
                 ),
             )));
         }
@@ -641,4 +667,52 @@ fn next_action_id(compaction_count: &mut u64, task_id: &str) -> Result<String, C
         .checked_add(1)
         .ok_or_else(|| CoreError::invariant("compaction action sequence exhausted"))?;
     Ok(action_id::compaction(task_id, *compaction_count))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rejected_summary_maps_to_its_failure_reason() {
+        assert_eq!(
+            invalid_summary_reason(SummaryRejection::ToolCalls),
+            CompactionFailureReason::ToolCall
+        );
+        assert_eq!(
+            invalid_summary_reason(SummaryRejection::EmptyReply),
+            CompactionFailureReason::EmptySummary
+        );
+        assert_eq!(
+            invalid_summary_reason(SummaryRejection::MalformedDelimiters),
+            CompactionFailureReason::EmptySummary
+        );
+    }
+
+    #[test]
+    fn the_failed_observation_carries_the_reason_in_snake_case() {
+        let observation = Observation::ContextCompactionFailed {
+            turn_id: None,
+            action_id: "a".to_string(),
+            compaction_id: "c".to_string(),
+            attempt: 1,
+            trigger: CompactionTrigger::Manual,
+            error: invalid_summary_error(SummaryRejection::ToolCalls),
+            reason: Some(invalid_summary_reason(SummaryRejection::ToolCalls)),
+        };
+        let json = serde_json::to_value(&observation).unwrap();
+        assert_eq!(json["reason"], "tool_call");
+        // None is skipped, so an older reader sees the same wire as before.
+        let without = Observation::ContextCompactionFailed {
+            turn_id: None,
+            action_id: "a".to_string(),
+            compaction_id: "c".to_string(),
+            attempt: 1,
+            trigger: CompactionTrigger::Manual,
+            error: invalid_summary_error(SummaryRejection::ToolCalls),
+            reason: None,
+        };
+        let json = serde_json::to_value(&without).unwrap();
+        assert!(json.get("reason").is_none());
+    }
 }

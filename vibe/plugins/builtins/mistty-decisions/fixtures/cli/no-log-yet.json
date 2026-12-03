@@ -1,0 +1,5 @@
+{
+  "target": "cli",
+  "input": [ "list" ],
+  "expect": { "exit_code": 1, "stdout": "No decision log yet.\n" }
+}

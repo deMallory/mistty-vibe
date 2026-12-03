@@ -1,0 +1,6 @@
+{
+  "target": "cli",
+  "input": [ "--session", "root", "list" ],
+  "stage": { "mistty-hub/decisions/root/decisions.json": "@state/store-empty.json" },
+  "expect": { "exit_code": 0, "stdout": "No open decisions.\n" }
+}

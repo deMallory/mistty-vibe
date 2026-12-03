@@ -18,6 +18,7 @@ mod compaction_and_reconfiguration;
 mod filesystem;
 mod history_and_rejections;
 mod lifecycle_hooks;
+mod loop_guard_and_outage;
 mod programmatic_tools;
 mod skills;
 mod subagents;

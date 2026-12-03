@@ -128,6 +128,8 @@ SERVER_METHODS: tuple[str, ...] = (
     "artifacts/markViewed",
     "artifacts/subscribe",
     "artifacts/sync",
+    "callback/open/read",
+    "callback/open/watch",
     "callback/result",
     "config/effective/read",
     "config/fields/read",
@@ -150,6 +152,7 @@ SERVER_METHODS: tuple[str, ...] = (
     "connector_catalog/refresh",
     "connector_catalog/toggle",
     "diagnostics/logs/read",
+    "diagnostics/memory/snapshot",
     "events/read",
     "feedback/record",
     "feedback/shouldShow",
@@ -158,6 +161,8 @@ SERVER_METHODS: tuple[str, ...] = (
     "imports/discover",
     "imports/read",
     "imports/start",
+    "input/resources/read",
+    "input/suggestions/watch",
     "goal/clear",
     "goal/get",
     "goal/set",
@@ -183,6 +188,7 @@ SERVER_METHODS: tuple[str, ...] = (
     "mcp_catalog/refresh",
     "mcp_catalog/remove",
     "mcp_catalog/toggle",
+    "narration/explain",
     "narration/summarize",
     "plugin/info",
     "plugin/reload",
@@ -219,11 +225,14 @@ SERVER_METHODS: tuple[str, ...] = (
     "session/continue",
     "session/context/inject",
     "session/context/read",
+    "session/decisions/watch",
     "session/delete",
     "session/fork",
     "session/history/clear",
     "session/history/list",
     "session/lease/subscribe",
+    "governance/approve",
+    "governance/status/watch",
     "session/leftTurns/interrupt",
     "session/leftTurns/read",
     "session/list",
@@ -316,11 +325,15 @@ SERVER_METHODS: tuple[str, ...] = (
     "turn/retry",
     "turn/start",
     "turn/steer",
+    "turn/talk/message",
+    "turn/talk/open",
+    "turn/talk/resume",
     "workspace/git/checkouts",
     "workspace/git/worktrees/auto/update",
     "workspace/git/worktrees/limit/update",
     "workspace/git/worktrees/list",
     "workspace/git/worktrees/prune",
+    "workspace/git/status/watch",
     "workspace/git/worktrees/remove",
     "workspace/prompt/prepare",
     "workspace/trust/decision",
@@ -330,12 +343,23 @@ SERVER_METHODS: tuple[str, ...] = (
     "workspace/trust/folders/update",
     "workspace/trust/untrustedConfig",
     "workspace/trust/status",
+    "workflows/control",
+    "workflows/runs/watch",
 )
 
 EXPERIMENTAL_SERVER_METHODS: frozenset[str] = frozenset({
+    "callback/open/read",
+    "callback/open/watch",
+    "governance/approve",
+    "governance/status/watch",
+    "input/suggestions/watch",
+    "session/decisions/watch",
     "session/subagents/interrupt",
     "session/subagents/read",
     "session/subagents/wait",
+    "workflows/control",
+    "workflows/runs/watch",
+    "workspace/git/status/watch",
 })
 """Advertised methods whose shapes may still change in a minor release.
 
@@ -620,6 +644,46 @@ class SessionLeaseSubscribeResponse(ProtocolModel):
 
 class SessionLeaseEnded(ProtocolModel):
     pass
+
+
+class GovernanceStatusWatchParams(ProtocolModel):
+    """the client asks to watch one session's governance status."""
+
+    session_id: str
+
+
+class GovernanceApproveParams(ProtocolModel):
+    """the launch-owning connection opens one session's governance
+    gate. All fields beyond ``session_id`` are defaulted for version skew
+    (ADR 0014).
+    """
+
+    session_id: str
+    # One of the mistty-gates gate names; None approves every gate of the mode.
+    gate: str | None = Field(default=None, min_length=1, max_length=64)
+    # Only valid with ``gate="root-cause"``: the text the debug gate records.
+    root_cause: str | None = Field(default=None, max_length=4096)
+
+
+class GovernanceGate(ProtocolModel):
+    name: str
+    approved: bool = False
+
+
+class GovernanceProvider(ProtocolModel):
+    """One engine that can refuse a call; names no provider (ADR 0024)."""
+
+    source: str
+    mode: str = ""
+    gates: list[GovernanceGate] = Field(default_factory=list)
+    blocks: str | None = None
+    phase: str | None = None
+    grants: list[str] = Field(default_factory=list)
+
+
+class GovernanceStatusUpdated(ProtocolModel):
+    session_id: str
+    providers: list[GovernanceProvider] = Field(default_factory=list)
 
 
 class SessionResumeParams(SessionOpenParams):
@@ -1192,6 +1256,12 @@ type PeerToolRefusal = Literal["not_delivered_in_time", "session_busy"]
 PEER_SEND_NOT_DELIVERED_IN_TIME: Final = "not_delivered_in_time"
 PEER_SESSION_BUSY: Final = "session_busy"
 
+# `details.reason` of a peer's `callback/result` refusal: no grant over the
+# target at all, or a grant without the power the callback kind needs.
+type PeerAnswerRefusal = Literal["not_granted", "missing_power"]
+PEER_ANSWER_NOT_GRANTED: Final = "not_granted"
+PEER_ANSWER_MISSING_POWER: Final = "missing_power"
+
 # Whether a message another session sends may start a turn on an idle session.
 type PeerDelivery = Literal["queue", "start_turn"]
 # Spelled out here rather than imported from vibe.core.types: the protocol is
@@ -1404,6 +1474,67 @@ type StorageUsageRefreshReason = Literal[
     "fresh", "already_running", "running_elsewhere"
 ]
 STORAGE_USAGE_UPDATED: Final = "storage/usage/updated"
+WORKFLOWS_RUNS_UPDATED: Final = "workflows/runs/updated"
+
+
+class WorkflowGateView(ProtocolModel):
+    kind: str = "await_user"
+    message: str = ""
+
+
+class WorkflowRunChildView(ProtocolModel):
+    session_id: str | None = None
+    invocation_id: str | None = None
+    status: str = "running"
+    label: str | None = None
+    phase: str | None = None
+    model: str | None = None
+    duration_ms: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+
+
+class WorkflowRunView(ProtocolModel):
+    run_id: str = ""
+    display_name: str = ""
+    workflow_name: str = ""
+    status: str = "running"
+    phases: list[str] = Field(default_factory=list)
+    current_phase: str | None = None
+    phase_states: list[str] = Field(default_factory=list)
+    description: str | None = None
+    agents_admitted: int = 0
+    agent_budget: int = 0
+    created_at: float = 0.0
+    settled_at: float | None = None
+    elapsed_ms: int = 0
+    error: str | None = None
+    pause_message: str | None = None
+    gates: list[WorkflowGateView] = Field(default_factory=list)
+    children: list[WorkflowRunChildView] = Field(default_factory=list)
+
+
+class WorkflowRunsWatchParams(ProtocolModel):
+    pass
+
+
+class WorkflowRunsWatchResponse(ProtocolModel):
+    pass
+
+
+class WorkflowRunsUpdatedParams(ProtocolModel):
+    runs: list[WorkflowRunView] = Field(default_factory=list)
+
+
+class WorkflowControlParams(ProtocolModel):
+    session_id: str
+    run_id: str
+    action: Literal["pause", "stop", "resume"]
+
+
+class WorkflowControlResponse(ProtocolModel):
+    ok: bool = False
+    message: str | None = None
 
 
 class StorageUsageReadParams(ProtocolModel):
@@ -2464,6 +2595,52 @@ class SkillsListResponse(ProtocolModel):
     skills: list[SkillSummary]
 
 
+class InputResourceItem(ProtocolModel):
+    """One completable ``@`` resource; ``name`` is the token inserted on accept."""
+
+    name: str
+    label: str = ""
+    description: str = ""
+
+
+class InputCommandArgument(ProtocolModel):
+    """One argument slot of a slash command; ``values`` names a value list."""
+
+    name: str
+    values: str | None = None
+    description: str = ""
+
+
+class InputCommandSpec(ProtocolModel):
+    """A slash command the server serves; ``description`` defaults so an older client still parses."""
+
+    aliases: list[str] = Field(default_factory=list)
+    arguments: list[InputCommandArgument] = Field(default_factory=list)
+    description: str = ""
+
+
+class InputResourcesReadParams(ProtocolModel):
+    session_id: str
+
+
+class InputResourcesReadResponse(ProtocolModel):
+    """The typed ``@`` prefixes' lists in one read: sessions, agents, skills, tools.
+
+    Completion provider data is owned by the app server and served through this
+    read; per-keystroke scoring and popups stay in each client. ``commands``
+    and ``valueLists`` serve the slash-command registry (aliases, help text)
+    and its fixed argument value sets; both default so an
+    older client still parses the read.
+    """
+
+    sessions: list[InputResourceItem] = Field(default_factory=list)
+    agents: list[InputResourceItem] = Field(default_factory=list)
+    skills: list[InputResourceItem] = Field(default_factory=list)
+    tools: list[InputResourceItem] = Field(default_factory=list)
+    commands: list[InputCommandSpec] = Field(default_factory=list)
+    value_lists: dict[str, list[str]] = Field(default_factory=dict)
+
+
 class SkillsLocalListParams(ProtocolModel):
     project_root: str | None = None
     # Apply the project's own config layers, as a session trusting it would.
@@ -2901,6 +3078,47 @@ class DiagnosticsLogsReadResponse(ProtocolModel):
     logs: DebugLogPage
 
 
+class DiagnosticsMemorySnapshotParams(ProtocolModel):
+    session_id: str
+    tracemalloc: bool = False
+    """Start allocation tracing when it is off.
+
+    Tracing starts only when a caller passes ``tracemalloc=true`` here, stays
+    on across calls until a call passes ``stop_tracemalloc``, and a default
+    snapshot never starts it. Leaving it on costs memory: every allocation's
+    traceback stays recorded while tracing runs, so pass ``stopTracemalloc``
+    when done.
+    """
+    stop_tracemalloc: bool = False
+
+
+class MemoryTypeCensusEntry(ProtocolModel):
+    type: str
+    count: int
+    bytes: int
+
+
+class TracemallocSite(ProtocolModel):
+    file: str
+    line: int
+    bytes: int
+
+
+class DiagnosticsMemorySnapshotResponse(ProtocolModel):
+    rss_bytes: int
+    peak_rss_bytes: int
+    object_count: int
+    type_census: list[MemoryTypeCensusEntry]
+    gc_counts: list[int]
+    gc_collections: list[int]
+    tracemalloc_running: bool
+    tracemalloc_top: list[TracemallocSite]
+    session_history_entries: int = 0
+    """History entries the session's in-memory state holds."""
+    session_retained_output_chars: int = 0
+    """Output chars those entries retain after the retention cap."""
+
+
 class ConnectorCatalogToolView(ProtocolModel):
     name: str
     description: str | None = None
@@ -3255,6 +3473,36 @@ class WorkspaceWorktreeListParams(ProtocolModel):
 class WorkspaceGitBranchChanges(ProtocolModel):
     additions: int
     deletions: int
+
+
+class GitStatusWatchParams(ProtocolModel):
+    """the client asks to watch the attached session's git status."""
+
+    session_id: str
+
+
+class GitStatusView(ProtocolModel):
+    """One probed view of the session checkout; every field defaulted for skew."""
+
+    branch: str | None = None
+    worktree: str | None = None
+    insertions: int = 0
+    deletions: int = 0
+    conflicts: bool = False
+    staged: bool = False
+    unstaged: bool = False
+    untracked: bool = False
+    pull_request: int | None = None
+
+
+class GitStatusUpdatedParams(ProtocolModel):
+    """pushed once at watch, then only when the view changes.
+
+    `git` is null when the session has no cwd or the cwd is not a repository.
+    """
+
+    session_id: str
+    git: GitStatusView | None = None
 
 
 class WorkspaceLinkedWorktree(ProtocolModel):
@@ -3914,6 +4162,17 @@ class TelemetryRecordParams(ProtocolModel):
     correlate_last_request: bool = False
 
 
+class NarrationExplainParams(ProtocolModel):
+    session_id: str
+    kind: str
+    input: str
+    output: str | None = None
+
+
+class NarrationExplainResponse(ProtocolModel):
+    explanation: str | None = None
+
+
 class NarrationSummarizeParams(ProtocolModel):
     session_id: str
     user_message: str
@@ -4231,6 +4490,43 @@ class TurnInterruptResponse(EventWatermarkResponse):
     accepted: Literal[True] = True
 
 
+class TurnTalkOpenParams(ProtocolModel):
+    session_id: str
+    expected_turn_id: str
+
+
+class TurnTalkOpenResponse(EventWatermarkResponse):
+    accepted: Literal[True] = True
+
+
+class TurnTalkMessageParams(ProtocolModel):
+    idempotency_key: str | None = None
+    session_id: str
+    expected_turn_id: str
+    message: list[ContentBlock]
+    client_user_message_id: str | None = None
+    user_display_content: UserDisplayContent | None = None
+    inject_invoked_skill: bool = True
+    mention_stats: MentionStats | None = None
+
+    @property
+    def input(self) -> list[ContentBlock]:
+        return self.message
+
+
+class TurnTalkMessageResponse(EventWatermarkResponse):
+    accepted: Literal[True] = True
+
+
+class TurnTalkResumeParams(ProtocolModel):
+    session_id: str
+    expected_turn_id: str
+
+
+class TurnTalkResumeResponse(EventWatermarkResponse):
+    accepted: Literal[True] = True
+
+
 class ContextInjectParams(ProtocolModel):
     session_id: str
     input: list[ContentBlock]
@@ -4251,6 +4547,116 @@ class CallbackCallParams(ProtocolModel):
 class CallbackCallResponse(ProtocolModel):
     callback_id: str
     accepted: bool = True
+
+
+class CallbackWaitedParams(ProtocolModel):
+    """One open approval or question waited ten minutes."""
+
+    session_id: str
+    callback_id: str
+    kind: str
+    title: str
+    waited_ms: int = Field(ge=0)
+
+
+class OpenAskWatchParams(ProtocolModel):
+    """the client asks for the open asks of its attached session.
+
+    Takes no session id: the feed covers the connection's attached root only,
+    and its children if read_open_callbacks returns them.
+    """
+
+
+class OpenAskReadParams(ProtocolModel):
+    pass
+
+
+class OpenAsk(ProtocolModel):
+    """One open approval or question, flattened to strings.
+
+    A peer reads it without the callback schema. `opened_at` is epoch
+    milliseconds, the entry's own `created_at`. `clearers` names the peer
+    sessions whose grant lets them answer it.
+    """
+
+    session_id: str = ""
+    session_title: str = ""
+    callback_id: str = ""
+    kind: Literal["approval", "user_input"] = "approval"
+    tool_name: str = ""
+    question: str = ""
+    question_count: int = Field(default=0, ge=0)
+    reason: str = ""
+    opened_at: int = Field(default=0, ge=0)
+    clearers: list[str] = Field(default_factory=list)
+
+
+class OpenAskList(ProtocolModel):
+    asks: list[OpenAsk] = Field(default_factory=list)
+
+
+class DecisionsWatchParams(ProtocolModel):
+    """the client asks to watch one session's decision log.
+
+    The session must be the connection's attached root; any other id is
+    NOT_FOUND.
+    """
+
+    session_id: str = ""
+
+
+class PublicDecisionLine(ProtocolModel):
+    """One line of the root's decision log, as a client renders it.
+
+    The store behind it is the mistty-decisions plugin's on-disk log, which
+    keeps no hit count, so `hits` stays at its 2.x default of 1.
+    """
+
+    id: str = ""
+    session_id: str = ""
+    kind: str = ""
+    summary: str = ""
+    evidence: list[str] = Field(default_factory=list)
+    rejected: str = ""
+    undo: str = ""
+    author: str = "model"
+    hits: int = Field(default=1, ge=1)
+    created_at: str = ""
+    verdict: str = "open"
+    verdict_note: str = ""
+
+
+class DecisionsUpdatedParams(ProtocolModel):
+    """The root's decision log after a change: the exact open count, and the
+    newest open lines then the newest settled ones.
+    """
+
+    session_id: str = ""
+    open: int = Field(default=0, ge=0)
+    lines: list[PublicDecisionLine] = Field(default_factory=list)
+
+
+class InputSuggestionsWatchParams(ProtocolModel):
+    """the client asks to watch one session's next-step suggestions.
+
+    The session must be the connection's attached root; any other id is
+    NOT_FOUND. A suggestion only fills the input; nothing auto-submits.
+    """
+
+    session_id: str = ""
+
+
+class InputSuggestion(ProtocolModel):
+    """One next-step suggestion; fills the input only, never runs anything."""
+
+    label: str = ""
+    insert: str = ""
+    reason: str = ""
+
+
+class InputSuggestionsUpdatedParams(ProtocolModel):
+    session_id: str = ""
+    suggestions: list[InputSuggestion] = Field(default_factory=list)
 
 
 SESSION_SPAWN_METHOD = "session/spawn"
@@ -4624,6 +5030,10 @@ class CallbackResult(ProtocolModel):
 
 
 class CallbackResultParams(ProtocolModel):
+    # No author field on purpose: a peer's identity comes from the
+    # connection handshake (``InitializeParams.peer_author_session_id``),
+    # never from a field on the request, so a peer cannot name another
+    # session to borrow its grant.
     session_id: str
     result: CallbackResult
 

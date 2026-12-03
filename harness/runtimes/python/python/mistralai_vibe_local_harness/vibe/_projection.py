@@ -25,7 +25,6 @@ from mistralai_vibe_local_harness.protocol import (
     RustLLMCallAction,
     RustModelToolCallPart,
     RustNotificationReceivedObservation,
-    RustProtocolError,
     RustProvidedToolCall,
     RustProvidedToolCallAction,
     RustReasoningPart,
@@ -1818,30 +1817,6 @@ def _completed_compaction_entry(
     )
 
 
-def _compaction_failure_reason(
-    error: RustProtocolError,
-) -> Literal["tool_call", "empty_summary"] | None:
-    """Map a Core summary rejection to its public compaction-failure reason.
-
-    Core collapses every summary-content rejection into a single
-    ``invalid_compaction_summary`` code, so the ``tool_call`` vs ``empty_summary``
-    distinction is recovered from the Core-owned message. Other failure codes
-    (size overflow, provider stream) have no summary-failure reason and return
-    ``None``, so the Host emits ``auto_compact_triggered`` but not
-    ``compaction_failed`` for them. This matches the Core error strings in
-    ``core/src/core/features/compaction/execution.rs``.
-    """
-    if error.code != "invalid_compaction_summary":
-        return None
-    message = error.message.lower()
-    if "tool call" in message:
-        return "tool_call"
-    if "empty" in message:
-        return "empty_summary"
-    # A malformed-delimiter summary produced no usable text either.
-    return "empty_summary"
-
-
 def _failed_compaction_entry(
     session_id: str,
     entries: Sequence[JsonObject],
@@ -1862,9 +1837,9 @@ def _failed_compaction_entry(
             "trigger": observation.trigger,
             "attempt": observation.attempt,
             "error": {"code": observation.error.code},
-            # Public summary-failure reason, recovered where the Core message is
-            # available; None for size overflow or provider-stream failures.
-            "reason": _compaction_failure_reason(observation.error),
+            # The summary-failure reason Core carried on the observation; None
+            # for size overflow, provider-stream failures, or an older Core.
+            "reason": observation.reason,
         },
     )
 

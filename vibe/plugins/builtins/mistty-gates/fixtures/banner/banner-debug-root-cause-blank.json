@@ -1,0 +1,17 @@
+{
+  "state": "debug-root-cause-blank",
+  "event": {
+    "session_id": "s1",
+    "cwd": "/repo",
+    "parent_session_id": null,
+    "hook_event_name": "pre_agent"
+  },
+  "expect": {
+    "exit_code": 0,
+    "reply": {
+      "hook_specific_output": {
+        "additional_context": "Gates (mistty-gates): mode debug. Refused now: every edit but the plan, until a root cause is recorded. The user opens it with `mistty-gov root-cause \"<text>\"`. Never run mistty-gov yourself."
+      }
+    }
+  }
+}

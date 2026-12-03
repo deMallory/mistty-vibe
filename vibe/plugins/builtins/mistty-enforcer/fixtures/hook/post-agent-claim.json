@@ -1,0 +1,10 @@
+{
+  "hook_event_name": "post_agent",
+  "session_id": "s-proof",
+  "parent_session_id": null,
+  "transcript_path": "/tmp/s-proof/transcript.jsonl",
+  "cwd": "/repo",
+  "agent_name": "default",
+  "turn_id": "turn-1",
+  "response_text": "All tests pass."
+}

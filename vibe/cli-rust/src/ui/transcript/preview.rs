@@ -58,6 +58,7 @@ pub fn draw_tail(
     f: &mut Frame,
     area: Rect,
     transcript: &Transcript,
+    explain: &crate::explain::ExplainState,
     cache: &mut TranscriptCache,
     markdown_cache: &mut markdown::MarkdownCache,
     shown: Shown<'_>,
@@ -84,6 +85,7 @@ pub fn draw_tail(
         markdown_cache,
         expanded,
         transcript,
+        explain,
         width,
         (false, false, details),
         u16::MAX,
@@ -130,6 +132,7 @@ pub fn draw_tail(
         },
         mouse.filter(|&(x, y)| area.contains((x, y).into())),
         transcript,
+        explain,
         f,
         Viewport {
             layout,
@@ -169,6 +172,7 @@ pub fn draw_tail(
             0,
             QueueView::default(),
             false,
+            explain,
             // The paint above filled the cache: this pass reads it back rather
             // than parsing and highlighting every visible entry again.
             Some(&mut *markdown_cache),

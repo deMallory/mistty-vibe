@@ -108,6 +108,8 @@ enum ProgramInputTransition {
         effective_call: ExternalToolCall,
         grant_key: GrantKey,
         programmatic_name: ProgrammaticName,
+        /// Set when a pre-tool hook asked for this approval.
+        hook_reason: Option<Vec<ContentBlock>>,
     },
     ContinueAfterPreHook {
         action_id: String,
@@ -1052,6 +1054,7 @@ impl ProgramExecution {
                                         .resolve_programmatic_name(&effective_call)?,
                                     effective_call,
                                     grant_key,
+                                    hook_reason: None,
                                 },
                                 warning: None,
                             },
@@ -1075,6 +1078,51 @@ impl ProgramExecution {
                                     *result,
                                 ),
                             },
+                        })
+                    }
+                    (
+                        Some((HookSide::Pre, original)),
+                        HookResult::PreToolCall(PreToolCallOutput::Ask { reason }),
+                    ) => {
+                        let arguments = original.call.call.arguments().clone();
+                        let effective_call =
+                            match context.effective_call(&original.call, arguments)? {
+                                EffectiveCall::Valid(effective_call) => effective_call,
+                                EffectiveCall::Invalid { detail } => {
+                                    let (result, warning) = original
+                                        .invalid_pre_hook_arguments(&detail, context.turn_id())?;
+                                    return Ok(ClassifiedProgramInput {
+                                        warning: Some(warning),
+                                        ..ClassifiedProgramInput::resume_after_hook(
+                                            action_id,
+                                            &original.call,
+                                            result,
+                                        )
+                                    });
+                                }
+                            };
+                        // A hook asked for a person: a policy allow does not skip
+                        // the prompt, but a policy deny still wins.
+                        let grant_key = context.grant_key(&effective_call);
+                        Ok(match context.admit(&effective_call).with_hook_ask(grant_key) {
+                            Admission::Deny(result) => ClassifiedProgramInput::resume_after_hook(
+                                action_id,
+                                &effective_call,
+                                result,
+                            ),
+                            Admission::Ask(grant_key) => ClassifiedProgramInput {
+                                accepted_result: None,
+                                transition: ProgramInputTransition::AwaitApprovalAfterPreHook {
+                                    action_id,
+                                    programmatic_name: context
+                                        .resolve_programmatic_name(&effective_call)?,
+                                    effective_call,
+                                    grant_key,
+                                    hook_reason: Some(reason),
+                                },
+                                warning: None,
+                            },
+                            Admission::Run => unreachable!("a hook ask never admits as run"),
                         })
                     }
                     (
@@ -1208,12 +1256,14 @@ impl ProgramExecution {
                 effective_call,
                 grant_key,
                 programmatic_name,
+                hook_reason,
             } => {
                 let approval = self.await_approval_after_pre_hook(
                     &action_id,
                     effective_call,
                     grant_key,
                     programmatic_name,
+                    hook_reason,
                     context.turn_id(),
                 )?;
 

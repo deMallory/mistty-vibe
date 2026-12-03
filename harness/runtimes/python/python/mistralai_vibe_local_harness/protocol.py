@@ -440,6 +440,22 @@ RustOutputLimitRecovery = Annotated[
 ]
 
 
+class RustReasoningGuardSettings(RustProtocolModel):
+    """When a model call whose reasoning loops on itself is stopped."""
+
+    min_line_chars: Annotated[int, Field(ge=1)]
+    repeat_limit: Annotated[int, Field(ge=2)]
+    window_chars: Annotated[int, Field(ge=1)]
+    max_reasoning_chars: Annotated[int, Field(ge=1)]
+    max_reasoning_ms: Annotated[int, Field(ge=1)]
+
+
+class RustProviderRetrySettings(RustProtocolModel):
+    """How long a turn waits out a provider outage before it fails."""
+
+    max_wait_ms: Annotated[int, Field(ge=1)]
+
+
 class RustTurnSettings(RustProtocolModel):
     max_iterations: Annotated[int, Field(gt=0)] | None = None
     # Omitted while unset, as Core omits it, so configs and digests recorded
@@ -452,6 +468,14 @@ class RustTurnSettings(RustProtocolModel):
     output_limit_recovery: RustOutputLimitRecovery = Field(
         default_factory=RustDisabledOutputLimitRecovery,
         exclude_if=lambda value: value.mode == "disabled",
+    )
+    # Omitted while unset, as Core omits it.
+    provider_retry: RustProviderRetrySettings | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    # Omitted while unset, as Core omits it.
+    reasoning_guard: RustReasoningGuardSettings | None = Field(
+        default=None, exclude_if=lambda value: value is None
     )
 
 
@@ -1583,6 +1607,8 @@ class RustContextCompactionFailedObservation(RustProtocolModel):
     attempt: int = Field(gt=0)
     trigger: Literal["automatic", "manual"]
     error: RustProtocolError
+    # The summary-failure reason; absent on an older Core.
+    reason: Literal["tool_call", "empty_summary"] | None = None
 
 
 type RustWarningCode = Literal[
@@ -1626,6 +1652,27 @@ class RustTurnInterruptedObservation(RustProtocolModel):
     )
 
 
+class RustTurnHeldObservation(RustProtocolModel):
+    """The Core opened the talk hold at a tool boundary (ADR 0033).
+
+    No model step and no tool call run until the user resumes or interrupts.
+    """
+
+    type: Literal["turn_held"] = "turn_held"
+    turn_id: str
+
+
+class RustTurnReleasedObservation(RustProtocolModel):
+    """The talk hold released (ADR 0033).
+
+    A talk resume or the pause budget ended it, and the turn's next model
+    step carries the talk in its context.
+    """
+
+    type: Literal["turn_released"] = "turn_released"
+    turn_id: str
+
+
 RustObservation = Annotated[
     RustTurnStartedObservation
     | RustTurnSteeringReceivedObservation
@@ -1645,6 +1692,8 @@ RustObservation = Annotated[
     | RustWarningObservation
     | RustTurnCompletedObservation
     | RustTurnInterruptedObservation
+    | RustTurnHeldObservation
+    | RustTurnReleasedObservation
     | RustTurnFailedObservation,
     Field(discriminator="type"),
 ]
@@ -1662,6 +1711,10 @@ class RustCompactingTurn(RustProtocolModel):
 class RustRunningTurn(RustProtocolModel):
     status: Literal["running"] = "running"
     turn_id: str
+    # ADR 0033: the turn's talk hold is open, so the agent answers talk
+    # messages with no tools until a resume releases it. Absent in states a
+    # Core without the talk hold reports, which read as not held.
+    held: bool = False
 
 
 class RustCompletedTurn(RustProtocolModel):
@@ -1966,6 +2019,11 @@ class RustPreToolCallContinue(RustProtocolModel):
     effective_arguments: JsonObject = Field(default_factory=dict)
 
 
+class RustPreToolCallAsk(RustProtocolModel):
+    type: Literal["ask"] = "ask"
+    reason: list[RustContentBlock] = Field(min_length=1)
+
+
 class RustPreAgentTurnHookResult(RustProtocolModel):
     hook: Literal["pre_agent_turn"] = "pre_agent_turn"
     output: Annotated[
@@ -1991,7 +2049,8 @@ class RustPostAgentTurnHookResult(RustProtocolModel):
 class RustPreToolCallHookResult(RustProtocolModel):
     hook: Literal["pre_tool_call"] = "pre_tool_call"
     output: Annotated[
-        RustPreToolCallContinue | RustHookSkip, Field(discriminator="type")
+        RustPreToolCallContinue | RustPreToolCallAsk | RustHookSkip,
+        Field(discriminator="type"),
     ]
 
 
@@ -2086,6 +2145,22 @@ class RustInterruptEvent(RustProtocolModel):
     reason: str | None = None
 
 
+class RustTalkHoldRequestedEvent(RustProtocolModel):
+    type: Literal["talk_hold_requested"] = "talk_hold_requested"
+    expected_turn_id: str = Field(min_length=1)
+
+
+class RustTalkMessageEvent(RustProtocolModel):
+    type: Literal["talk_message"] = "talk_message"
+    expected_turn_id: str = Field(min_length=1)
+    content: list[RustContentBlock] = Field(min_length=1)
+
+
+class RustTalkResumeEvent(RustProtocolModel):
+    type: Literal["talk_resume"] = "talk_resume"
+    expected_turn_id: str = Field(min_length=1)
+
+
 RustEvent = Annotated[
     RustUserMessageEvent
     | RustAgentMessageEvent
@@ -2106,7 +2181,10 @@ RustEvent = Annotated[
     | RustFilesystemSucceededEvent
     | RustFilesystemFailedEvent
     | RustFailTurnEvent
-    | RustInterruptEvent,
+    | RustInterruptEvent
+    | RustTalkHoldRequestedEvent
+    | RustTalkMessageEvent
+    | RustTalkResumeEvent,
     Field(discriminator="type"),
 ]
 
@@ -2541,6 +2619,7 @@ __all__ = [
     "RustPreAgentTurnHookResult",
     "RustPreLlmCallHookAction",
     "RustPreLlmCallHookResult",
+    "RustPreToolCallAsk",
     "RustPreToolCallContinue",
     "RustPreToolCallHookAction",
     "RustPreToolCallHookResult",
@@ -2607,8 +2686,10 @@ __all__ = [
     "RustTurn",
     "RustTurnCompletedObservation",
     "RustTurnFailedObservation",
+    "RustTurnHeldObservation",
     "RustTurnInputKind",
     "RustTurnInterruptedObservation",
+    "RustTurnReleasedObservation",
     "RustTurnSettings",
     "RustTurnStartedObservation",
     "RustTurnSteeredObservation",

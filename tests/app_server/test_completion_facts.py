@@ -31,6 +31,7 @@ from vibe.app_server._completion_facts import (
 )
 from vibe.app_server.run_export import RunOutcome
 from vibe.core.config import ModelConfig, ProviderConfig
+from vibe.core.config._defaults import AUTO_COMPACT_CONTEXT_WINDOW_FRACTION
 from vibe.core.types import Backend
 
 _TEXT_AND_IMAGE = (InputModality.TEXT, InputModality.IMAGE)
@@ -185,11 +186,10 @@ def test_only_the_agent_route_warns() -> None:
 @pytest.mark.parametrize(
     ("window", "threshold", "fitted", "bounds", "fit", "moved"),
     [
-        (262_144, 800_000, 238_144, "50000 to 238144", "too high for", "capped"),
         (100_000, 100_000, 76_000, "50000 to 76000", "too high for", "capped"),
         (100_000, 20_000, 50_000, "50000 to 76000", "too low for", "raised"),
     ],
-    ids=["above-range", "at-window", "below-range"],
+    ids=["at-window", "below-range"],
 )
 def test_a_threshold_outside_the_window_range_is_fitted_with_a_warning(
     window: int, threshold: int, fitted: int, bounds: str, fit: str, moved: str
@@ -216,6 +216,27 @@ def test_a_threshold_inside_the_window_range_does_not_warn() -> None:
 
     assert route.compaction_threshold == 60_000
     assert route.threshold_warning is None
+
+
+def test_a_threshold_above_eighty_percent_of_the_window_is_capped_with_a_warning() -> (
+    None
+):
+    window = 262_144
+    threshold = 800_000
+    model = _model(max_context_length=window, auto_compact_threshold=threshold)
+
+    route = compile_agent_route_facts(_provider(), model)
+    facts = compile_session_model_facts(_provider(), model, model)
+
+    capped = int(window * AUTO_COMPACT_CONTEXT_WINDOW_FRACTION)
+    assert route.compaction_threshold == capped
+    assert facts.agent.compaction_threshold == capped
+    assert route.threshold_warning == (
+        f"Model 'custom-model': auto_compact_threshold {threshold} is above "
+        f"{AUTO_COMPACT_CONTEXT_WINDOW_FRACTION:.0%} of max_context_length {window}, "
+        f"so it was capped automatically to {capped}. Set auto_compact_threshold "
+        "at or below that value or remove it."
+    )
 
 
 @pytest.mark.parametrize(

@@ -16,6 +16,7 @@ from typing import Any
 from vibe.app_server._background_worker import BackgroundWorker
 from vibe.app_server._config_changes import ConfigChanges
 from vibe.app_server._experiments_service import ExperimentsService
+from vibe.app_server._governance_feed import GovernanceReports
 from vibe.app_server._keep_awake import KeepAwake
 from vibe.app_server._left_turns import LeftTurns
 from vibe.app_server._listed_rows import ListedRows
@@ -34,6 +35,7 @@ from vibe.app_server._skill_watch import SharedSkillWatch
 from vibe.app_server._storage_usage import StorageUsageService
 from vibe.app_server._turns_in_flight import answer_for_process
 from vibe.app_server._turns_in_flight_peers import APP_SERVERS, TurnsInFlightPeers
+from vibe.app_server._uncommitted_turn import UncommittedTurns
 from vibe.app_server._vibe_bot import (
     VIBE_BOT_CLIENT_ID_FILE,
     VibeBotLocalSessions,
@@ -205,6 +207,9 @@ def fake_process_services(
         session_hosts=session_hosts,
         platform_credential_lenders=PlatformCredentialLenders(),
         left_turns=left_turns,
+        # Fresh per test: a test about governance passes its own.
+        governance_reports=GovernanceReports(),
+        uncommitted_turns=UncommittedTurns(),
         session_states=session_states,
         turns_in_flight_peers=TurnsInFlightPeers(
             answer_for_process(

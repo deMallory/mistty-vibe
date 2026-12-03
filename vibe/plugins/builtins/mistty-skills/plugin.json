@@ -1,0 +1,15 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mistty-skills",
+  "version": "0.1.0",
+  "description": "Eight working skills: design docs, ADRs, tests, mutation checks, Python style, CI pinning, worker orchestration, PR Rust lessons.",
+  "author": {
+    "name": "deMallory"
+  },
+  "extensions": {
+    "ai.mistral.vibe": {
+      "schemaVersion": 1,
+      "toolNamespace": "mistty_skills"
+    }
+  }
+}

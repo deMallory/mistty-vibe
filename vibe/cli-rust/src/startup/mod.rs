@@ -160,8 +160,14 @@ pub async fn initialize_connection(client: &Client) -> Result<String> {
         },
         capabilities: ClientCapabilities {
             callback_kinds: CALLBACK_KINDS.iter().map(|k| (*k).into()).collect(),
+            // off unless `[session_peers] enabled` is set in
+            // `$VIBE_HOME/config.toml`; with it off the server never offers the
+            // session tools and the wire is unchanged.
+            session_peers: crate::server::session_peers::advertised(),
             ..Default::default()
         },
+        // the launch claim, presented once; absent means no claim.
+        launch_secret: client.launch_secret(),
     };
     let value = serde_json::to_value(&init)?;
     let initialized = client

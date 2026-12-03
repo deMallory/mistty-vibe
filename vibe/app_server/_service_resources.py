@@ -16,6 +16,8 @@ from vibe.app_server.protocol import (
     FeedbackRecordParams,
     FeedbackShouldShowParams,
     FeedbackShouldShowResponse,
+    NarrationExplainParams,
+    NarrationExplainResponse,
     NarrationSummarizeParams,
     NarrationSummarizeResponse,
     Notification,
@@ -199,6 +201,22 @@ class NarrationResource:
             ),
         )
         return response.summary
+
+    async def explain(self, *, kind: str, input: str, output: str | None) -> str | None:
+        client = await self._connection.connect()
+        response = validate_wire(
+            NarrationExplainResponse,
+            await client.request(
+                "narration/explain",
+                NarrationExplainParams(
+                    session_id=self._state.session_id,
+                    kind=kind,
+                    input=input,
+                    output=output,
+                ),
+            ),
+        )
+        return response.explanation
 
 
 class TelemetryResource:

@@ -27,11 +27,14 @@ pub struct ChildHandle {
 
 impl ChildHandle {
     /// Launch the app-server with `extra_args` and `env`, its stderr drained to the log.
+    /// Returns the child, its stdio, and the per-launch secret (base64) written to
+    /// the child's fd 3; `None` on Windows, where no fd 3 is passed and
+    /// every channel records "unclaimed".
     pub(super) fn launch(
         launch: &Launch,
         extra_args: &[&str],
         env: &[(&str, &str)],
-    ) -> Result<(Self, ChildStdin, ChildStdout)> {
+    ) -> Result<(Self, ChildStdin, ChildStdout, Option<String>)> {
         let mut cmd = Command::new(&launch.program);
         cmd.args(&launch.args)
             .args(extra_args)
@@ -61,14 +64,45 @@ impl ChildHandle {
         }
         crate::child_env::strip_tokio_command(&mut cmd);
 
-        let mut child = Self::spawn(&mut cmd)
-            .with_context(|| format!("failed to spawn `{}`", launch.program))?;
+        // The per-launch secret : 32 random bytes on a pipe whose read
+        // end is mapped to the child's fd 3, the one channel no other channel of
+        // the process can read. The fd is flagged so the server touches it only
+        // when this launch passed one. Registered before spawn; delivered after.
+        // Unix only: on Windows the child never gets fd 3.
+        #[cfg(unix)]
+        let secret_pipe = launch_secret_pipe(&mut cmd)?;
+        // The marker is an env var, not an argument: an older app-server found
+        // on PATH would reject an unknown flag and never start (ADR 0014),
+        // while it ignores the variable. The server pops it before spawning.
+        #[cfg(unix)]
+        cmd.env("VIBE_LAUNCH_SECRET_FD", "3");
+
+        let mut child = match Self::spawn(&mut cmd) {
+            Ok(child) => child,
+            Err(error) => {
+                // The child never ran, so it never got fd 3: close the pipe's
+                // parent ends here instead of leaking them.
+                #[cfg(unix)]
+                // SAFETY: both fds are live pipe ends from launch_secret_pipe,
+                // and no child is running, so closing them races nothing.
+                unsafe {
+                    libc::close(secret_pipe.1[0]);
+                    libc::close(secret_pipe.1[1]);
+                }
+                return Err(error)
+                    .with_context(|| format!("failed to spawn `{}`", launch.program));
+            }
+        };
+        #[cfg(unix)]
+        let launch_secret = deliver_launch_secret(secret_pipe);
+        #[cfg(not(unix))]
+        let launch_secret: Option<String> = None;
         let stdin = child.child.stdin.take().context("child stdin missing")?;
         let stdout = child.child.stdout.take().context("child stdout missing")?;
         if let Some(stderr) = child.child.stderr.take() {
             crate::work::spawn_daemon(super::stderr::drain(stderr));
         }
-        Ok((child, stdin, stdout))
+        Ok((child, stdin, stdout, launch_secret))
     }
 
     fn spawn(cmd: &mut Command) -> Result<Self> {
@@ -123,6 +157,69 @@ impl ChildHandle {
 impl Drop for ChildHandle {
     fn drop(&mut self) {
         self.kill_tree();
+    }
+}
+
+/// The per-launch secret pipe : 32 random bytes whose read end is
+/// mapped to the child's fd 3, so only the spawner can hand the server a value
+/// no other channel of the process can see. Returns the bytes and the pipe's
+/// two parent-side ends; the read end is closed and the secret written after
+/// spawn, in `deliver_launch_secret`.
+#[cfg(unix)]
+fn launch_secret_pipe(cmd: &mut Command) -> Result<([u8; 32], [libc::c_int; 2])> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).context("launch secret RNG")?;
+    let mut fds = [0 as libc::c_int; 2];
+    // SAFETY: `fds` is a valid two-element buffer that pipe fills with the ends.
+    if unsafe { libc::pipe(fds.as_mut_ptr()) } == -1 {
+        return Err(std::io::Error::last_os_error()).context("launch secret pipe");
+    }
+    for fd in fds {
+        // CLOEXEC on both ends: the child must not inherit the write end, and
+        // the read end survives exec only as fd 3 through the dup2 below.
+        // SAFETY: each fd is a live descriptor from pipe above.
+        unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+    }
+    let read_end = fds[0];
+    if read_end == 3 {
+        // The read end already is fd 3: keep it open across exec.
+        // SAFETY: fd 3 is the pipe's read end from pipe above.
+        unsafe { libc::fcntl(3, libc::F_SETFD, 0) };
+    } else {
+        // SAFETY: runs in the forked child before exec and makes only the
+        // async-signal-safe call dup2; dup2 clears CLOEXEC on the new fd 3.
+        unsafe {
+            cmd.pre_exec(move || {
+                if libc::dup2(read_end, 3) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
+    Ok((bytes, fds))
+}
+
+/// Deliver the per-launch secret : close the parent's read end, write
+/// the 32 bytes, close the write end, so the server's boot read of fd 3 sees
+/// the bytes then EOF. Returns the base64 wire form, or `None` when the write
+/// failed (the child died at spawn; it then reads EOF and claims nothing).
+#[cfg(unix)]
+fn deliver_launch_secret((bytes, fds): ([u8; 32], [libc::c_int; 2])) -> Option<String> {
+    use base64::Engine as _;
+
+    // SAFETY: both fds are live pipe ends from launch_secret_pipe; 32 bytes fit
+    // the pipe buffer, so the single write cannot block.
+    let written = unsafe {
+        libc::close(fds[0]);
+        let n = libc::write(fds[1], bytes.as_ptr().cast(), bytes.len());
+        libc::close(fds[1]);
+        n
+    };
+    if written == bytes.len() as isize {
+        Some(base64::engine::general_purpose::STANDARD.encode(bytes))
+    } else {
+        None
     }
 }
 

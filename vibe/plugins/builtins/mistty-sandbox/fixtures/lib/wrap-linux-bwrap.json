@@ -1,0 +1,25 @@
+{
+  "call": "wrap_command",
+  "bin": [
+    "bwrap"
+  ],
+  "args": {
+    "command": "git status",
+    "cwd": "/repo",
+    "policy": {
+      "enabled": true,
+      "network": "allow",
+      "writable": [
+        "/repo"
+      ]
+    },
+    "platform": "linux"
+  },
+  "expect": {
+    "result": {
+      "command": "/fake-bin/bwrap --ro-bind / / --dev /dev --proc /proc --bind /repo /repo --die-with-parent --chdir /repo \u002d\u002d /bin/bash -c 'git status'",
+      "notice": "sandboxed: writes limited to the worktree",
+      "sandboxed": true
+    }
+  }
+}

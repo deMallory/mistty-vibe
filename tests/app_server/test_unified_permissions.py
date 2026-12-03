@@ -24,9 +24,9 @@ from tests.stubs.fake_config_orchestrator import FakeConfigOrchestrator
 from vibe.core.config.harness_files import HarnessFilesManager
 from vibe.core.tools.manager import ToolManager
 from vibe.core.tools.models import PermissionScope, ToolPermission
-from vibe.core.tools.permissions import PermissionStore
+from vibe.core.tools.permissions import PermissionStore, grants_file_for
 from vibe.core.trusted_folders import TrustedFoldersManager
-from vibe.permissions import RequiredPermission
+from vibe.permissions import PathGrantScope, RequiredPermission, path_grant_pattern
 
 pytest.importorskip("mistralai_vibe_local_harness.vibe")
 
@@ -2632,3 +2632,93 @@ async def test_text_written_to_a_live_powershell_is_checked_for_secret_files(
     assert held.secret_dump == "all of .env, which often holds API keys"
     assert answer.secret_dump is None
     assert held.powershell and answer.powershell
+
+
+@pytest.mark.asyncio
+async def test_a_timed_session_grant_covers_until_it_expires(tmp_path: Path) -> None:
+    """*Prepare*: A resolver whose permission store reads a fake clock; grant
+    ``npm test`` for the session with an 8 hour expiry.
+    *Do*: Resolve the command again before the expiry, then after it.
+    *Assert*: It runs, then asks again. The grant stops covering on its own.
+    """
+    # Prepare
+    now = [1_000.0]
+    store = PermissionStore(clock=lambda: now[0])
+    orchestrator = FakeConfigOrchestrator(build_test_vibe_config())
+    manager = ToolManager(
+        lambda: orchestrator.config,
+        defer_mcp=True,
+        cwd=tmp_path,
+        harness_files=HarnessFilesManager().for_session(tmp_path),
+        permission_getter=store.get_tool_permission,
+    )
+    resolver = UnifiedPermissionResolver(manager, store, orchestrator)
+    outcome = await resolver.resolve("file_system.bash", {"command": "npm test"})
+    await resolver.grant(
+        "file_system.bash",
+        _granted(outcome),
+        permanent=False,
+        expires_at=now[0] + 8 * 3600,
+    )
+
+    # Do
+    before = await resolver.resolve("file_system.bash", {"command": "npm test --watch"})
+    now[0] += 8 * 3600 + 1
+    after = await resolver.resolve("file_system.bash", {"command": "npm test --watch"})
+
+    # Assert
+    assert before.decision == "allow"
+    assert after.decision == "ask"
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_grant_persists_for_the_next_session(tmp_path: Path) -> None:
+    """*Prepare*: A resolver whose store is bound to one workspace's grant file
+    under a temporary Vibe home.
+    *Do*: Grant an outside path for the session with a directory scope, then
+    build a fresh store over the same file, as the next session would.
+    *Assert*: The fresh store covers paths under that folder only.
+    """
+    # Prepare
+    grants_dir = tmp_path / "home" / "grants"
+    grants_file = grants_file_for(str(tmp_path), grants_dir)
+    store = PermissionStore(grants_file, clock=lambda: 1_000.0)
+    orchestrator = FakeConfigOrchestrator(build_test_vibe_config())
+    manager = ToolManager(
+        lambda: orchestrator.config,
+        defer_mcp=True,
+        cwd=tmp_path,
+        harness_files=HarnessFilesManager().for_session(tmp_path),
+        permission_getter=store.get_tool_permission,
+    )
+    resolver = UnifiedPermissionResolver(manager, store, orchestrator)
+
+    # Do: grant the outside folder /tmp/shared for the session, directory scoped.
+    pattern = path_grant_pattern("/tmp/shared", PathGrantScope.DIRECTORY_RECURSIVE)
+    await resolver.grant(
+        "read_file",
+        (
+            RequiredPermission(
+                scope=PermissionScope.OUTSIDE_DIRECTORY,
+                invocation_pattern="/tmp/shared/config.json",
+                session_pattern=pattern,
+                label="/tmp/shared",
+                path_scope_root="/tmp/shared",
+            ),
+        ),
+        permanent=False,
+        directory="/tmp/shared",
+    )
+    next_session = PermissionStore(grants_file, clock=lambda: 1_000.0)
+
+    def permission(path: str) -> RequiredPermission:
+        return RequiredPermission(
+            scope=PermissionScope.OUTSIDE_DIRECTORY,
+            invocation_pattern=path,
+            session_pattern=path_grant_pattern(path, PathGrantScope.EXACT),
+            label=path,
+        )
+
+    # Assert
+    assert next_session.covers("read_file", permission("/tmp/shared/private/notes.txt"))
+    assert not next_session.covers("read_file", permission("/tmp/sibling/notes.txt"))

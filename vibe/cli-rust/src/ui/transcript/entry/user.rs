@@ -24,14 +24,14 @@ const LAST_ATTACHED_IMAGE: &str = "  └ attached image: ";
 /// The alias the harness gives a resumed image, which forgets its placeholder.
 const GENERIC_IMAGE_ALIAS: &str = "image";
 
-/// The queue header: a gap, the orange marker, the bold-italic label and the queue's keys, then a user message's separator.
+/// The queue header: a gap, the user-colour marker, the bold-italic label and the queue's keys, then a user message's separator.
 pub(super) fn push_queue_header(lines: &mut LinkedLines, width: u16, paused: bool, hints: &[Hint]) {
     let emphasis = Modifier::BOLD | Modifier::ITALIC;
     lines.push_gap();
     let mut spans = vec![
         Span::styled(
             QUEUE_HEADER_MARKER,
-            theme::text(theme::ORANGE).add_modifier(emphasis),
+            theme::text(theme::user_mark()).add_modifier(emphasis),
         ),
         Span::styled(
             QUEUE_HEADER_LABEL,
@@ -95,7 +95,7 @@ impl<'a> UserView<'a> {
     }
 }
 
-/// Marker and text styles: primary marker for a loop, italic when queued, reversed when highlighted.
+/// Marker and text styles: primary marker for a loop, the user colour when the user typed it, italic when queued, reversed when highlighted.
 pub(super) fn prompt_styles(looped: bool, pending: bool, selected: bool) -> (Style, Style) {
     let emphasis = if pending {
         Modifier::ITALIC
@@ -104,7 +104,7 @@ pub(super) fn prompt_styles(looped: bool, pending: bool, selected: bool) -> (Sty
     };
     let marker_color = match looped {
         true => theme::primary(),
-        false => theme::ORANGE,
+        false => theme::user_mark(),
     };
     let content = match selected {
         true => theme::text(theme::foreground()).add_modifier(Modifier::BOLD | Modifier::REVERSED),

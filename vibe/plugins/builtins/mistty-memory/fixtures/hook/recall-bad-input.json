@@ -1,0 +1,5 @@
+{
+  "target": "hook",
+  "stdin": "not json",
+  "expect": { "exit_code": 0, "reply": null }
+}

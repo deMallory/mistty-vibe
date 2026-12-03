@@ -31,6 +31,23 @@ pub(super) fn content(
             theme::text(theme::text_accent()),
             counted(app.session.background_tasks.len(), "task", compact, fg()),
         ),
+        Item::Workflows => {
+            let running = app
+                .workflows
+                .runs
+                .iter()
+                .filter(|run| run.status == "running")
+                .count();
+            let (glyph, style) = match running {
+                0 => ("◌", theme::muted_style()),
+                _ => (spinner(app), theme::text(theme::primary())),
+            };
+            (
+                glyph,
+                style,
+                counted(app.workflows.runs.len(), "run", compact, fg()),
+            )
+        }
         Item::Prs => prs(app, compact),
         Item::Goal => goal(app, compact),
         Item::Plan => (

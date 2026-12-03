@@ -7,7 +7,7 @@ from scenarios.rail._fixtures import SETUP, handshake
 
 __all__ = ["handshake"]
 
-_CLICK_TODO = "\x1b[<0;116;34M\x1b[<0;116;34m"
+_CLICK_TODO = "\x1b[<0;116;32M\x1b[<0;116;32m"
 
 timeline: Timeline = [*SETUP, _CLICK_TODO, _CLICK_TODO, "typed"]
 

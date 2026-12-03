@@ -1,0 +1,9 @@
+{
+  "target": "cli",
+  "input": [ "frobnicate" ],
+  "stage": { "mistty-hub/decisions/root/decisions.json": "@state/store-open-ratified.json" },
+  "expect": {
+    "exit_code": 2,
+    "stdout": "usage: decisions.py [--session ID] list [all] | ratify <id>|all [note] | reverse <id> [note]\n"
+  }
+}

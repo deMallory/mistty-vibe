@@ -62,6 +62,7 @@ from mistralai_vibe_local_harness.protocol import (
     RustPreAgentTurnHookInput,
     RustPreAgentTurnHookResult,
     RustPreLlmCallHookResult,
+    RustPreToolCallAsk,
     RustPreToolCallContinue,
     RustPreToolCallHookInput,
     RustPreToolCallHookResult,
@@ -102,6 +103,7 @@ _POST_TOOL_EVENT_NAME = "post_tool"
 _POST_AGENT_EVENT_NAME = "post_agent"
 _PRE_AGENT_EVENT_NAME = "pre_agent"
 _DEFAULT_DENY_REASON = "Blocked by a pre_tool hook."
+_DEFAULT_ASK_REASON = "A pre_tool hook asked for this call."
 _PRE_AGENT_DENY_REASON = "Blocked by a pre_agent hook."
 _PRE_AGENT_STRICT_FAILURE_REASON = (
     "A strict pre_agent hook failed and blocked the message."
@@ -331,6 +333,10 @@ def _skip(reason: str) -> RustPreToolCallHookResult:
     return RustPreToolCallHookResult(output=RustHookSkip(reason=_text_reason(reason)))
 
 
+def _ask(reason: str) -> RustPreToolCallHookResult:
+    return RustPreToolCallHookResult(output=RustPreToolCallAsk(reason=_text_reason(reason)))
+
+
 def _fail(
     strict: bool,
     original_arguments: JsonObject,
@@ -385,10 +391,17 @@ def _interpret_stdout(  # noqa: PLR0911 - one early return per stdout shape
             _HookNotice(f"Denied tool {tool_name!r}", "error"),
         )
 
+    if parsed.get("decision") == "ask":
+        reason = parsed.get("reason")
+        return (
+            _ask(str(reason) if reason else _DEFAULT_ASK_REASON),
+            _HookNotice(f"Asked about tool {tool_name!r}", "warning"),
+        )
+
     system_message = _system_message(parsed)
 
-    # Allow (any non-"deny" decision, including absent/unknown), optionally with
-    # rewritten arguments via hook_specific_output.tool_input.
+    # Allow (any non-"deny"/"ask" decision, including absent/unknown), optionally
+    # with rewritten arguments via hook_specific_output.tool_input.
     hook_output = parsed.get("hook_specific_output")
     if isinstance(hook_output, dict):
         rewritten = hook_output.get("tool_input")

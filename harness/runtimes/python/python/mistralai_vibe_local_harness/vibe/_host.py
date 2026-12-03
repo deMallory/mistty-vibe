@@ -51,6 +51,8 @@ from mistralai_vibe_local_harness.protocol import (
     RustPromptSettings,
     RustProvidedToolCallAction,
     RustProvidedToolDefinition,
+    RustProviderRetrySettings,
+    RustReasoningGuardSettings,
     RustReasoningPart,
     RustSessionTransition,
     RustToolGroupDefinition,
@@ -7068,7 +7070,19 @@ def _core_config(session_id: str) -> RustHarnessConfig:
         task_id=session_id,
         settings=RustHarnessSettings(
             prompts=RustPromptSettings(guidance="stock"),
-            turn=RustTurnSettings(),
+            # Both guards default on with the 2.x limits : stop a
+            # model call whose reasoning loops, and wait out a provider outage
+            # for up to an hour before failing the turn.
+            turn=RustTurnSettings(
+                provider_retry=RustProviderRetrySettings(max_wait_ms=3_600_000),
+                reasoning_guard=RustReasoningGuardSettings(
+                    min_line_chars=40,
+                    repeat_limit=6,
+                    window_chars=60_000,
+                    max_reasoning_chars=300_000,
+                    max_reasoning_ms=900_000,
+                ),
+            ),
             context=RustContextSettings(
                 compaction=RustDisabledCompactionPolicy(),
                 model_facts=default_model_facts(),

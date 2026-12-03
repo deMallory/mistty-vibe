@@ -34,6 +34,8 @@ pub const COMMAND_LOADING_STATUS: &str = "Loading";
 /// The loader of a session the Sessions page is opening.
 pub const OPENING_SESSION_STATUS: &str = "Opening session";
 pub const SHELL_LOADING_STATUS: &str = "Running command";
+/// ADR 0033: the turn is held open for a talk; heartbeats describing stopped work never replace it.
+pub const HELD_LOADING_STATUS: &str = "Held for a talk";
 /// Still glyph for later work: an agent waiting on its background work.
 const WAITING_GLYPH: &str = "◷";
 
@@ -50,6 +52,10 @@ pub struct LoadingAnim {
     action_required: Option<String>,
     /// Label to restore once the callback is answered.
     label_before_action_required: Option<String>,
+    /// Whether the turn is held for a talk (ADR 0033); the held label latches.
+    held: bool,
+    /// Label to restore once the talk hold is released.
+    label_before_hold: Option<String>,
     /// Elapsed time already accumulated before the current pause.
     paused_total: Duration,
     /// When the elapsed counter was paused, or `None` while it runs.
@@ -72,6 +78,8 @@ impl Default for LoadingAnim {
             rng: Rng::default(),
             action_required: None,
             label_before_action_required: None,
+            held: false,
+            label_before_hold: None,
             paused_total: Duration::default(),
             pause_start: None,
             color_index: 0,
@@ -110,7 +118,30 @@ impl LoadingAnim {
             }
             return;
         }
+        // ADR 0033: heartbeats keep arriving while the turn is held, but they
+        // describe work that is not running; the held label latches.
+        if self.held && label != HELD_LOADING_STATUS {
+            return;
+        }
         self.assign(label);
+    }
+
+    /// Show the talk hold (ADR 0033): latch the held label, or release back to the label the turn carried before the hold.
+    pub fn set_held(&mut self, held: bool) {
+        if held == self.held {
+            return;
+        }
+        self.held = held;
+        if held {
+            self.label_before_hold = Some(self.label.clone());
+            self.set_label(HELD_LOADING_STATUS);
+        } else {
+            let restored = self
+                .label_before_hold
+                .take()
+                .unwrap_or_else(|| DEFAULT_LOADING_STATUS.to_owned());
+            self.set_label(&restored);
+        }
     }
 
     /// Show a blocking user-action label and freeze the elapsed counter.

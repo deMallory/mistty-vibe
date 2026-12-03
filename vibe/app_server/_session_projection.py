@@ -105,6 +105,7 @@ from vibe.app_server.models import (
     ScheduledLoop,
     TokenUsage as VibeTokenUsage,
     TurnErrorCode,
+    UncommittedTurn,
 )
 from vibe.app_server.protocol import (
     SESSION_LIST_CURSOR_INVALID,
@@ -442,6 +443,7 @@ def read_response(  # noqa: PLR0913 - one read input per keyword, all keyword-on
     plugin_owners: SessionPluginOwners | None,
     started_by_session_id: str | None,
     projected_history: ProjectedHistory | None = None,
+    uncommitted: UncommittedTurn | None = None,
 ) -> SessionReadResponse:
     display_roots = display_roots_for(cwd, workspace_roots)
     if projected_history is not None:
@@ -485,6 +487,7 @@ def read_response(  # noqa: PLR0913 - one read input per keyword, all keyword-on
             scheduled_loops=scheduled_loops,
             goal=goal,
             started_by_session_id=started_by_session_id,
+            uncommitted=uncommitted,
         ),
         history_before_cursor=history[0].id if history and has_older else None,
         turns=(
@@ -657,6 +660,7 @@ def public_session(
     scheduled_loops: Sequence[ScheduledPrompt] = (),
     goal: PublicGoal | None = None,
     started_by_session_id: str | None,
+    uncommitted: UncommittedTurn | None = None,
 ) -> PublicSession:
     return PublicSession(
         id=session.id,
@@ -699,6 +703,7 @@ def public_session(
         ),
         repository_root=metadata.repository_root if metadata is not None else None,
         checkout_root=metadata.checkout_root if metadata is not None else None,
+        uncommitted=uncommitted,
     )
 
 
@@ -936,6 +941,7 @@ def public_turn(turn: object) -> PublicTurn:
         input_entry_id=getattr(raw, "input_entry_id", None),
         skip_reason=getattr(raw, "skip_reason", None),
         reject_reason=getattr(raw, "reject_reason", None),
+        held=bool(getattr(raw, "held", False)),
     )
 
 

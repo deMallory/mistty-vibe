@@ -9,7 +9,7 @@ from e2e.app_server.events import (
 )
 from e2e.app_server.scenario import Timeline
 
-expected_titles = ("Vibe", "A useful title")
+expected_titles = ("MISTTy", "A useful title")
 
 timeline: Timeline = [
     "hi\r",

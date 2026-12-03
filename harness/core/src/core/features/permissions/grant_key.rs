@@ -10,8 +10,18 @@ const GRANT_KEY_DOMAIN: &[u8] = b"mistral-harness/permission-grant/v1\0";
 
 impl GrantKey {
     pub(crate) fn derive(policy: &PermissionPolicy, call: &ExternalToolCall) -> Self {
-        let policy =
-            serde_json::to_vec(policy).expect("serializing a permission policy cannot fail");
+        Self::derive_optional(Some(policy), call)
+    }
+
+    /// A hook-forced ask derives its key the same way, with no policy when the
+    /// call is not permission-checked at all.
+    pub(crate) fn derive_optional(policy: Option<&PermissionPolicy>, call: &ExternalToolCall) -> Self {
+        let policy = match policy {
+            Some(policy) => {
+                serde_json::to_vec(policy).expect("serializing a permission policy cannot fail")
+            }
+            None => Vec::new(),
+        };
         let stable_tool_id = call.hook_tool_key().qualified_name;
         let arguments = PublicArguments::from_call(call).to_canonical_json();
 

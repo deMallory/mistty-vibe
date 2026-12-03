@@ -1,0 +1,58 @@
+[
+ {
+  "method": "session/turn/enqueue",
+  "params": {
+   "entries": [
+    {
+     "annotations": {},
+     "content": [
+      {
+       "text": "hi",
+       "type": "text"
+      }
+     ],
+     "entryId": "<client-message-id>",
+     "role": "user"
+    }
+   ],
+   "idempotencyKey": "<client-message-id>",
+   "sessionId": "00000000-0000-4000-8000-000000000001"
+  }
+ },
+ {
+  "method": "feedback/shouldShow",
+  "params": {
+   "pendingUserMessages": 1,
+   "sessionId": "00000000-0000-4000-8000-000000000001"
+  }
+ },
+ {
+  "method": "turn/talk/open",
+  "params": {
+   "expectedTurnId": "00000000-0000-4000-8000-000000000002",
+   "sessionId": "00000000-0000-4000-8000-000000000001"
+  }
+ },
+ {
+  "method": "turn/talk/message",
+  "params": {
+   "clientUserMessageId": "<client-message-id>",
+   "expectedTurnId": "00000000-0000-4000-8000-000000000002",
+   "idempotencyKey": "<client-message-id>",
+   "message": [
+    {
+     "text": "skip the vendored copy",
+     "type": "text"
+    }
+   ],
+   "sessionId": "00000000-0000-4000-8000-000000000001"
+  }
+ },
+ {
+  "method": "turn/talk/resume",
+  "params": {
+   "expectedTurnId": "00000000-0000-4000-8000-000000000002",
+   "sessionId": "00000000-0000-4000-8000-000000000001"
+  }
+ }
+]

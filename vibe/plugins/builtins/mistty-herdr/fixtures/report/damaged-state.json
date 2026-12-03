@@ -1,0 +1,12 @@
+{
+  "event": { "hook_event_name": "pre_agent", "session_id": "s1" },
+  "state": "damaged",
+  "expect": {
+    "exit_code": 0,
+    "stdout": "",
+    "calls": [
+      [ "pane", "report-agent", "pane-1", "--source", "mistty", "--agent", "vibe", "--state", "working", "--seq", "<seq>", "--agent-session-id", "s1", "--", "vibe", "--resume", "s1" ]
+    ],
+    "state_text": "{\"seq\": <seq>, \"resume_session_id\": \"s1\", \"status\": \"working\"}"
+  }
+}

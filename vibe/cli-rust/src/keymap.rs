@@ -85,10 +85,10 @@ pub fn action_for(k: &KeyEvent) -> Option<Action> {
     }
 }
 
-/// Emacs Ctrl+P / Ctrl+N as the Up / Down they stand for; other keys come back unchanged.
+/// Emacs Ctrl+N as the Down it stands for; other keys come back unchanged.
+/// Ctrl+P is the command palette, not history.
 pub fn line_alias(key: KeyEvent) -> KeyEvent {
     let code = match key.code {
-        KeyCode::Char('p') if key.modifiers == KeyModifiers::CONTROL => KeyCode::Up,
         KeyCode::Char('n') if key.modifiers == KeyModifiers::CONTROL => KeyCode::Down,
         _ => return key,
     };

@@ -57,6 +57,9 @@ def test_session_backend_contract_covers_the_complete_session_lifecycle() -> Non
         "subscribe",
         "switch_agent",
         "switch_approval_policy",
+        "talk_message",
+        "talk_open",
+        "talk_resume",
         "uninstall_agent",
         "update_settings",
         "write_config",
@@ -89,6 +92,9 @@ def test_session_backend_contract_covers_the_complete_session_lifecycle() -> Non
         "turn/retry",
         "turn/start",
         "turn/steer",
+        "turn/talk/message",
+        "turn/talk/open",
+        "turn/talk/resume",
     }
     assert _protocol_members(SessionBackendQueuedTurnEditing) == {
         "abandon_active_queued_turn_edit",

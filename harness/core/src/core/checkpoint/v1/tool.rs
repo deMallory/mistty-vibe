@@ -74,6 +74,10 @@ enum CheckpointToolExecutionState {
     DirectAwaitingApproval {
         grant_key: String,
         call: CheckpointExternalTool,
+        /// Set when a pre-tool hook asked for this approval. Earlier V1
+        /// checkpoints do not record it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hook_reason: Option<Vec<ContentBlock>>,
     },
     DirectAwaitingPreHook {
         hook_binding_ids: Vec<String>,
@@ -113,6 +117,7 @@ impl CheckpointToolExecutionState {
                 ExternalCallStage::AwaitingApproval {
                     approval_action_id,
                     grant_key,
+                    hook_reason,
                     ..
                 } => {
                     let expected_action_id = action_id::approval(&call.action_id);
@@ -130,6 +135,7 @@ impl CheckpointToolExecutionState {
                             model_call_id,
                             ToolOrigin::TopLevel,
                         )?,
+                        hook_reason: hook_reason.clone(),
                     })
                 }
                 ExternalCallStage::AwaitingPreHook {
@@ -221,11 +227,16 @@ impl CheckpointToolExecutionState {
             )
         };
         match self {
-            Self::DirectAwaitingApproval { grant_key, call } => Ok(ToolExecutionState::Direct(
+            Self::DirectAwaitingApproval {
+                grant_key,
+                call,
+                hook_reason,
+            } => Ok(ToolExecutionState::Direct(
                 PendingExternalCall::awaiting_approval(
                     restore_call(call),
                     GrantKey::try_from(grant_key)?,
                     ApprovalName::Direct,
+                    hook_reason,
                 ),
             )),
             Self::DirectAwaitingPreHook {

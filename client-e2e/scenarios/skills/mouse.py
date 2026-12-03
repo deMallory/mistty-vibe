@@ -29,9 +29,9 @@ handshake = {
 }
 request_methods = METHODS
 
-_OPEN_DEPLOY = click(10, 27)
-_PICK_PROJECT = click(10, 26)
-_PIN_V1 = click(10, 27)
+_OPEN_DEPLOY = click(10, 25)
+_PICK_PROJECT = click(10, 24)
+_PIN_V1 = click(10, 25)
 
 timeline: Timeline = [
     "/skills\r",

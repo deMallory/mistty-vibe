@@ -21,7 +21,7 @@ expected_clipboard = "echo line-08\necho line-09"
 _COMMAND = {"command": "\n".join(f"echo line-{i:02}" for i in range(1, 41))}
 
 # Drag across two detail rows through the scrollbar column (1-based SGR coordinates).
-_DRAG = "\x1b[<0;3;21M\x1b[<32;119;22M\x1b[<0;119;22m"
+_DRAG = "\x1b[<0;3;19M\x1b[<32;119;20M\x1b[<0;119;20m"
 
 timeline: Timeline = [
     "run the command\r",

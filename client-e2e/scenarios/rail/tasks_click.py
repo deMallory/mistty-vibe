@@ -9,9 +9,9 @@ __all__ = ["handshake"]
 
 request_methods = ("session/backgroundProcess/stop",)
 
-# The second task is row 37 of the window (1-based SGR coordinates).
-_HOVER = "\x1b[<35;10;37M"
-_CLICK = "\x1b[<0;10;37M\x1b[<0;10;37m"
+# The second task is row 35 of the window (1-based SGR coordinates).
+_HOVER = "\x1b[<35;10;35M"
+_CLICK = "\x1b[<0;10;35M\x1b[<0;10;35m"
 
 timeline: Timeline = [*SETUP, CTRL_X, "b", _HOVER, take_snapshot("hover"), _CLICK, "s"]
 

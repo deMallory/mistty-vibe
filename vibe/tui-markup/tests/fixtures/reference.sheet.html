@@ -1,0 +1,26 @@
+<sheet>
+  <box direction="column" grow="1" shrink="1" basis="0" gap="1" align="stretch" justify="start" w="80" h="40" style="ground">
+    <box direction="row" shrink="0" align="center" justify="between" h="3" style="ink invert">
+      <text style="ink">Turn Order</text>
+      <text overflow="clip" style="secondary">gate held</text>
+    </box>
+    <box direction="row" grow="1" gap="2" align="start">
+      <box w="29" h="22" style="surface" overflow="clip">
+        <component name="turn_order_board" pieces="R@a1 W@b2 S?c3" trails="d4 e5" gate="held" rise="42" cursor="f6" files="a b c d e f g"/>
+      </box>
+      <box direction="column" grow="1" basis="12" gap="1" w="40">
+        <text overflow="wrap">A wrapped line of copy that breaks at word boundaries inside its rectangle.</text>
+        <text overflow="truncate">A truncated line of copy that runs past its rectangle and ends with an ellipsis.</text>
+        <text>Plain copy with   collapsed    whitespace.</text>
+        <text/>
+      </box>
+    </box>
+    <box direction="row" justify="center" align="end" h="1">
+      <text style="you">you</text>
+    </box>
+    <box direction="row" justify="end" h="1">
+      <text style="ink">footer</text>
+    </box>
+    <box w="4" h="2" style="surface"/>
+  </box>
+</sheet>

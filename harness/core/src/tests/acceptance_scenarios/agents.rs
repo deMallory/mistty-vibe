@@ -835,6 +835,7 @@ fn agent_result_notification_preserves_wait_and_reaches_its_next_model_request()
 }
 
 /// Frozen checkpoints predate Turn groups; restoring puts each message in Turn 0.
+#[cfg(feature = "upstream-fixtures")]
 fn restored_frozen_checkpoint(fixture: &str) -> Value {
     let mut checkpoint: Value = serde_json::from_str(fixture).unwrap();
     for message in checkpoint["context"]["messages"].as_array_mut().unwrap() {
@@ -844,6 +845,7 @@ fn restored_frozen_checkpoint(fixture: &str) -> Value {
     checkpoint
 }
 
+#[cfg(feature = "upstream-fixtures")]
 fn frozen_agent_action(key: &str) -> Value {
     let actions: Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -856,6 +858,7 @@ fn frozen_agent_action(key: &str) -> Value {
 /// *Prepare*: An earlier V1 program called a retired agent name and has received an image-bearing spawn result that awaits its post-hook.
 /// *Do*: Restore the Hook Action, preserve its result, and resume the program.
 /// *Assert*: The old Action/result survive unchanged; the retired name no longer exists, so the program fails with a plain TypeError and the model is called.
+#[cfg(feature = "upstream-fixtures")]
 #[test]
 fn frozen_retired_agent_post_hook_commits_then_program_fails() {
     let mut settings = config();
@@ -906,6 +909,7 @@ fn frozen_retired_agent_post_hook_commits_then_program_fails() {
 /// *Prepare*: A frozen V1 program has an issued spawn using a retired agent name.
 /// *Do*: Restore with current configuration and deliver its result.
 /// *Assert*: The already-issued Action keeps its identity; the program then fails with a plain TypeError instead of reaching its timer.
+#[cfg(feature = "upstream-fixtures")]
 #[test]
 fn frozen_retired_agent_spawn_keeps_action_identity_then_program_fails() {
     let spawn = frozen_agent_action("pending_action");
@@ -941,6 +945,7 @@ fn frozen_retired_agent_spawn_keeps_action_identity_then_program_fails() {
 /// *Prepare*: A frozen V1 program recorded a spawn result under a retired agent name and is awaiting a timer.
 /// *Do*: Complete the timer.
 /// *Assert*: The program fails with a plain TypeError at the retired name, dispatches nothing new, and the model is called.
+#[cfg(feature = "upstream-fixtures")]
 #[test]
 fn frozen_completed_retired_agent_spawn_fails_without_new_effects() {
     let timer = frozen_agent_action("completed_action");

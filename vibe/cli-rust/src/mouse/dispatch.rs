@@ -25,10 +25,37 @@ pub(super) fn dispatch(
     event: MouseEvent,
 ) {
     match target {
+        // A right click on a transcript row asks the server to explain that
+        // tool call; the fold toggle keeps the left click.
+        MouseTarget::Transcript
+            if matches!(event.kind, MouseEventKind::Down(MouseButton::Right)) =>
+        {
+            crate::explain::request_at(app, client, event.row);
+        }
         MouseTarget::Transcript | MouseTarget::Composer => {
             selection_event(app, client, target, event)
         }
         MouseTarget::BottomBar => bottom_bar_event(app, client, event),
+        // The statusline menu's `i open` hint: a click closes the menu and
+        // opens the info modal.
+        MouseTarget::StatusMenuInfo => {
+            if matches!(event.kind, MouseEventKind::Down(MouseButton::Left)) {
+                crate::status_menu::close(app);
+                crate::info_modal::open(app);
+            }
+        }
+        // A modal's text area: drag-selectable over rows, with the press clamped to the painted area.
+        MouseTarget::ModalText => {
+            let at = modal_at(app, (event.column, event.row));
+            match event.kind {
+                MouseEventKind::Down(MouseButton::Left) => selection::modal::press(app, at),
+                MouseEventKind::Drag(MouseButton::Left) => selection::modal::drag(app, at),
+                MouseEventKind::Up(MouseButton::Left) => {
+                    selection::release(app);
+                }
+                _ => {}
+            }
+        }
         MouseTarget::Loading => loading_event(app, event),
         MouseTarget::CodePreview => owned_region_event(app, event, |app, at| {
             selection::press_owned(app, at, RegionId::CodePreview)
@@ -307,6 +334,15 @@ fn bottom_bar_event(app: &mut App, client: &Arc<Client>, event: MouseEvent) {
     let at = (event.column, event.row);
     match event.kind {
         MouseEventKind::Down(MouseButton::Left) => {
+            // A chained second press on the same bar cell restores the menu
+            // state from before the first click, so a double click selects a
+            // word instead of toggling the menu twice.
+            if let Some(click) = app.status_menu.bar_click {
+                if click.at == at && app.selection.chain.chains_on(at, crate::clock::now()) {
+                    app.status_menu.open = click.was_open;
+                    app.status_menu.bar_click = None;
+                }
+            }
             // Honor a copy armed by the previous release before this press drops
             // it; the text was cached at paint time, so no buffer is read.
             crate::ui::bottom_bar::honor_pending_copy(app);
@@ -349,6 +385,18 @@ fn bottom_bar_event(app: &mut App, client: &Arc<Client>, event: MouseEvent) {
                 } else {
                     crate::context_app::open(app, client);
                     crate::telemetry::slash_command_clicked(app, "/context", "footer");
+                }
+            }
+            // A bare click on the bar toggles the statusline menu, open or
+            // closed; a drag still selects text, and the links and
+            // gauge keep their clicks.
+            if matches!(release, Release::Nothing)
+                && !dragged
+                && !tokens_click
+                && crate::ui::bottom_bar::link_at(app, at).is_none()
+            {
+                if let Some(press) = pressed {
+                    crate::status_menu::toggle_from_bar(app, press);
                 }
             }
         }
@@ -474,27 +522,41 @@ pub fn toggle_effect_at(app: &mut App, row: u16) {
     // so the fold and the layout cache to invalidate both follow the viewed
     // child, like `App::toggle_tools`.
     let expanded = &mut app.view.expanded;
-    let reveal = if let Some(child) = app
+    let next = if let Some(child) = app
         .subagents
         .viewed_subagent_id
         .as_deref()
         .and_then(|child_id| app.subagents.transcripts.child_mut(child_id))
     {
-        let Some(reveal) = child.transcript.toggle_fold(expanded, &id) else {
+        let peek_cut = child.transcript.body_outgrows_preview(&id);
+        let Some(next) = child.transcript.cycle_fold(expanded, &id, peek_cut) else {
             return;
         };
         child.transcript_cache.invalidate_layouts();
-        reveal
+        next
     } else {
-        let Some(reveal) = app.view.transcript.toggle_fold(expanded, &id) else {
+        let peek_cut = app.view.transcript.body_outgrows_preview(&id);
+        let Some(next) = app.view.transcript.cycle_fold(expanded, &id, peek_cut) else {
             return;
         };
         app.view.transcript_cache.invalidate_layouts();
-        reveal
+        next
     };
-    // A toggling click ends the chain, so the next click toggles again instead of selecting a word.
+    app.view.fold_target = Some(id.clone());
+    // A cycling click ends the chain, so the next click cycles again instead of selecting a word.
     app.selection.chain = Default::default();
-    anchor_toggle(app, row, id, reveal);
+    anchor_toggle(app, row, id, next != crate::transcript::fold::Disclosure::Collapsed);
+}
+
+/// Clamp a screen cell into the modal's painted text area.
+fn modal_at(app: &App, at: (u16, u16)) -> (u16, u16) {
+    let Some(area) = app.view.modal_text_area.filter(|area| !area.is_empty()) else {
+        return at;
+    };
+    (
+        at.0.clamp(area.x, area.right().saturating_sub(1)),
+        at.1.clamp(area.y, area.bottom().saturating_sub(1)),
+    )
 }
 
 /// Hold the clicked entry steady; an expansion then scrolls just enough to show what it revealed.

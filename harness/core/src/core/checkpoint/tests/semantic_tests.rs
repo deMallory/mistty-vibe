@@ -3,7 +3,10 @@ use serde_json::{Value, json};
 use super::cases::*;
 use crate::core::checkpoint::{Checkpoint, decode_checkpoint};
 use crate::core::pending_input::PendingEntry;
-use crate::core::testing::config;
+use crate::core::testing::{
+    HarnessCommand, advance, advance_llm, advance_tool, assistant_tool, awaiting_action_id, config,
+    started,
+};
 use crate::core::{Message, StoredMessage, TurnState};
 
 #[test]
@@ -517,4 +520,72 @@ fn capture_rejects_noncanonical_derived_tool_identities() {
     };
     *hook_action_id = "other-hook".to_string();
     assert!(Checkpoint::capture(&wrong_hook_action_id).is_err());
+}
+
+/// *Prepare*: A turn whose talk hold opened at its tool boundary, the
+/// checkpoint it captures, and the same checkpoint with the two optional
+/// ADR 0033 fields removed, one a store saved before the talk existed.
+/// *Do*: Restore each checkpoint and send the held turn a talk resume.
+/// *Assert*: The held turn survives the checkpoint, so its resume is
+/// accepted after a restart; a checkpoint saved before the talk restores
+/// unheld, so the same resume is stale. The recaptured checkpoint carries
+/// the held phase back (ADR 0033, no version bump).
+#[test]
+fn a_held_talk_turn_survives_a_checkpoint() {
+    // Prepare
+    let running = advance_llm(
+        started(),
+        assistant_tool("read_file", json!({ "path": "a.txt" })),
+    );
+    let action_id = awaiting_action_id(&running.state);
+    let requested = advance(
+        running.state,
+        HarnessCommand::TalkHoldRequested {
+            expected_turn_id: "turn-1".to_string(),
+        },
+    )
+    .unwrap()
+    .state;
+    let holding = advance_tool(requested, action_id, json!({ "content": "done" }), None).state;
+    let captured = serde_json::to_value(Checkpoint::capture(&holding).unwrap()).unwrap();
+    let mut pre_talk = captured.clone();
+    let turn = pre_talk["turn"].as_object_mut().unwrap();
+    turn.remove("hold_requested");
+    turn.remove("in_talk");
+    let restored = decode_checkpoint(&captured.to_string())
+        .unwrap()
+        .restore(config())
+        .unwrap();
+    let older = decode_checkpoint(&pre_talk.to_string())
+        .unwrap()
+        .restore(config())
+        .unwrap();
+    let recaptured = serde_json::to_value(Checkpoint::capture(&restored).unwrap()).unwrap();
+
+    // Do
+    let resume = advance(
+        restored,
+        HarnessCommand::TalkResume {
+            expected_turn_id: "turn-1".to_string(),
+        },
+    );
+    let stale = advance(
+        older,
+        HarnessCommand::TalkResume {
+            expected_turn_id: "turn-1".to_string(),
+        },
+    );
+
+    // Assert
+    assert_eq!(captured["turn"]["phase"], json!({ "type": "held" }));
+    assert_eq!(captured["turn"]["in_talk"], true);
+    // A false hold request is absent from the checkpoint (ADR 0033): the
+    // field serializes only while the hold has not opened yet.
+    assert_eq!(captured["turn"]["hold_requested"], Value::Null);
+    assert!(
+        resume.is_ok(),
+        "the restored held turn accepts its resume: {resume:?}"
+    );
+    assert!(stale.is_err(), "a pre-talk checkpoint restores unheld");
+    assert_eq!(recaptured["turn"]["phase"], json!({ "type": "held" }));
 }

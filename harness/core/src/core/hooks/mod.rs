@@ -69,6 +69,11 @@ pub(crate) enum PreToolCallOutput {
     Skip {
         reason: Vec<ContentBlock>,
     },
+    /// The hook wants a person to decide: the call goes to the approval
+    /// prompt with this reason even when the permission policy would allow it.
+    Ask {
+        reason: Vec<ContentBlock>,
+    },
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -201,5 +206,69 @@ pub(crate) fn hook_failure_tool_result(error: ProtocolError) -> ToolResult {
         structured_content: StructuredContent::Absent,
         meta: None,
         error,
+    }
+}
+
+/// Combine two pre-tool hook outputs on one call: deny (Skip) beats ask beats
+/// allow (Continue), and the first skip's or ask's reason is the one kept.
+/// Two continues chain, so the later hook's effective arguments win.
+pub(crate) fn combine_pre_tool_call_outputs(
+    earlier: PreToolCallOutput,
+    later: PreToolCallOutput,
+) -> PreToolCallOutput {
+    match (earlier, later) {
+        (PreToolCallOutput::Skip { reason }, _) => PreToolCallOutput::Skip { reason },
+        (_, PreToolCallOutput::Skip { reason }) => PreToolCallOutput::Skip { reason },
+        (PreToolCallOutput::Ask { reason }, _) => PreToolCallOutput::Ask { reason },
+        (_, PreToolCallOutput::Ask { reason }) => PreToolCallOutput::Ask { reason },
+        (
+            PreToolCallOutput::Continue { .. },
+            PreToolCallOutput::Continue {
+                effective_arguments,
+            },
+        ) => PreToolCallOutput::Continue { effective_arguments },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn ask() -> PreToolCallOutput {
+        PreToolCallOutput::Ask {
+            reason: text_content("ask-reason".to_string()),
+        }
+    }
+
+    fn deny() -> PreToolCallOutput {
+        PreToolCallOutput::Skip {
+            reason: text_content("deny-reason".to_string()),
+        }
+    }
+
+    fn allow() -> PreToolCallOutput {
+        PreToolCallOutput::Continue {
+            effective_arguments: json!({"command": "ls"}),
+        }
+    }
+
+    #[test]
+    fn two_hooks_deny_beats_ask_beats_allow() {
+        assert_eq!(
+            combine_pre_tool_call_outputs(ask(), deny()),
+            PreToolCallOutput::Skip {
+                reason: text_content("deny-reason".to_string())
+            }
+        );
+        assert_eq!(
+            combine_pre_tool_call_outputs(deny(), ask()),
+            PreToolCallOutput::Skip {
+                reason: text_content("deny-reason".to_string())
+            }
+        );
+        assert_eq!(combine_pre_tool_call_outputs(ask(), allow()), ask());
+        assert_eq!(combine_pre_tool_call_outputs(allow(), ask()), ask());
+        assert_eq!(combine_pre_tool_call_outputs(allow(), allow()), allow());
     }
 }

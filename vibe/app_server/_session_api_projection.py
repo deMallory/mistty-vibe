@@ -70,6 +70,7 @@ from vibe.app_server._message_source import (
 )
 from vibe.app_server._patch import apply_json_patch
 from vibe.app_server._provided_tools import USER_QUESTION
+from vibe.app_server._step_narration import StepNarrator, progress_entry, todo_write_of
 from vibe.app_server._unified_history_projection import (
     approval_call_display,
     project_raw_history_entry,
@@ -212,6 +213,10 @@ class ApiHistoryProjection:
         # How many leading entries of ``_history`` no event replaced since
         # ``take_history`` last returned it.
         self._unchanged = 0
+        # derives the step rows and recap from todo-write effects.
+        # ``_narrated`` maps each step entry's id to the slot holding it.
+        self._narrator = StepNarrator(session_id)
+        self._narrated: dict[str, str] = {}
 
     @property
     def raw_entries(self) -> list[JsonObject]:
@@ -243,6 +248,8 @@ class ApiHistoryProjection:
         self._results = {}
         self._calls = {}
         self._openers = {}
+        self._narrator = StepNarrator(self._session_id)
+        self._narrated = {}
         ordered = sorted(entries, key=lambda entry: entry.index)
         for entry in ordered:
             self._entries[entry.id] = entry
@@ -255,7 +262,8 @@ class ApiHistoryProjection:
             if isinstance(entry, ToolCallHistoryEntry):
                 self._calls[entry.tool_call_id] = entry.id
             self._order.append((entry.index, entry.id))
-            self._slots[entry.id] = self._project(entry, reuse=True)
+            slot, _, _ = self._narrate(entry.id, self._project(entry, reuse=True))
+            self._slots[entry.id] = slot
         if self._read_projections is not None:
             self._read_projections.keep(self._slots, self._display_roots)
         self._history = self._flattened()
@@ -341,9 +349,15 @@ class ApiHistoryProjection:
 
     def _reproject(self, entry: HistoryEntry) -> list[EntryChange]:
         start, end = self._span(entry.id)
-        changes = self._replace(entry.id, self._project(entry))
-        self._history[start:end] = self._slots[entry.id].history
-        self._unchanged = min(self._unchanged, start)
+        slot, narrated_changes, narrated = self._narrate(entry.id, self._project(entry))
+        changes = [*self._replace(entry.id, slot), *narrated_changes]
+        if narrated:
+            # Narrated entries moved slots, so the span splice no longer fits.
+            self._history = self._flattened()
+            self._unchanged = 0
+        else:
+            self._history[start:end] = self._slots[entry.id].history
+            self._unchanged = min(self._unchanged, start)
         return changes
 
     def _record_opener(self, entry: HistoryEntry) -> TurnOpener | None:
@@ -388,6 +402,72 @@ class ApiHistoryProjection:
             if entry.turn_id == turn_id and is_user_message(entry):
                 changes.extend(self._reproject(entry))
         return changes
+
+    def _narrate(
+        self, slot_id: str, slot: _Slot
+    ) -> tuple[_Slot, list[EntryChange], bool]:
+        """Fold the step entries a todo-write effect derives into the slots.
+
+        New step entries join the effect's slot, right after it; a settle
+        replaces the entry in the slot that already holds it. Returns the
+        slot, the changes settles produced, and whether narration touched
+        anything.
+        """
+        write = None
+        for entry in slot.history:
+            write = todo_write_of(entry)
+            if write is not None:
+                break
+        if write is None:
+            return slot, [], False
+        turn_id, todos = write
+        updates = self._narrator.observe_todo_write(turn_id, todos)
+        if not updates:
+            return slot, [], False
+        history = list(slot.history)
+        changes: list[EntryChange] = []
+        for update in updates:
+            owner = self._narrated.get(update.id)
+            if owner is not None and owner in self._slots:
+                old = self._slots[owner]
+                self._slots[owner] = _Slot(
+                    old.raw,
+                    [update if item.id == update.id else item for item in old.history],
+                )
+                changes.append(EntryChange(old.raw, update))
+            else:
+                history.append(update)
+                self._narrated[update.id] = slot_id
+        return _Slot(slot.raw, history), changes, True
+
+    def narrate_turn_end(self, turn_id: str) -> list[EntryChange]:
+        """Emit the ended turn's recap after the latest entry."""
+        recaps = self._narrator.turn_ended(turn_id)
+        if not recaps or not self._order:
+            return []
+        owner = self._order[-1][1]
+        slot = self._slots[owner]
+        self._slots[owner] = _Slot(slot.raw, [*slot.history, *recaps])
+        for recap in recaps:
+            self._narrated[recap.id] = owner
+        self._history = self._flattened()
+        self._unchanged = 0
+        return [EntryChange(slot.raw, recap) for recap in recaps]
+
+    def narrate_progress(
+        self, turn_id: str, index: int, text: str
+    ) -> list[EntryChange]:
+        """Emit one periodic progress row after the latest entry."""
+        entry = progress_entry(self._session_id, turn_id, index, text)
+        if not self._order:
+            return []
+        owner = self._order[-1][1]
+        slot = self._slots[owner]
+        self._slots[owner] = _Slot(slot.raw, [*slot.history, entry])
+        self._narrated[entry.id] = owner
+        self._history = self._flattened()
+        self._unchanged = 0
+        return [EntryChange(slot.raw, entry)]
 
     def _project(self, entry: HistoryEntry, *, reuse: bool = False) -> _Slot:
         result = None
@@ -448,6 +528,13 @@ class ApiHistoryProjection:
                 continue
             changes.append(EntryChange(slot.raw, entry))
             history.append(entry)
+        # Step rows narrated into this slot survive its reprojection.
+        kept = {entry.id for entry in history}
+        history.extend(
+            entry
+            for entry in (previous.history if previous else [])
+            if entry.id not in kept and self._narrated.get(entry.id) == entry_id
+        )
         self._slots[entry_id] = _Slot(slot.raw, history)
         return changes
 

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mistty-memory",
+  "version": "0.1.0",
+  "description": "Keeps the user's rules and facts per repo and adds the ones that match each message as context.",
+  "author": {
+    "name": "deMallory"
+  },
+  "extensions": {
+    "ai.mistral.vibe": {
+      "schemaVersion": 1,
+      "toolNamespace": "mistty_memory"
+    }
+  }
+}
