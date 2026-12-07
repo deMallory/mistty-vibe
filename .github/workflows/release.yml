@@ -190,6 +190,8 @@ jobs:
 
   release-pypi:
     name: Release to PyPI
+    # MISTTy fork: only upstream may publish mistral-vibe to PyPI.
+    if: github.repository == 'mistralai/mistral-vibe'
     needs: [build-wheels, build-sdist, check-sdist]
     runs-on: ubuntu-latest
     environment:
