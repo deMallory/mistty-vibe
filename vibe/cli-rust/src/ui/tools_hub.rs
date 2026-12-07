@@ -213,7 +213,15 @@ fn paint_list(app: &App, f: &mut Frame, inner: Rect) {
         let chosen = index == hub.selected;
         let style = if chosen { selected_style() } else { text };
         if chosen {
-            buf.set_style(Rect { x: inner.x, y, width: inner.width, height: 1 }, style);
+            buf.set_style(
+                Rect {
+                    x: inner.x,
+                    y,
+                    width: inner.width,
+                    height: 1,
+                },
+                style,
+            );
         }
         let title = ellipsize(&module.title, room);
         let title_w = title.width();
@@ -276,7 +284,15 @@ fn paint_pantry(app: &mut App, f: &mut Frame, inner: Rect) {
         let chosen = index == selected;
         let style = if chosen { selected_style() } else { text };
         if chosen {
-            buf.set_style(Rect { x: side.x, y, width: side.width, height: 1 }, style);
+            buf.set_style(
+                Rect {
+                    x: side.x,
+                    y,
+                    width: side.width,
+                    height: 1,
+                },
+                style,
+            );
         }
         let label = format!("{:02} {} / {}", index + 1, story.group, story.name);
         buf.set_string(side.x + 1, y, ellipsize(&label, room), style);
@@ -284,7 +300,12 @@ fn paint_pantry(app: &mut App, f: &mut Frame, inner: Rect) {
     let [head, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(pane);
     if let Some(story) = stories.get(selected) {
         let head_text = format!(" {} / {} ", story.group, story.name);
-        buf.set_string(head.x, head.y, &head_text, theme::text(theme::foreground()).add_modifier(Modifier::BOLD));
+        buf.set_string(
+            head.x,
+            head.y,
+            &head_text,
+            theme::text(theme::foreground()).add_modifier(Modifier::BOLD),
+        );
         let left = pane.width.saturating_sub(head_text.width() as u16) as usize;
         if left > 0 {
             buf.set_string(

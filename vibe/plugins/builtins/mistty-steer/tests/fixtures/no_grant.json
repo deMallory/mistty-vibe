@@ -1,0 +1,26 @@
+{
+  "note": "A steer with no grant: pre_tool denies it, one line is recorded, nothing reaches the app server.",
+  "now_ms": 1000000000000,
+  "grants": [],
+  "steps": [],
+  "joins": [],
+  "event": {
+    "hook_event_name": "pre_tool",
+    "session_id": "gov-1",
+    "cwd": "/tmp",
+    "transcript_path": "/tmp",
+    "tool_name": "vibe.send_to_session",
+    "tool_input": {
+      "session_id": "lead-1",
+      "message": "the hold is on turn-b, not turn-a",
+      "delivery": "queue"
+    }
+  },
+  "expect": {
+    "exit_code": 0,
+    "stdout": "{\"decision\": \"deny\", \"reason\": \"No live steer grant for that session, so this steer was recorded and not delivered. The user runs `mistty-steer grant <session-id>` in their own terminal, then you may send again.\"}",
+    "records": [
+      {"kind": "steer", "outcome": "recorded_only", "granted": false, "step": null}
+    ]
+  }
+}

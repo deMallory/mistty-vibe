@@ -64,6 +64,8 @@ from vibe.app_server.smart_approve import _protected_paths_main_scan as _main_sc
 #   (core/config/harness_files/_paths.py, core/plugins/remote.py), and the MCP
 #   descriptor cache ``vibe_bot_mcp_descriptors`` (app_server/server.py), whose
 #   tool descriptions reach the model, so a write there can inject instructions;
+#   and ``grants``, the workspace approval grants Vibe reads before asking
+#   (core/paths/_vibe_home.py), so a write there can approve later calls;
 # - at any depth outside ``worktrees/``: ``plugins`` (the packages sessions run
 #   hooks, MCP servers and skills from live in ``logs/session/plugins/``,
 #   app_server/_plugins.py, reused without a digest check), ``mcp-descriptors``
@@ -110,6 +112,7 @@ _VIBE_LOADED_FOLDERS = frozenset({
     "plugin-data",
     "skills-registry-cache",
     "vibe_bot_mcp_descriptors",
+    "grants",
 })
 _VIBE_LOADED_ANYWHERE = frozenset({
     "plugins",

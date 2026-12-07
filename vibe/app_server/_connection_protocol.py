@@ -175,11 +175,11 @@ class InitializeParams(ProtocolModel):
     # that session here, once, at initialize. The server verifies the claim
     # against the live-session leases before accepting it; a request payload
     # never carries an author, so a peer cannot name another session to borrow
-    # its grant.
+    # its grant (MTY-1243).
     peer_author_session_id: str | None = Field(
         default=None, min_length=1, max_length=128
     )
-    # The launch claim : base64 of the per-launch secret the spawner
+    # The launch claim (MTY-1257): base64 of the per-launch secret the spawner
     # wrote once to the child's fd 3. Presented once here, never again; absent
     # means no claim, so older clients and servers interoperate (ADR 0014).
     launch_secret: str | None = Field(default=None, min_length=1, max_length=128)

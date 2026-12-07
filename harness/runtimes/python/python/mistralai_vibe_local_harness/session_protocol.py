@@ -445,6 +445,11 @@ class InProgressPublicTurn(SessionProtocolModel):
     queue_item_id: str | None = None
     input_entry_id: EntryId | None = None
     started_at: UnixTimeMilliseconds
+    # MTY-1469: tool boundaries this Turn has reached, which the steer gate
+    # reads (C-66). Filled from the Core's running turn, left out while zero,
+    # and tolerant of a Core without the counter, as `PublicTurn.step` is on
+    # the app-server side.
+    step: int = Field(default=0, exclude_if=lambda value: not value)
 
 
 class CompletedPublicTurn(SessionProtocolModel):

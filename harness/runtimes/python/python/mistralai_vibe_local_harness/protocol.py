@@ -441,7 +441,7 @@ RustOutputLimitRecovery = Annotated[
 
 
 class RustReasoningGuardSettings(RustProtocolModel):
-    """When a model call whose reasoning loops on itself is stopped."""
+    """When a model call whose reasoning loops on itself is stopped (MTY-1217)."""
 
     min_line_chars: Annotated[int, Field(ge=1)]
     repeat_limit: Annotated[int, Field(ge=2)]
@@ -451,7 +451,7 @@ class RustReasoningGuardSettings(RustProtocolModel):
 
 
 class RustProviderRetrySettings(RustProtocolModel):
-    """How long a turn waits out a provider outage before it fails."""
+    """How long a turn waits out a provider outage before it fails (MTY-1217)."""
 
     max_wait_ms: Annotated[int, Field(ge=1)]
 
@@ -469,11 +469,11 @@ class RustTurnSettings(RustProtocolModel):
         default_factory=RustDisabledOutputLimitRecovery,
         exclude_if=lambda value: value.mode == "disabled",
     )
-    # Omitted while unset, as Core omits it.
+    # Omitted while unset, as Core omits it (MTY-1217).
     provider_retry: RustProviderRetrySettings | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
-    # Omitted while unset, as Core omits it.
+    # Omitted while unset, as Core omits it (MTY-1217).
     reasoning_guard: RustReasoningGuardSettings | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -1607,7 +1607,7 @@ class RustContextCompactionFailedObservation(RustProtocolModel):
     attempt: int = Field(gt=0)
     trigger: Literal["automatic", "manual"]
     error: RustProtocolError
-    # The summary-failure reason; absent on an older Core.
+    # The summary-failure reason; absent on an older Core (MTY-1244).
     reason: Literal["tool_call", "empty_summary"] | None = None
 
 
@@ -1715,6 +1715,9 @@ class RustRunningTurn(RustProtocolModel):
     # messages with no tools until a resume releases it. Absent in states a
     # Core without the talk hold reports, which read as not held.
     held: bool = False
+    # MTY-1469: tool boundaries this turn has reached, which the steer gate
+    # reads (C-66). Absent in states a Core without the counter reports.
+    step: int = 0
 
 
 class RustCompletedTurn(RustProtocolModel):

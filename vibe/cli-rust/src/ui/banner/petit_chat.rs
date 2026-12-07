@@ -108,6 +108,10 @@ impl PetitChat {
         self.animating = true;
     }
 
+    pub fn animating(&self) -> bool {
+        self.animating
+    }
+
     /// Advance one frame; a rest skips the tick. Returns whether the dots changed.
     pub fn tick(&mut self) -> bool {
         if !self.animating {

@@ -112,7 +112,7 @@ pub(super) fn render(
     RenderedEntry::owned(lines)
 }
 
-/// a harness-derived step entry. The plan renders as a numbered
+/// MTY-1250: a harness-derived step entry. The plan renders as a numbered
 /// list, a step as a status row (pulse while running, mark when settled),
 /// the recap as a settled block, the progress report as plain lines with no
 /// mark. Verdicts carry no hue.

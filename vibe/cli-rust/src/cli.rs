@@ -124,7 +124,7 @@ pub struct Cli {
     #[arg(long = "output-dir", value_name = "DIR", overrides_with = "output_dir")]
     pub output_dir: Option<PathBuf>,
 
-    /// Agent to use (e.g. lean, or custom from ~/.vibe/agents/NAME.toml).
+    /// Agent to use (default, or custom from ~/.vibe/agents/NAME.toml).
     /// Defaults to the 'default_agent' config setting. Approval policy names
     /// are still accepted for compatibility.
     #[arg(long = "agent", value_name = "NAME", overrides_with = "agent")]
@@ -234,6 +234,26 @@ pub enum CliCommand {
         /// Runs one app-server process serves at most.
         #[arg(long = "runs-per-app-server", value_name = "K", default_value_t = 16, value_parser = clap::value_parser!(u64).range(1..))]
         runs_per_app_server: u64,
+    },
+    /// Start idle sessions on one app-server for orchestrators to steer with
+    /// session peer messages; prints each worker's session id, then its turns.
+    Workers {
+        /// How many sessions to start.
+        #[arg(long = "count", value_name = "N", value_parser = clap::value_parser!(u64).range(1..=64))]
+        count: u64,
+        /// Model alias for every worker, instead of 'active_model'.
+        #[arg(long = "model", value_name = "ALIAS")]
+        model: Option<String>,
+        /// Thinking level for every worker.
+        #[arg(long = "thinking", value_name = "LEVEL")]
+        thinking: Option<String>,
+        /// Title prefix; worker N is titled "<TITLE> N".
+        #[arg(long = "title", value_name = "TITLE", default_value = "worker")]
+        title: String,
+        /// First message each worker runs; a worker is findable by its peers
+        /// only once it has one. Defaults to a one-word "ready" reply.
+        #[arg(long = "prompt", value_name = "TEXT")]
+        prompt: Option<String>,
     },
 }
 

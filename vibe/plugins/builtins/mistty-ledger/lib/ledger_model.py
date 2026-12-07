@@ -11,16 +11,19 @@ import json
 import urllib.request
 
 
-def chat_complete(*, url: str, model: str, prompt: str, timeout_s: float) -> str:
+def chat_complete(
+    *, url: str, model: str, prompt: str, timeout_s: float, api_key: str | None = None
+) -> str:
     """One non-streaming chat completion against the configured endpoint."""
     body = json.dumps({
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
         "temperature": 0,
     }).encode("utf-8")
-    request = urllib.request.Request(
-        url, data=body, headers={"Content-Type": "application/json"}, method="POST"
-    )
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    request = urllib.request.Request(url, data=body, headers=headers, method="POST")
     with urllib.request.urlopen(request, timeout=timeout_s) as response:
         payload = json.loads(response.read().decode("utf-8"))
     choices = payload.get("choices")

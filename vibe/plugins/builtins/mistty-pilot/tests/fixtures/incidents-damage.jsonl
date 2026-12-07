@@ -1,0 +1,4 @@
+{"at": "2026-12-06T10:07:00Z", "session": "sess-a", "condition": "dirty_turn_end", "episode": "dirty_turn_end:abc123:1:a.py", "evidence": {"branch": "haag/g8", "head": "abc123", "changed": 1}, "phone": "off"}
+{"at": "2026-12-06T10:13:00Z", "session": "sess-b", "condition": "dirty_turn_end", "episode": "dirty_turn_end:def456:2:b.py", "evidence": {"branch": "haag/g8", "head": "def456", "changed": 2}, "phone": "off"}
+{"at": "2026-12-06T10:20:00Z", "session": "sess-a", "condition": "ask_unanswered", "episode": "ask_unanswered:ask-1", "evidence": {"open": 1, "oldest_ms": 600000}, "phone": "sent"}
+{"at": "2026-12-06T10:21:00Z", "session": "sess-a", "condition": "recap", "episode": "recap:1", "evidence": {"entries": 3, "index": 1}, "phone": "off"}

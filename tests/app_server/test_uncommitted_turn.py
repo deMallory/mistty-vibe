@@ -1,4 +1,4 @@
-"""The uncommitted-turn flag : probe parse, judge, watcher, row field."""
+"""The uncommitted-turn flag (MTY-1249): probe parse, judge, watcher, row field."""
 
 from __future__ import annotations
 

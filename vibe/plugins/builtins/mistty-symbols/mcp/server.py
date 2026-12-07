@@ -11,7 +11,7 @@ Search and outline answer from the AST index alone. The four language-server
 actions go through the `vibe-lsp` daemon; a missing binary or language server
 answers a fixed sentence, never a hang.
 
-The first call answers fast on a large checkout : search and
+The first call answers fast on a large checkout (MTY-1221): search and
 outline index only the files their `path` names, the full index builds on a
 background thread and is reused once built, and a navigation call that
 cannot succeed (the host binary is missing) answers before any indexing

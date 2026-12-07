@@ -5,7 +5,7 @@ from enum import StrEnum, auto
 from functools import cache
 from typing import Annotated, Literal, Self
 
-from pydantic import Field, JsonValue, TypeAdapter, model_validator
+from pydantic import BeforeValidator, Field, JsonValue, TypeAdapter, model_validator
 
 from vibe.agents import AgentSafety, AgentType
 from vibe.app_server._effect_models import (
@@ -331,7 +331,47 @@ class ApprovalDecision(ProtocolModel):
     type: ApprovalDecisionType
     path_scope: PathGrantScope | None = None
     grant_ttl_hours: float | None = None
-    """The expiry the prompt offered, when the answer grants a timed scope."""
+    """The expiry the prompt offered, when the answer grants a timed scope (MTY-1236)."""
+
+
+class ApprovalGate(StrEnum):
+    """What asked: smart approve's classifier, its guard (a call the classifier
+    or the user's rules cannot clear), the permission gate, or a hook; or a gate
+    a later Runtime added, which is treated like the guard.
+    """
+
+    CLASSIFY = auto()
+    GUARD = auto()
+    ASK = auto()
+    HOOK = auto()
+    UNKNOWN = auto()
+
+
+def _known_gate(value: object) -> object:
+    if value is None or isinstance(value, ApprovalGate):
+        return value
+    if isinstance(value, str) and value in ApprovalGate._value2member_map_:
+        return value
+    return ApprovalGate.UNKNOWN
+
+
+class GrantScopeKind(StrEnum):
+    READS_UNDER = auto()
+    PATHS_UNDER = auto()
+    PATH = auto()
+    COMMAND_PREFIX = auto()
+    EXACT_COMMAND = auto()
+    EXACT_CALL = auto()
+    WORKSPACE_EDITS = auto()
+    TOOL = auto()
+    PERMISSION = auto()
+
+
+class GrantScope(ProtocolModel):
+    """One class of call a remembered approval covers; clients word it."""
+
+    kind: GrantScopeKind
+    subject: str | None = None
 
 
 class ApprovalCallbackDetail(ProtocolModel):
@@ -343,11 +383,17 @@ class ApprovalCallbackDetail(ProtocolModel):
     )
     path_scope_choices: list[PathGrantScope] = Field(default_factory=list)
     grant_ttl_hours: float | None = None
-    """The expiry offered for a timed grant, in hours."""
+    """The expiry offered for a timed grant, in hours (MTY-1236)."""
     related_entry_id: str | None = None
     # Why approval is being requested (e.g. smart approve's risk reason); shown in the
     # approval dialog. None for the static per-tool permission gate.
     reason: str | None = None
+    # None from a Runtime that predates it; UNKNOWN for a gate a later one added.
+    gate: Annotated[ApprovalGate | None, BeforeValidator(_known_gate)] = None
+    # What each remembering answer offered would cover.
+    grant_scopes: dict[ApprovalDecisionType, list[GrantScope]] = Field(
+        default_factory=dict
+    )
 
 
 class UserInputCallbackDetail(ProtocolModel):
@@ -903,7 +949,7 @@ class _PublicHistoryEntryBase(ProtocolModel):
     related_entry_id: str | None = None
 
 
-type PublicMessageSource = Literal["turn_start", "turn_steer", "harness"]
+type PublicMessageSource = Literal["turn_start", "turn_steer", "harness", "governor"]
 
 
 class CommittedGenerationOutcome(ProtocolModel):
@@ -929,7 +975,7 @@ class PublicMessageEntry(_PublicHistoryEntryBase):
     role: Literal["system", "user", "assistant", "step"]
     content: list[ContentBlock]
     source: PublicMessageSource | None = None
-    # a harness-derived step entry (role="step", source="harness")
+    # MTY-1250: a harness-derived step entry (role="step", source="harness")
     # narrates the turn's plan, per-step status, periodic progress, and recap.
     # The kind picks the rendering shape; the text rides in content either
     # way, so an old client renders it through the catch-all arm (ADR 0014).
@@ -978,7 +1024,7 @@ class PublicCallbackEntry(_PublicHistoryEntryBase):
     detail: CallbackDetail
     state: CallbackState
     answered_by: str | None = None
-    """The peer session that answered, when a granted peer did."""
+    """The peer session that answered, when a granted peer did (MTY-1243)."""
 
 
 class HookScope(StrEnum):
@@ -1209,7 +1255,7 @@ class PublicSessionProject(ProtocolModel):
 
 
 class UncommittedTurn(ProtocolModel):
-    """the last turn edited files and ended without a commit.
+    """MTY-1249: the last turn edited files and ended without a commit.
 
     Counts of tracked modifications and of untracked files the turn left
     behind, judged by the app server; clients only render them.
@@ -1217,6 +1263,11 @@ class UncommittedTurn(ProtocolModel):
 
     modified: int = Field(ge=0, strict=True)
     untracked: int = Field(ge=0, strict=True)
+
+
+# Why this app server shows a session it will not run: a newer build keeps it
+# in a store layout this one only reads.
+type ReadOnlyReason = Literal["store_requires_newer_writer"]
 
 
 class PublicSession(ProtocolModel):
@@ -1286,10 +1337,15 @@ class PublicSession(ProtocolModel):
     # None while unstamped. A listing stamps an unstamped session whose folder is
     # a local project's.
     project: PublicSessionProject | None = None
-    # the session's last turn edited files and ended without a
+    # MTY-1249: the session's last turn edited files and ended without a
     # commit. Omitted when it committed or changed nothing, and by old servers
     # that never compute it (ADR 0014).
     uncommitted: UncommittedTurn | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    # Set when the session can be read and forked here but takes no turn;
+    # omitted otherwise so old clients and old servers keep working (ADR 0014).
+    read_only_reason: ReadOnlyReason | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
 
@@ -1389,6 +1445,10 @@ class PublicTurn(ProtocolModel):
     # with no tools until a resume releases it. Absent on a turn a runtime
     # without the talk hold reports, which reads as not held.
     held: bool = Field(default=False, exclude_if=lambda value: not value)
+    # MTY-1469: the tool boundary this turn has reached, counted by the Core.
+    # Absent while zero, so a state a runtime without the field reports reads
+    # as step zero, and a pre-step journal keeps its shape.
+    step: int = Field(default=0, exclude_if=lambda value: not value)
     retryable: bool = False
 
     @model_validator(mode="after")

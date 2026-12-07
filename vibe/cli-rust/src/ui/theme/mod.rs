@@ -8,7 +8,6 @@ pub mod fixed;
 mod markdown;
 pub mod oklab;
 pub mod on_bg;
-pub mod palette;
 mod registry;
 pub(crate) mod syntax;
 
@@ -19,7 +18,6 @@ pub use markdown::{
     md_table_header, md_widget_code_inline, md_widget_fence_bg, md_widget_marker,
     md_widget_quote_bar,
 };
-pub use palette::channels;
 pub use registry::{
     active, active_index, ansi_background, chip_background, resolve, selection_fg, selection_fg_of,
     set_active_index, ALL, AUTO_NAME,
@@ -153,7 +151,7 @@ pub fn primary() -> Color {
     active().primary
 }
 /// The fixed brand orange, which MISTTy's al themes collapse onto their ink:
-/// the palette carries no hue but the user's pink.
+/// the palette carries no hue but the user's pink (MTY-1194).
 pub fn brand_accent() -> Color {
     if active().name.starts_with("mistty-al-") {
         foreground()
@@ -163,7 +161,7 @@ pub fn brand_accent() -> Color {
 }
 /// The user's mark (prompt marker, sent prompts, queue header): the input
 /// caret colour on MISTTy's al themes, pink in al-pit and rust on paper;
-/// the fixed brand orange everywhere else.
+/// the fixed brand orange everywhere else (MTY-1194).
 pub fn user_mark() -> Color {
     if active().name.starts_with("mistty-al-") {
         input_cursor_bg()
@@ -268,6 +266,23 @@ pub fn blend(base: Color, other: Color, alpha: f32) -> Color {
     };
     let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * alpha) as u8;
     Color::Rgb(mix(r1, r2), mix(g1, g2), mix(b1, b2))
+}
+
+/// The channels of an RGB color; `None` for a named terminal color, whose value the terminal owns.
+pub fn channels(color: Color) -> Option<[u8; 3]> {
+    match color {
+        Color::Rgb(r, g, b) => Some([r, g, b]),
+        _ => None,
+    }
+}
+
+/// The copy light's band on ANSI themes: bright white over ansi-dark's blue, bright cyan on ansi-light, whose background is often white.
+pub fn ansi_copy_light() -> Color {
+    if is_dark() {
+        Color::White
+    } else {
+        Color::LightCyan
+    }
 }
 
 /// Whether the active theme is a dark one (drives contrast and band alphas).

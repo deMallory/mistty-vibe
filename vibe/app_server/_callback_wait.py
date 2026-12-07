@@ -1,4 +1,4 @@
-"""One timer per open approval or question. At ten minutes, one notice.
+"""One timer per open approval or question. At ten minutes, one notice (MTY-531).
 
 The clock is injected so a test can cross ten minutes without sleeping. Each
 callback id gets one timer; firing it sends one session-scoped

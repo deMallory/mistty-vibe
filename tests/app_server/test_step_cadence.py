@@ -1,4 +1,4 @@
-"""Progress cadence : interval, cap, pause, wire shape."""
+"""Progress cadence (MTY-1250 slice 2): interval, cap, pause, wire shape."""
 
 from __future__ import annotations
 

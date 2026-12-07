@@ -73,7 +73,10 @@ async fn a_drag_over_the_counter_does_not_open_the_app() {
 async fn a_click_on_the_cwd_does_not_open_the_context_app() {
     let (mut app, counter, y) = footer();
     assert!(bottom_bar::tokens_at(&app, (counter + 1, y)));
-    assert!(!bottom_bar::tokens_at(&app, (counter + 1, 0)), "the session row is not the gauge");
+    assert!(
+        !bottom_bar::tokens_at(&app, (counter + 1, 0)),
+        "the session row is not the gauge"
+    );
     click(&mut app, 1, 0);
     assert!(!app.context_app.open);
 }

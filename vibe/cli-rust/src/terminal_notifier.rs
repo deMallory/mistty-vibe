@@ -95,7 +95,7 @@ impl TerminalNotifier {
         }
     }
 
-    /// The session's title as the terminal title shows it ('s session row).
+    /// The session's title as the terminal title shows it (MTY-1256's session row).
     pub fn session_name(&self) -> &str {
         &self.default_title
     }

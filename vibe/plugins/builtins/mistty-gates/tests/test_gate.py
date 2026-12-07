@@ -11,6 +11,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 PLUGIN = Path(__file__).resolve().parents[1]
@@ -20,7 +21,7 @@ sys.path.insert(0, str(PLUGIN / "hooks"))
 import gates
 
 
-class Gate(unittest.TestCase):
+class Gate(unittest.TestCase):  # noqa: PLR0904 - one row per gate behaviour
     def setUp(self) -> None:
         self._dir = tempfile.TemporaryDirectory()
         root = Path(self._dir.name)
@@ -125,6 +126,108 @@ class Gate(unittest.TestCase):
     def test_dev_allows_secrets(self) -> None:
         self.set_mode("dev")
         self.assertIsNone(self.reply("file_system.read_file", file_path=".env"))
+
+    def test_each_shared_class_is_refused_with_its_wording(self) -> None:
+        self.set_mode("work", "plan", "tests")
+        commands = {
+            "push": "git push --force-with-lease origin feature",
+            "amend": "git commit --amend --no-edit",
+            "merge": "gh pr merge 12 --squash",
+            "stash": "git stash -u",
+            "worktree": "git worktree remove ../wt",
+            "checkout": "git checkout -- src/app.py",
+            "reset": "git reset --hard origin/main",
+        }
+        for cls, command in commands.items():
+            with self.subTest(cls=cls, command=command):
+                reason = self.reply("file_system.bash", command=command)
+                self.assertIn(f"`mistty-gov yes {cls}`", reason or "")
+
+    def test_each_resource_tag_names_what_it_shares(self) -> None:
+        self.set_mode("work", "plan", "tests")
+        commands = {
+            "stash": ("git stash -u", "a change to the shared stash stack"),
+            "worktree": (
+                "git worktree remove ../wt",
+                "a change to a worktree another session may be running in",
+            ),
+            "checkout": (
+                "git checkout -- src/app.py",
+                "a checkout or restore over another session's files",
+            ),
+            "reset": ("git reset --hard origin/main", "a hard reset or a forced clean"),
+        }
+        for cls, (command, wording) in commands.items():
+            with self.subTest(cls=cls, command=command):
+                reason = self.reply("file_system.bash", command=command) or ""
+                self.assertIn(wording, reason)
+                self.assertIn(f"`mistty-gov yes {cls}`", reason)
+
+    def test_a_read_of_the_stash_does_not_ask(self) -> None:
+        self.set_mode("work", "plan", "tests")
+        for command in ("git stash", "git stash push -m wip"):
+            with self.subTest(command=command):
+                self.assertIn(
+                    "yes stash", self.reply("file_system.bash", command=command) or ""
+                )
+        for command in ("git stash list", "git stash show -p"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.reply("file_system.bash", command=command))
+
+    def test_a_lease_releases_one_call_and_then_asks_again(self) -> None:
+        self.set_mode("work", "plan", "tests")
+        self.assertIn(
+            "yes stash", self.reply("file_system.bash", command="git stash -u") or ""
+        )
+        gates.grant_lease(gates.project_key(self.repo), "stash")
+        self.assertIsNone(self.reply("file_system.bash", command="git stash -u"))
+        self.assertIn(
+            "yes stash", self.reply("file_system.bash", command="git stash -u") or ""
+        )
+
+    def test_a_lease_for_another_class_releases_nothing(self) -> None:
+        self.set_mode("work", "plan", "tests")
+        gates.grant_lease(gates.project_key(self.repo), "push")
+        reason = self.reply("file_system.bash", command="git stash -u")
+        self.assertIn("yes stash", reason or "")
+
+    def test_a_lease_older_than_120_seconds_releases_nothing(self) -> None:
+        self.set_mode("work", "plan", "tests")
+        path = gates.lease_path(gates.project_key(self.repo))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps({
+                "project": str(gates.project_key(self.repo)),
+                "class": "stash",
+                "created": time.time() - gates.LEASE_SECONDS - 1,
+            }),
+            encoding="utf-8",
+        )
+        reason = self.reply("file_system.bash", command="git stash -u")
+        self.assertIn("yes stash", reason or "")
+
+    def test_the_yes_verb_writes_a_one_use_lease(self) -> None:
+        self.set_mode("work", "plan", "tests")
+        self.assertIn("One stash call is released", self.gov("yes", "stash"))
+        self.assertIsNone(self.reply("file_system.bash", command="git stash -u"))
+        self.assertIn(
+            "yes stash", self.reply("file_system.bash", command="git stash -u") or ""
+        )
+
+    def test_read_only_git_stays_allowed_with_the_gates_open(self) -> None:
+        self.set_mode("work", "plan", "tests")
+        self.assertIsNone(self.reply("file_system.bash", command="git status"))
+        self.assertIsNone(
+            self.reply("file_system.bash", command="git log --oneline -3")
+        )
+
+    def test_a_call_inside_the_worktree_is_not_a_shared_class(self) -> None:
+        self.set_mode("work", "plan", "tests")
+        self.assertIsNone(self.write())
+        self.assertIsNone(self.reply("file_system.bash", command="git commit -m x"))
+        self.assertIsNone(
+            self.reply("file_system.bash", command="git push -u origin feature")
+        )
 
     def test_a_crash_denies_only_with_a_mode_other_than_dev(self) -> None:
         nul = "src/a\x00b.py"

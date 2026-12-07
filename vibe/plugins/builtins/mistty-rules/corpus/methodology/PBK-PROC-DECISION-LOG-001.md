@@ -31,7 +31,7 @@ trigger_keywords:
 - migration
 trigger: 'When a run must decide whether to act with no human answer: options left open,
   a standing order, a scope change, a merge.'
-rationale: The session reasoned through a conflict between AGENTS.md and a
+rationale: The MTY-809 session reasoned through a conflict between AGENTS.md and a
   standing order and made a product-direction call; the user learned of it from a
   dispatch, and a worker had already spent an hour on it (thinking-log audit 33e821bd,
   finding 12). A line gives an unattended run a third option beside stalling to ask

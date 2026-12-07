@@ -28,7 +28,6 @@ pub(super) fn apply_command(app: &mut App, client: &Arc<Client>, command: Comman
             let (generation, event) = *event;
             crate::context_app::apply_event(app, generation, event)
         }
-        CommandEvent::Leanstall(event) => crate::commands::leanstall::apply_event(app, *event),
         CommandEvent::Result(text) => {
             local::add_command_result(&mut app.view.transcript, &id, &text)
         }
@@ -124,6 +123,9 @@ pub(super) fn apply_command(app: &mut App, client: &Arc<Client>, command: Comman
         CommandEvent::RetryFailed { error } => {
             // No turn/completed will arrive; clear the busy state.
             app.set_status(Status::Ready);
+            crate::thinking_picker::turn_ended(app);
+            app.user_hints
+                .on_turn_completed(None, false, crate::user_hints::context(app), false);
             // The interrupted retry never started, so no later turn inherits its interrupt.
             app.queue.interrupt_on_start = None;
             crate::rewind::give_up_take_back(app);
@@ -202,6 +204,8 @@ pub(super) fn redraw_frame(
     completion_manager::sync_files(app);
     completion_manager::plugin_entries::follow(app, client);
     crate::rail::prune(app);
+    // Back on the bare rail from what a letter or a click opened: the cursor returns where it was.
+    crate::rail::nav::restore(app);
     let mounting = app
         .view
         .transcript_cache
@@ -230,4 +234,24 @@ pub(super) fn frame_settled(app: &App, client: &Client, animating: bool, mountin
         && !animating
         && !crate::selection::is_auto_scrolling(app)
         && !crate::mouse::is_track_paging(app)
+}
+
+pub(super) fn banner_animating(app: &crate::app::App) -> bool {
+    !app.session.startup_config.disable_welcome_banner_animation && app.view.banner.animating()
+}
+
+pub(super) fn spinning(app: &crate::app::App) -> bool {
+    let subagent_loading = app
+        .subagents
+        .viewed_child()
+        .is_some_and(|child| crate::subagents::is_active(child.status));
+    app.view.command_loading
+        || crate::sessions_page::loading_shown(app)
+        || app.compacting
+        || subagent_loading
+        || crate::commands::stress::running(app)
+        || matches!(
+            app.session.status,
+            crate::app::Status::Starting | Status::Generating { .. }
+        )
 }

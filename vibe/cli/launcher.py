@@ -85,6 +85,14 @@ def exec_rust_cli(
     os.execvpe(str(binary), argv, env)
 
 
+def _mtime(path: Path) -> float:
+    """The file's mtime, following symlinks; -inf when the path is absent."""
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return float("-inf")
+
+
 def _invocation_bin(env: dict[str, str]) -> str | None:
     if not sys.argv:
         return None
@@ -125,14 +133,6 @@ def _bare_name_on_path(normalized: str, path_env: str | None) -> str | None:
     return None
 
 
-def _mtime(path: Path) -> float:
-    """The file's mtime, following symlinks; -inf when the path is absent."""
-    try:
-        return path.stat().st_mtime
-    except OSError:
-        return float("-inf")
-
-
 def _rust_cli_binary() -> Path:
     if not _MANIFEST.exists():
         # Wheel install: the bundled binary is the only one the wheel ships.
@@ -169,7 +169,7 @@ def _app_server_env(
 
 
 def _cargo_home() -> Path:
-    """The CARGO_HOME the fallback build uses.
+    """The CARGO_HOME the fallback build uses (MTY-1193).
 
     The env var when set; else ~/.cargo when it exists and is writable, so a
     user with a working cargo home does not download the registry again; else

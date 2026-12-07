@@ -47,18 +47,18 @@ fn empty_proxy_server_is_an_empty_set() {
 #[test]
 fn proxy_override_becomes_bypass_hosts() {
     assert_eq!(
-        parse_proxy_override("<local>;*.corp.com; 10.0.0.0/8 ;"),
+        parse_proxy_override("<local>;*.corp.com; 192.0.2.x/8 ;"),
         vec![
             "corp.com".to_owned(),
-            "10.0.0.0/8".to_owned(),
+            "192.0.2.x/8".to_owned(),
             "localhost".to_owned(),
             "127.0.0.1".to_owned(),
             "::1".to_owned(),
         ]
     );
     assert_eq!(
-        parse_proxy_override("*.corp.com; 10.0.0.0/8"),
-        vec!["corp.com".to_owned(), "10.0.0.0/8".to_owned()]
+        parse_proxy_override("*.corp.com; 192.0.2.x/8"),
+        vec!["corp.com".to_owned(), "192.0.2.x/8".to_owned()]
     );
 }
 
@@ -73,10 +73,10 @@ fn wildcard_bypass_entries_take_the_form_reqwest_matches() {
     // The all-hosts wildcard passes through; IPv4 prefix wildcards become
     // their CIDR range, other wildcard forms cannot be expressed and drop.
     assert_eq!(parse_proxy_override("*"), vec!["*".to_owned()]);
-    assert_eq!(parse_proxy_override("10.*"), vec!["10.0.0.0/8".to_owned()]);
+    assert_eq!(parse_proxy_override("10.*"), vec!["192.0.2.x/8".to_owned()]);
     assert_eq!(
         parse_proxy_override("10.20.*"),
-        vec!["10.20.0.0/16".to_owned()]
+        vec!["192.0.2.x/16".to_owned()]
     );
     assert!(parse_proxy_override("10.*.5").is_empty());
     assert!(parse_proxy_override("10.999.*").is_empty());
@@ -221,7 +221,7 @@ fn a_lone_no_proxy_wins_over_the_registry_like_getproxies() {
     // An empty NO_PROXY keeps the registry in charge, a lone one wins wholesale.
     std::env::set_var("NO_PROXY", "");
     assert_eq!(proxy_action(), ProxyAction::Auto);
-    std::env::set_var("NO_PROXY", "*.corp.com,10.0.0.0/8");
+    std::env::set_var("NO_PROXY", "*.corp.com,192.0.2.x/8");
     assert_eq!(proxy_action(), ProxyAction::Direct);
     assert_eq!(proxy_for_scheme("https"), None);
     std::env::set_var("HTTPS_PROXY", "http://127.0.0.1:8080");
@@ -230,7 +230,7 @@ fn a_lone_no_proxy_wins_over_the_registry_like_getproxies() {
             assert_eq!(set.https.as_deref(), Some("http://127.0.0.1:8080"));
             assert_eq!(
                 set.no_proxy,
-                vec!["*.corp.com".to_owned(), "10.0.0.0/8".to_owned()]
+                vec!["*.corp.com".to_owned(), "192.0.2.x/8".to_owned()]
             );
         }
         other => panic!("expected explicit proxies, got {other:?}"),

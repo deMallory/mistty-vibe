@@ -5,7 +5,7 @@ non-recursively, so a write anywhere else under that parent stays silent;
 as folders on the target's path appear, the watch re-roots one level deeper,
 and once the target exists it is watched recursively, the batch that
 announced that final re-root being yielded so the caller re-reads once
-.
+(MTY-1258).
 """
 
 from __future__ import annotations

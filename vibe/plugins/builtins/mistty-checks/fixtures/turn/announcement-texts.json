@@ -9,8 +9,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -25,7 +26,7 @@
           "decision": "deny",
           "reason": "Your last message announces an action but does not report its result. Run it and report the outcome, or state plainly that it was not run."
         },
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -37,8 +38,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -53,7 +55,7 @@
           "decision": "deny",
           "reason": "Your last message announces an action but does not report its result. Run it and report the outcome, or state plainly that it was not run."
         },
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -65,15 +67,16 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
         "hook_event_name": "post_agent",
         "session_id": "s1",
         "cwd": "/project",
-        "response_text": "Je vais lancer la suite complète."
+        "response_text": "Je vais lancer la suite compl\u00e8te."
       },
       "expect": {
         "exit_code": 0,
@@ -81,7 +84,7 @@
           "decision": "deny",
           "reason": "Your last message announces an action but does not report its result. Run it and report the outcome, or state plainly that it was not run."
         },
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -93,15 +96,16 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
         "hook_event_name": "post_agent",
         "session_id": "s1",
         "cwd": "/project",
-        "response_text": "Je suis en train de vérifier la configuration."
+        "response_text": "Je suis en train de v\u00e9rifier la configuration."
       },
       "expect": {
         "exit_code": 0,
@@ -109,7 +113,7 @@
           "decision": "deny",
           "reason": "Your last message announces an action but does not report its result. Run it and report the outcome, or state plainly that it was not run."
         },
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -121,8 +125,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -137,7 +142,7 @@
           "decision": "deny",
           "reason": "Your last message announces an action but does not report its result. Run it and report the outcome, or state plainly that it was not run."
         },
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -149,8 +154,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -165,7 +171,7 @@
           "decision": "deny",
           "reason": "Your last message announces an action but does not report its result. Run it and report the outcome, or state plainly that it was not run."
         },
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -177,8 +183,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -193,7 +200,7 @@
           "decision": "deny",
           "reason": "Your last message announces an action but does not report its result. Run it and report the outcome, or state plainly that it was not run."
         },
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -205,8 +212,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -221,7 +229,7 @@
           "decision": "deny",
           "reason": "Your last message announces an action but does not report its result. Run it and report the outcome, or state plainly that it was not run."
         },
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -233,8 +241,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -249,7 +258,7 @@
           "decision": "deny",
           "reason": "Your last message announces an action but does not report its result. Run it and report the outcome, or state plainly that it was not run."
         },
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -261,8 +270,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -277,7 +287,7 @@
           "decision": "deny",
           "reason": "Your last message announces an action but does not report its result. Run it and report the outcome, or state plainly that it was not run."
         },
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -289,8 +299,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -305,7 +316,7 @@
           "decision": "deny",
           "reason": "Your last message announces an action but does not report its result. Run it and report the outcome, or state plainly that it was not run."
         },
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -317,8 +328,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -333,7 +345,7 @@
           "decision": "deny",
           "reason": "Your last message announces an action but does not report its result. Run it and report the outcome, or state plainly that it was not run."
         },
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     }
   ]

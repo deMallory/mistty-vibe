@@ -83,7 +83,7 @@ fn initialize_params_serialize_camel_case() {
     assert_eq!(value["clientInfo"]["entrypoint"], "cli");
     assert_eq!(value["clientInfo"]["terminalEmulator"], "unknown");
     assert_eq!(value["capabilities"]["callbackKinds"], json!([]));
-    // the launch claim is omitted when absent (ADR 0014).
+    // MTY-1257: the launch claim is omitted when absent (ADR 0014).
     assert!(value.get("launchSecret").is_none());
 }
 

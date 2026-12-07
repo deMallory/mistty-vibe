@@ -56,7 +56,7 @@ PNGs = "PNGs"
 extend-exclude = [
   "__snapshots__/**/*.svg",
   "client-e2e/goldens/**/*.svg",
+  "vibe/plugins/builtins/mistty-workflows/lib/starlark/**",
   # Third-party sources, kept byte-identical to upstream.
   "vibe/cli-rust/vendor/**",
-  "vibe/plugins/builtins/mistty-workflows/lib/starlark/**",
 ]

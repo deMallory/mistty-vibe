@@ -10,7 +10,7 @@ pub const GAUGE_SEP: &str = " · ";
 /// Follows a shortened cwd; a click copies the whole path.
 pub const COPY_ICON: &str = "⧉";
 /// The cwd shrinks to `…/` and its last component, at most this many cells, once the gauges are levels.
-const CWD_FLOOR: usize = 16;
+pub const CWD_FLOOR: usize = 16;
 
 /// What a footer part means, mapped to a style by the renderer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

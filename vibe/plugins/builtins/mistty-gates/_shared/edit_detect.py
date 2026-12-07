@@ -86,6 +86,48 @@ _READ_ONLY = frozenset({
 _READ_ONLY_GIT = frozenset({"status", "diff", "log", "show", "blame", "rev-parse"})
 # git show takes log's options and blame --textconv runs diff drivers.
 _GIT_CHECKED_AS = {"show": "log", "blame": "diff"}
+
+# A call that reaches past the session's own worktree. Each name is what a
+# refusal names and what one `yes` releases: the remote branch, a commit another
+# session may hold, the pull or merge request, the shared stash stack, a live
+# worktree, another session's files, and the working tree itself.
+SHARED_CLASSES = ("push", "amend", "merge", "stash", "worktree", "checkout", "reset")
+_FORCE_PUSH_FLAGS = frozenset({
+    "-f",
+    "--force",
+    "--force-with-lease",
+    "--force-if-includes",
+})
+_SHARED_PUSH_FLAGS = frozenset({
+    "--delete",
+    "-d",
+    "--all",
+    "--mirror",
+    "--prune",
+    "--tags",
+})
+_PROTECTED_BRANCHES = frozenset({"main", "master"})
+_PROTECTED_PREFIXES = ("release/",)
+_WORKTREE_SUBCOMMANDS = frozenset({"remove", "rm", "prune", "move"})
+# A subcommand that reads the stack shares nothing with another session.
+_STASH_READS = frozenset({"list", "show"})
+# Programs that run another one, so the class is the command after them.
+_COMMAND_WRAPPERS = frozenset({
+    "command",
+    "env",
+    "exec",
+    "nohup",
+    "sudo",
+    "time",
+    "xargs",
+})
+_GIT_OPTIONS_WITH_VALUE = frozenset({
+    "-C",
+    "-c",
+    "--git-dir",
+    "--work-tree",
+    "--namespace",
+})
 _RG_EXEC_OPTIONS = frozenset({"--pre", "--hostname-bin"})
 _TEST_DIR_NAMES = frozenset({"test", "tests", "__tests__"})
 
@@ -222,6 +264,129 @@ def command_mutates(tokens: list[str]) -> bool:
     ):
         return True
     return analyze_shell_command_policy(tokens).requires_approval
+
+
+def shared_class(call: ToolCall) -> str | None:
+    """The shared class a shell call reaches, or None when it stays in the worktree.
+
+    The seven classes reach past the session's own worktree, where another
+    session may hold the branch, the worktree or the stash stack, so a session's
+    own answer cannot lift them. A command the lexer cannot read has no class:
+    it is still a mutation, and the mode gates answer it.
+    """
+    if call.tool not in _SHELLS or call.command is None or call.overridden:
+        return None
+    parts, _reasons = split_shell(call.command)
+    if parts is None:
+        return None
+    for part in parts:
+        try:
+            tokens = shlex.split(part)
+        except ValueError:
+            continue
+        program, args = _program(tokens)
+        found = _class_of(program, args)
+        if found is not None:
+            return found
+    return None
+
+
+def _program(tokens: list[str]) -> tuple[str, list[str]]:
+    """The program and its arguments, past `env`, `sudo` and their own options."""
+    rest = list(tokens)
+    while rest and rest[0] in _COMMAND_WRAPPERS:
+        rest = rest[1:]
+        while rest and rest[0].startswith("-"):
+            rest = rest[1:]
+    return (rest[0], rest[1:]) if rest else ("", [])
+
+
+def _class_of(program: str, args: list[str]) -> str | None:  # noqa: PLR0911
+    """The shared class one command runs, or None when it runs none."""
+    if program in {"gh", "glab"}:
+        pair = ["pr", "merge"] if program == "gh" else ["mr", "merge"]
+        return "merge" if args[:2] == pair else None
+    if program != "git":
+        return None
+    rest = _without_git_options(args)
+    if not rest:
+        return None
+    subcommand, tail = rest[0], rest[1:]
+    match subcommand:
+        case "push":
+            return _push_class(tail)
+        case "commit":
+            return "amend" if "--amend" in tail else None
+        case "stash":
+            return None if tail and tail[0] in _STASH_READS else "stash"
+        case "worktree":
+            return "worktree" if tail and tail[0] in _WORKTREE_SUBCOMMANDS else None
+        case "checkout":
+            return "checkout" if _checkout_takes_paths(tail) else None
+        case "restore":
+            return "checkout"
+        case "reset":
+            return "reset" if "--hard" in tail else None
+        case "clean":
+            return "reset" if _clean_forced(tail) else None
+        case _:
+            return None
+
+
+def _without_git_options(args: list[str]) -> list[str]:
+    """The arguments past git's global options: `-C dir`, `-c key=value`, `--no-pager`."""
+    rest = list(args)
+    while rest and rest[0].startswith("-"):
+        option, rest = rest[0], rest[1:]
+        if option in _GIT_OPTIONS_WITH_VALUE and rest:
+            rest = rest[1:]
+    return rest
+
+
+def _push_class(args: list[str]) -> str | None:
+    """Whether the push reaches a shared ref: a force, a delete, or a protected branch."""
+    for arg in args:
+        if arg.startswith("+"):
+            return "push"
+        if arg.startswith("-"):
+            if _force_flag(arg) or arg.partition("=")[0] in _SHARED_PUSH_FLAGS:
+                return "push"
+            continue
+        destination = arg.partition(":")[2] or arg
+        destination = destination.removeprefix("refs/heads/").removeprefix("refs/")
+        if destination in _PROTECTED_BRANCHES or destination.startswith(
+            _PROTECTED_PREFIXES
+        ):
+            return "push"
+    return None
+
+
+def _force_flag(arg: str) -> bool:
+    if arg in _FORCE_PUSH_FLAGS or arg.startswith("--force"):
+        return True
+    # A cluster of short flags, `-fu`, carries the force of a lone `-f`.
+    return not arg.startswith("--") and "f" in arg[1:]
+
+
+def _checkout_takes_paths(args: list[str]) -> bool:
+    """Whether the checkout or restore names a path rather than a branch."""
+    if "--" in args:
+        return True
+    return any(not arg.startswith("-") and _reads_as_path(arg) for arg in args)
+
+
+def _reads_as_path(word: str) -> bool:
+    if word in {".", ".."} or word.startswith(("./", "../", "~", "/")):
+        return True
+    return "/" in word or "." in word
+
+
+def _clean_forced(args: list[str]) -> bool:
+    return any(
+        arg == "--force" or (not arg.startswith("--") and "f" in arg[1:])
+        for arg in args
+        if arg.startswith("-")
+    )
 
 
 def touches_secret(call: ToolCall) -> bool:

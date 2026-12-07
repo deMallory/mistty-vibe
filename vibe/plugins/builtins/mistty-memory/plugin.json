@@ -9,7 +9,11 @@
   "extensions": {
     "ai.mistral.vibe": {
       "schemaVersion": 1,
-      "toolNamespace": "mistty_memory"
+      "displayName": "MISTTy Memory",
+      "toolNamespace": "mistty_memory",
+      "configTables": [
+        "memory"
+      ]
     }
   }
 }

@@ -1,4 +1,4 @@
-# Rule enforcement : the judge-marked corpus rules get teeth.
+# Rule enforcement (MTY-1213): the judge-marked corpus rules get teeth.
 # pre_tool denies a call that breaks a marked rule, post_agent sends the turn
 # back when the final answer breaks one, and pre_agent adds the digest of the
 # marked rules and the open verdicts. All hooks run one script; it dispatches

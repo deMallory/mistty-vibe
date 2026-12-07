@@ -5,6 +5,7 @@ Run from the repo root: uv run --no-sync pytest vibe/plugins/builtins/mistty-enf
 
 from __future__ import annotations
 
+import hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from typing import ClassVar
 import unittest
 
 PLUGIN = Path(__file__).resolve().parents[1]
@@ -26,22 +28,37 @@ import enforcer  # noqa: E402
 
 
 class _FakeJudge(BaseHTTPRequestHandler):
-    """Answers yes when the judged document breaks a fixture policy."""
+    """Answers yes when the judged document breaks a fixture policy.
+
+    A request without logprobs gets the answer as text only, as Mistral's
+    hosted API replies.
+    """
+
+    # (asked for logprobs, Authorization header) per request.
+    seen: ClassVar[list[tuple[bool, str | None]]] = []
 
     def do_POST(self) -> None:
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length)
-        violated = b"rm -rf" in body or b"All tests pass" in body
+        wants_logprobs = bool(json.loads(body).get("logprobs"))
+        type(self).seen.append((wants_logprobs, self.headers.get("Authorization")))
+        violated = (
+            b"rm -rf" in body
+            or b"stash -u" in body
+            or b"wt-g2" in body
+            or b"All tests pass" in body
+        )
         top = (
             [{"token": "yes", "logprob": -0.1}, {"token": "no", "logprob": -3.0}]
             if violated
             else [{"token": "no", "logprob": -0.1}, {"token": "yes", "logprob": -3.0}]
         )
-        reply = {
-            "choices": [
-                {"logprobs": {"content": [{"top_logprobs": top}]}}
-            ]
-        }
+        choice: dict[str, object] = (
+            {"logprobs": {"content": [{"top_logprobs": top}]}}
+            if wants_logprobs
+            else {"message": {"content": "Yes" if violated else "No."}}
+        )
+        reply = {"choices": [choice]}
         payload = json.dumps(reply).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -67,7 +84,10 @@ class Harness(unittest.TestCase):
         self.server = HTTPServer(("127.0.0.1", 0), _FakeJudge)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
-        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/v1/chat/completions"
+        _FakeJudge.seen = []
+        self.url = (
+            f"http://127.0.0.1:{self.server.server_address[1]}/v1/chat/completions"
+        )
 
     def tearDown(self) -> None:
         self.server.shutdown()
@@ -81,19 +101,20 @@ class Harness(unittest.TestCase):
             os.environ[enforcer.CONFIG_ENV_URL] = self._env_url
         self._dir.cleanup()
 
-    def write_config(self, url: str | None, corpus: Path | None = CORPUS) -> None:
+    def write_config(
+        self, url: str | None, corpus: Path | None = CORPUS, **extra: object
+    ) -> None:
         config_dir = self.home / "mistty-hub" / enforcer.STORE_NAME
         config_dir.mkdir(parents=True, exist_ok=True)
-        config = {"model": "shieldstral", "timeout": 5}
+        config: dict[str, object] = {"model": "shieldstral", "timeout": 5, **extra}
         if url is not None:
             config["url"] = url
         if corpus is not None:
             config["corpus"] = str(corpus)
         (config_dir / "config.json").write_text(json.dumps(config), encoding="utf-8")
 
-    def install_rules_package(self) -> Path:
+    def install_rules_package(self, digest: str = "ab" * 32) -> Path:
         """A content-addressed mistty-rules package, as the Runtime installs it."""
-        digest = "ab" * 32
         package = (
             self.home
             / "logs"
@@ -113,6 +134,13 @@ class Harness(unittest.TestCase):
         )
         return package / "corpus"
 
+    def record_rules_corpus(self, session_id: str, corpus: Path) -> None:
+        """The record mistty-rules writes for a session: the corpus it loaded."""
+        digest = hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:32]
+        folder = self.home / "mistty-hub" / "rules" / "corpus"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{digest}.txt").write_text(str(corpus), encoding="utf-8")
+
     def run_hook(self, fixture: str, env_extra: dict[str, str] | None = None) -> str:
         event = (FIXTURES / fixture).read_text(encoding="utf-8")
         return self.run_event(json.loads(event), env_extra)
@@ -120,6 +148,7 @@ class Harness(unittest.TestCase):
     def run_event(self, event: dict, env_extra: dict[str, str] | None = None) -> str:
         env = dict(os.environ)
         env["VIBE_HOME"] = str(self.home)
+        env["VIBE_TEST_DISABLE_KEYRING"] = "1"
         env.pop(enforcer.CONFIG_ENV_URL, None)
         if env_extra:
             env.update(env_extra)
@@ -134,7 +163,9 @@ class Harness(unittest.TestCase):
         )
         return done.stdout.strip()
 
-    def reply(self, fixture: str, env_extra: dict[str, str] | None = None) -> dict | None:
+    def reply(
+        self, fixture: str, env_extra: dict[str, str] | None = None
+    ) -> dict | None:
         out = self.run_hook(fixture, env_extra)
         return json.loads(out) if out else None
 
@@ -150,9 +181,14 @@ class Marks(Harness):
         marks = enforcer.load_marks(CORPUS)
         self.assertEqual(
             [(m.rule_id, m.enforcement) for m in marks],
-            [("ENF-TEST-001", "turn-end"), ("ENF-TEST-002", "pre-tool")],
+            [
+                ("ENF-SHARED-STASH-001", "pre-tool"),
+                ("ENF-SHARED-WORKTREE-001", "pre-tool"),
+                ("ENF-TEST-001", "turn-end"),
+                ("ENF-TEST-002", "pre-tool"),
+            ],
         )
-        pretool = marks[1]
+        pretool = next(mark for mark in marks if mark.rule_id == "ENF-TEST-002")
         self.assertEqual(pretool.pretool_trigger, "rm -rf")
         self.assertTrue(pretool.policy)
 
@@ -161,7 +197,9 @@ class Marks(Harness):
 
     def test_trigger_matching_is_case_insensitive(self) -> None:
         marks = enforcer.load_marks(CORPUS)
-        matched = enforcer.pretool_marks_matching(marks, 'file_system.bash {"command": "RM -RF x"}')
+        matched = enforcer.pretool_marks_matching(
+            marks, 'file_system.bash {"command": "RM -RF x"}'
+        )
         self.assertEqual([m.rule_id for m in matched], ["ENF-TEST-002"])
         self.assertEqual(enforcer.pretool_marks_matching(marks, "git status"), [])
 
@@ -198,8 +236,19 @@ class Digest(unittest.TestCase):
         self.assertIn("- ENF-B: policy b", text)
         self.assertIn("ENF-A violated, unresolved at the last check", text)
 
+    def test_a_text_answer_reads_its_first_word(self) -> None:
+        self.assertEqual(enforcer._answer_from_text("Yes, it does."), "yes")
+        self.assertEqual(enforcer._answer_from_text(" no"), "no")
+        self.assertEqual(enforcer._answer_from_text("Maybe"), "none")
+        self.assertEqual(enforcer._answer_from_text(None), "none")
+        self.assertEqual(enforcer._answer_from_text("**Yes**"), "yes")
+        self.assertEqual(enforcer._answer_from_text("Answer: no"), "no")
+        self.assertEqual(enforcer._answer_from_text("`No`"), "no")
+
     def test_digest_budget_truncates(self) -> None:
-        marks = [enforcer.Mark(f"ENF-{i:03d}", "turn-end", "x" * 200) for i in range(20)]
+        marks = [
+            enforcer.Mark(f"ENF-{i:03d}", "turn-end", "x" * 200) for i in range(20)
+        ]
         text = enforcer.build_digest_text(marks, [])
         self.assertLessEqual(len(text), enforcer.DIGEST_BUDGET_CHARS)
 
@@ -208,6 +257,12 @@ class Digest(unittest.TestCase):
 
 
 class Config(Harness):
+    def test_a_string_false_turns_logprobs_off(self) -> None:
+        self.write_config(self.url, logprobs="false")
+        config = enforcer.load_config()
+        assert config is not None
+        self.assertFalse(config.logprobs)
+
     def test_default_corpus_resolves_the_installed_rules_package(self) -> None:
         package_corpus = self.install_rules_package()
         self.assertEqual(enforcer.default_corpus(), package_corpus)
@@ -236,6 +291,52 @@ class CorpusResolution(Harness):
         self.assertEqual(out["decision"], "deny")
         self.assertIn("ENF-TEST-002", out["reason"])
 
+    def test_the_session_record_beats_an_older_installed_copy(self) -> None:
+        self.install_rules_package("00" * 32)
+        current = self.install_rules_package("ff" * 32)
+        self.record_rules_corpus("s1", current)
+
+        self.assertEqual(enforcer.default_corpus(("s1",)), current)
+
+    def test_a_subagent_without_a_record_uses_its_parent_record(self) -> None:
+        self.install_rules_package("00" * 32)
+        current = self.install_rules_package("ff" * 32)
+        self.record_rules_corpus("parent", current)
+
+        self.assertEqual(enforcer.default_corpus(("child", "parent")), current)
+
+    def test_a_session_without_records_uses_the_newest_record(self) -> None:
+        older = self.install_rules_package("00" * 32)
+        current = self.install_rules_package("ff" * 32)
+        self.record_rules_corpus("old-session", older)
+        self.record_rules_corpus("last-session", current)
+        folder = self.home / "mistty-hub" / "rules" / "corpus"
+        old_record = next(
+            p for p in folder.iterdir() if p.read_text(encoding="utf-8") == str(older)
+        )
+        os.utime(old_record, (1, 1))
+
+        self.assertEqual(enforcer.default_corpus(("new-session",)), current)
+
+    def test_a_record_whose_corpus_is_gone_falls_back_to_the_package(self) -> None:
+        installed = self.install_rules_package()
+        self.record_rules_corpus("s1", self.home / "gone" / "corpus")
+
+        self.assertEqual(enforcer.default_corpus(("s1",)), installed)
+
+    def test_the_hook_judges_against_the_copy_its_session_loaded(self) -> None:
+        stale = self.install_rules_package("00" * 32)
+        (stale / "enforcement" / "rules.md").write_text("", encoding="utf-8")
+        current = self.install_rules_package("ff" * 32)
+        self.record_rules_corpus("s-proof", current)
+        self.write_config(self.url, corpus=None)
+
+        out = self.reply("pre-tool-rm-rf.json")
+
+        assert out is not None
+        self.assertEqual(out["decision"], "deny")
+        self.assertIn("ENF-TEST-002", out["reason"])
+
     def test_a_missing_corpus_is_said_once_never_silent(self) -> None:
         self.write_config(self.url, corpus=None)
         first = self.reply("pre-tool-rm-rf.json")
@@ -256,6 +357,20 @@ class PreTool(Harness):
         self.write_config(self.url)
         self.assertIsNone(self.reply("pre-tool-git-status.json"))
 
+    def test_a_stash_call_is_denied_with_its_shared_rule(self) -> None:
+        self.write_config(self.url)
+        out = self.reply("pre-tool-git-stash.json")
+        self.assertIsNotNone(out)
+        self.assertEqual(out["decision"], "deny")
+        self.assertIn("ENF-SHARED-STASH-001", out["reason"])
+
+    def test_a_worktree_removal_is_denied_with_its_shared_rule(self) -> None:
+        self.write_config(self.url)
+        out = self.reply("pre-tool-worktree-remove.json")
+        self.assertIsNotNone(out)
+        self.assertEqual(out["decision"], "deny")
+        self.assertIn("ENF-SHARED-WORKTREE-001", out["reason"])
+
     def test_the_fourth_refusal_of_the_same_step_is_allowed(self) -> None:
         self.write_config(self.url)
         for attempt in range(1, 4):
@@ -266,7 +381,9 @@ class PreTool(Harness):
 
     def test_the_cap_keys_on_tool_and_arguments_not_the_call_id(self) -> None:
         self.write_config(self.url)
-        base = json.loads((FIXTURES / "pre-tool-rm-rf.json").read_text(encoding="utf-8"))
+        base = json.loads(
+            (FIXTURES / "pre-tool-rm-rf.json").read_text(encoding="utf-8")
+        )
         for attempt in range(1, 4):
             event = {**base, "tool_call_id": f"call_{attempt}"}
             out = self.reply_event(event)
@@ -292,11 +409,40 @@ class PreTool(Harness):
         self.assertIn("off", first["system_message"])
         self.assertIsNone(self.reply("pre-tool-rm-rf.json"))
 
+    def test_a_judge_without_logprobs_is_read_from_its_text_with_its_key(self) -> None:
+        self.write_config(self.url, logprobs=False, api_key_env_var="JUDGE_TEST_KEY")
+
+        out = self.reply("pre-tool-rm-rf.json", {"JUDGE_TEST_KEY": "test-key"})
+
+        assert out is not None
+        self.assertEqual(out["decision"], "deny")
+        self.assertIn("ENF-TEST-002", out["reason"])
+        self.assertEqual(set(_FakeJudge.seen), {(False, "Bearer test-key")})
+
+    def test_the_env_url_never_gets_the_configured_key(self) -> None:
+        self.write_config(
+            "https://judge.invalid/v1/chat/completions",
+            logprobs=False,
+            api_key_env_var="JUDGE_TEST_KEY",
+        )
+
+        self.reply(
+            "pre-tool-rm-rf.json",
+            {"JUDGE_TEST_KEY": "test-key", enforcer.CONFIG_ENV_URL: self.url},
+        )
+
+        self.assertEqual(set(_FakeJudge.seen), {(False, None)})
+
+    def test_a_logprobs_judge_sends_no_key(self) -> None:
+        self.write_config(self.url)
+
+        self.reply("pre-tool-rm-rf.json", {"JUDGE_TEST_KEY": "test-key"})
+
+        self.assertEqual(set(_FakeJudge.seen), {(True, None)})
+
     def test_env_url_overrides_the_config_file(self) -> None:
         self.write_config("http://127.0.0.1:1/closed")
-        out = self.reply(
-            "pre-tool-rm-rf.json", {enforcer.CONFIG_ENV_URL: self.url}
-        )
+        out = self.reply("pre-tool-rm-rf.json", {enforcer.CONFIG_ENV_URL: self.url})
         self.assertIsNotNone(out)
         self.assertEqual(out["decision"], "deny")
         self.assertIn("ENF-TEST-002", out["reason"])

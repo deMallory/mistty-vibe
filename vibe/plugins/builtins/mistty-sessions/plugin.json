@@ -9,7 +9,11 @@
   "extensions": {
     "ai.mistral.vibe": {
       "schemaVersion": 1,
-      "toolNamespace": "mistty_sessions"
+      "displayName": "MISTTy Sessions",
+      "toolNamespace": "mistty_sessions",
+      "configTables": [
+        "session_logging.search_homes"
+      ]
     }
   }
 }

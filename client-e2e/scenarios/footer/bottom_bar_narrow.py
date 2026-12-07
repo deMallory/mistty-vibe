@@ -17,12 +17,12 @@ timeline: Timeline = [
     turn_started(),
     user_msg("hi"),
     git_status_updated(
-        branch="demo-1256", pull_request=58, insertions=12, deletions=3, unstaged=True
+        branch="mty-1256", pull_request=58, insertions=12, deletions=3, unstaged=True
     ),
     {"release": 4},
     resize(ROWS, _COLUMNS),
     take_snapshot(),
 ]
 
-screen_contains = ("⎇ demo-1256", "PR #58")
+screen_contains = ("⎇ mty-1256", "PR #58")
 screen_excludes = ("(+12,-3)",)

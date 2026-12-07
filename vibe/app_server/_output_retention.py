@@ -1,4 +1,4 @@
-"""In-memory retention cap for large tool outputs.
+"""In-memory retention cap for large tool outputs (MTY-1251).
 
 The harness keeps the full text in the session store; the adapter's in-memory
 copy of the history keeps only a head and a tail slice once an effect's text

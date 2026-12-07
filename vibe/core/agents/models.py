@@ -10,8 +10,8 @@ from vibe.agents import AgentSafety, AgentType
 from vibe.core.agents._migration import (
     LEGACY_BASE_DISABLED_KEY,
     migrate_agent_profile_config,
+    migrate_agent_profile_overrides,
 )
-from vibe.core.config._defaults import SHELL_TOOLS
 
 # A post_agent hook's `match = "main"` selects the user's agent, whatever its mode,
 # so no agent profile may take that name.
@@ -28,7 +28,6 @@ class ApprovalPolicyName(StrEnum):
 class BuiltinAgentName(StrEnum):
     DEFAULT = "default"
     EXPLORE = "explore"
-    LEAN = "lean"
 
 
 @dataclass(frozen=True)
@@ -39,7 +38,6 @@ class AgentProfile:
     safety: AgentSafety
     agent_type: AgentType = AgentType.AGENT
     overrides: dict[str, Any] = field(default_factory=dict)
-    install_required: bool = False
     instructions: str | None = None
     source_path: Path | None = None
     """The file this profile was parsed from, or ``None`` when it is built in.
@@ -66,16 +64,26 @@ class AgentProfile:
         with path.open("rb") as f:
             data = tomllib.load(f)
         migrate_agent_profile_config(data)
+        migrate_agent_profile_overrides(data)
         data.pop(LEGACY_BASE_DISABLED_KEY, None)
         name = path.stem
+        # The file names the agent. A `name` that repeats it asks for nothing;
+        # one that differs stays, so the config reports it as ignored.
+        if data.get("name") == name:
+            del data["name"]
         display_name = data.pop("display_name", name.replace("-", " ").title())
         description = data.pop("description", "")
         instructions = data.pop("instructions", None)
         agent_type = _enum_field(data, "agent_type", AgentType, AgentType.AGENT)
         ignored: tuple[str, ...] = ()
         if agent_type is AgentType.AGENT and name not in BUILTIN_APPROVAL_POLICIES:
+            asked_safety = data.get("safety")
             data, ignored = _agent_settings(data)
             safety = AgentSafety.NEUTRAL
+            if _names_default_safety(asked_safety, safety):
+                # An agent asks for nothing by naming the safety it runs at, so
+                # there is nothing to report as ignored.
+                ignored = tuple(key for key in ignored if key != "safety")
         else:
             data.pop("approval_policy", None)
             safety = _enum_field(data, "safety", AgentSafety, AgentSafety.NEUTRAL)
@@ -158,6 +166,16 @@ def _agent_settings(data: dict[str, Any]) -> tuple[dict[str, Any], tuple[str, ..
     return kept, tuple(sorted(ignored))
 
 
+def _names_default_safety(value: object, runs_at: AgentSafety) -> bool:
+    """Whether an agent file's ``safety`` names the one the agent runs at.
+
+    Such a setting asks for nothing, so it is not reported as ignored. The name
+    is read in any case, because an agent never parsed its own ``safety``: an
+    upper-case value was neither applied nor refused.
+    """
+    return isinstance(value, str) and value.casefold() == runs_at.value.casefold()
+
+
 def _enum_field[E: StrEnum](
     data: dict[str, Any], key: str, enum: type[E], default: E
 ) -> E:
@@ -223,55 +241,9 @@ EXPLORE = AgentProfile(
     },
 )
 
-LEAN = AgentProfile(
-    name=BuiltinAgentName.LEAN,
-    display_name="Lean",
-    description="Specialized mode for Lean 4 code analysis, proof assistance, and theorem proving",
-    safety=AgentSafety.NEUTRAL,
-    agent_type=AgentType.AGENT,
-    install_required=True,
-    overrides={
-        "system_prompt_id": "lean",
-        "active_model": "leanstral",
-        "allowed_models": ["labs-leanstral-1-5"],
-        "providers": [
-            {
-                "name": "mistral-testing",
-                "api_base": "https://api.mistral.ai/v1",
-                "api_key_env_var": "MISTRAL_API_KEY",
-                "backend": "mistral",
-            }
-        ],
-        "models": [
-            {
-                "name": "labs-leanstral-1-5",
-                "provider": "mistral-testing",
-                "alias": "leanstral",
-                "thinking": "high",
-                "temperature": 1.0,
-                "auto_compact_threshold": 200_000,
-            }
-        ],
-        "compaction_model": {
-            "name": "mistral-small-latest",
-            "provider": "mistral-testing",
-            "alias": "devstral-compact",
-            "temperature": 0.2,
-            "thinking": "off",
-        },
-        # Every shell tool: the command environment picks one (git_bash or
-        # powershell on Windows), whose settings give Core's bash timeouts.
-        "tools": {
-            name: {"default_timeout": 1200, "max_timeout_seconds": 1200}
-            for name in SHELL_TOOLS
-        },
-    },
-)
-
 BUILTIN_AGENTS: dict[str, AgentProfile] = {
     BuiltinAgentName.DEFAULT: DEFAULT,
     BuiltinAgentName.EXPLORE: EXPLORE,
-    BuiltinAgentName.LEAN: LEAN,
 }
 
 # A file in an agents directory named after one of these overrides the policy,
@@ -287,3 +259,7 @@ BUILTIN_APPROVAL_POLICIES: dict[str, AgentProfile] = {
 # names one as `default_agent` starts on. Plan was read-only: ask runs no tool
 # without approval, so the fallback grants no permission the user did not have.
 REMOVED_BUILTIN_AGENTS: dict[str, str] = {"plan": ApprovalPolicyName.ASK}
+
+# Builtin agents dropped from the product. A config that still names one as
+# `default_agent` starts on the default agent, unless a custom agent took its name.
+RETIRED_BUILTIN_AGENTS: frozenset[str] = frozenset({"lean"})

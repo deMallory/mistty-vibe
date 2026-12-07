@@ -1,4 +1,4 @@
-"""The open-ask feed: every open approval and question, pushed to whoever asked."""
+"""The open-ask feed: every open approval and question, pushed to whoever asked (MTY-1255)."""
 
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ from vibe.app_server._session_backend_port import (
     SessionBackendEvent,
     SessionBackendHost,
 )
+from vibe.app_server._session_hosts import NO_SESSION_HOSTS
 from vibe.app_server._session_peers import PeerGrantStore
 from vibe.app_server._time import now_ms
 from vibe.app_server.events import CallbackRequested, SessionUpdated
@@ -379,9 +380,11 @@ def _attached_server(
             worktrees=process_services.worktrees,
             experiments=process_services.experiments,
             model_catalog=process_services.model_catalog,
+            session_configs=process_services.session_configs,
         ),
         oidc_tenants=process_services.oidc_tenants,
         platform_credential_lenders=process_services.platform_credential_lenders,
+        session_hosts=NO_SESSION_HOSTS,
     )
     # A session is attached and its client finished the handshake.
     server._client_capabilities = ClientCapabilities(

@@ -1,5 +1,5 @@
 //! The statusline menu: click-opened, key ownership while open, rows and hints
-//!.
+//! (MTY-1252).
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -29,7 +29,10 @@ fn alt_g_opens_the_menu_where_the_composer_owns_keys() {
 
     let mut app = App::default();
     assert!(!app.status_menu.open);
-    send_key(&mut app, KeyEvent::new(KeyCode::Char('g'), KeyModifiers::ALT));
+    send_key(
+        &mut app,
+        KeyEvent::new(KeyCode::Char('g'), KeyModifiers::ALT),
+    );
     assert!(app.status_menu.open);
     assert_eq!(app.focus(), Focus::StatusMenu);
 }
@@ -83,7 +86,11 @@ fn any_other_key_while_open_closes_it_and_is_swallowed() {
 fn the_hint_row_shows_i_open_then_alt_g_close_then_esc_close() {
     assert_eq!(
         status_menu::hints(),
-        vec![("i", action::OPEN), (key::ALT_G, action::CLOSE), hints::CLOSE]
+        vec![
+            ("i", action::OPEN),
+            (key::ALT_G, action::CLOSE),
+            hints::CLOSE
+        ]
     );
 }
 
@@ -148,12 +155,11 @@ fn a_chained_second_press_restores_the_menu_and_selects_the_word() {
     assert_eq!(app.selection.granularity, Granularity::Word);
 
     send_mouse(&mut app, up(col, 0)); // the release arms the word copy
-    assert!(
-        app.selection
-            .bottom_bar
-            .as_ref()
-            .is_some_and(|sel| sel.pending_copy)
-    );
+    assert!(app
+        .selection
+        .bottom_bar
+        .as_ref()
+        .is_some_and(|sel| sel.pending_copy));
 }
 
 #[test]

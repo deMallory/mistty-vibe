@@ -1,6 +1,6 @@
 //! Bottom bar: four rows under the input: model, session with cwd, context
 //! with cost (plus the usage gauge on the right), and the git row fed by the
-//! app server's `workspace/git/statusUpdated`. No git call runs in
+//! app server's `workspace/git/statusUpdated` (MTY-1256). No git call runs in
 //! the client.
 
 use ratatui::buffer::Buffer;
@@ -11,10 +11,11 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use super::bottom_bar_parts::{sessions_hint, spans};
-use super::footer_fit::{self, Form, COPY_ICON, GAUGE_SEP};
+use super::footer_fit::{self, Form, COPY_ICON, CWD_FLOOR, GAUGE_SEP};
 use super::footer_gauge;
 use super::theme;
 use crate::app::App;
+use crate::rail::nav::{self, Chrome};
 use crate::selection::{cells, Granularity};
 use crate::utils::paths::collapse_home;
 use crate::utils::text::ellipsize;
@@ -56,8 +57,8 @@ struct BarRow {
     right: Vec<Span<'static>>,
     /// Session row: the copy icon's span range within `left`.
     icon: Option<(usize, usize)>,
-    /// Session row: the cwd span's index within `left`.
-    cwd: Option<usize>,
+    /// Session row: the cwd's span range (with its letter) within `left`.
+    cwd: Option<(usize, usize)>,
     /// Context row: the context gauge's width within `left`.
     ctx_width: usize,
 }
@@ -111,45 +112,51 @@ fn model_row(app: &App, width: usize) -> Option<BarRow> {
 fn session_row(app: &App, width: usize) -> BarRow {
     let muted = theme::muted_style();
     let text = theme::text(theme::foreground());
-    // `-` stands in for a session with no folder yet; the hint has nothing to lead to.
-    let live_cwd = app
+    let cwd = app
         .session
         .cwd
         .clone()
         .map(crate::replay::footer_cwd)
-        .map(|cwd| collapse_home(&cwd));
-    let cwd = live_cwd.clone().unwrap_or_else(|| "-".into());
+        .map(|cwd| collapse_home(&cwd))
+        .unwrap_or_else(|| "-".into());
     let mut left = Vec::new();
     let mut budget = width;
+    // Navigation mode's letter leads the cwd; the `← sessions` hint sits just before it and drops first when narrow.
+    let cwd_letter =
+        super::rail::chrome_letter(app, Chrome::Cwd).filter(|_| app.session.cwd.is_some());
+    budget = budget.saturating_sub(cwd_letter.as_ref().map_or(0, Span::width));
     let name = app.terminal_notifier.session_name();
+    // The icon takes its cell plus the space before it; it shows only once the cwd shortens.
+    let icon_cost = 1 + COPY_ICON.width();
+    let mut lead = Vec::new();
+    if crate::sessions_page::left_opens_now(app) && app.session.cwd.is_some() {
+        let hint = sessions_hint();
+        let lead_width = hint.iter().map(Span::width).sum::<usize>();
+        let name_width = if name.is_empty() {
+            0
+        } else {
+            name.width() + SEP.width()
+        };
+        if budget >= lead_width + name_width + cwd.width().min(CWD_FLOOR + icon_cost) {
+            lead = hint;
+            budget -= lead_width;
+        }
+    }
     if !name.is_empty() && budget > SEP.width() {
         let w = name.width().min(budget - SEP.width());
         left.push(Span::styled(ellipsize(name, w), text));
         left.push(Span::styled(SEP, muted));
         budget = budget.saturating_sub(w + SEP.width());
     }
-    // A leading hint names the key that opens the Sessions page; the fit drops
-    // it before shrinking the cwd past its floor, and gauges live on their own
-    // row, so it fits the cwd alone.
-    let lead_spans = crate::sessions_page::left_opens_now(app)
-        .then(sessions_hint)
-        .unwrap_or_default();
-    let lead_width = lead_spans.iter().map(Span::width).sum::<usize>();
-    let fitted = footer_fit::fit(footer_fit::Inputs {
-        width: budget,
-        cwd: &cwd,
-        lead: if live_cwd.is_some() { lead_width } else { 0 },
-        copy_icon: true,
-        quit: None,
-        tokens: (0, 0),
-        usage: None,
-    });
-    if fitted.lead {
-        left.extend(lead_spans);
-    }
-    let cwd_index = left.len();
-    left.push(Span::styled(fitted.cwd, muted));
-    let icon_range = if fitted.copy_icon {
+    left.extend(lead);
+    let cwd_full = cwd.width();
+    let shortened = cwd_full > budget.saturating_sub(icon_cost);
+    let cwd_w = budget.saturating_sub(usize::from(shortened) * icon_cost);
+    let cwd_start = left.len();
+    left.extend(cwd_letter);
+    left.push(Span::styled(footer_fit::elide_path(&cwd, cwd_w), muted));
+    let cwd_range = Some((cwd_start, left.len()));
+    let icon_range = if shortened && cwd_w >= 1 {
         left.push(Span::raw(" "));
         let from = left.len();
         left.push(Span::styled(COPY_ICON.to_owned(), text));
@@ -157,7 +164,7 @@ fn session_row(app: &App, width: usize) -> BarRow {
     } else {
         None
     };
-    // The session's governance status, muted like the rest of the row.
+    // MTY-1234: the session's governance status, muted like the rest of the row.
     if let Some(segment) = crate::governance::segment(&app.governance) {
         left.push(Span::styled(" ", muted));
         left.push(Span::styled(segment, muted));
@@ -167,7 +174,7 @@ fn session_row(app: &App, width: usize) -> BarRow {
         left,
         right: Vec::new(),
         icon: icon_range,
-        cwd: Some(cwd_index),
+        cwd: cwd_range,
         ctx_width: 0,
     }
 }
@@ -187,15 +194,31 @@ fn context_row(app: &App, width: usize) -> Option<BarRow> {
     }
     let usage = widest_fitting(&usage_forms, width);
     let usage_width: usize = usage.iter().map(|(t, _)| t.width()).sum();
-    let sep = if usage_width > 0 { GAUGE_SEP.width() } else { 0 };
+    let sep = if usage_width > 0 {
+        GAUGE_SEP.width()
+    } else {
+        0
+    };
     let left_budget = width.saturating_sub(usage_width + sep);
     let cost_width = cost_label
         .as_ref()
         .map(|label| label.width() + SEP.width())
         .unwrap_or(0);
-    let ctx = widest_fitting(&context_forms, left_budget.saturating_sub(cost_width));
+    let letter =
+        super::rail::chrome_letter(app, Chrome::Context).filter(|_| app.session.tokens.1 > 0);
+    let letter_width = letter.as_ref().map_or(0, Span::width);
+    let ctx = widest_fitting(
+        &context_forms,
+        left_budget.saturating_sub(cost_width + letter_width),
+    );
     let ctx_width: usize = ctx.iter().map(|(t, _)| t.width()).sum();
-    let mut left = spans(ctx);
+    let ctx_width = if ctx_width > 0 {
+        ctx_width + letter_width
+    } else {
+        0
+    };
+    let mut left: Vec<Span<'static>> = letter.filter(|_| ctx_width > 0).into_iter().collect();
+    left.extend(spans(ctx));
     if let Some(label) = cost_label {
         if !left.is_empty() {
             left.push(Span::styled(SEP, muted));
@@ -314,16 +337,17 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
             ])
         })
         .or_else(|| super::reverse_search::line(app, bar.width));
-    // The status line, when shown, replaced the last row's own spans.
-    let status_taken = status_line.is_some();
     if let Some(line) = status_line {
         if let Some(last) = rows.last_mut() {
             last.left = line.spans;
+            last.icon = None;
+            last.cwd = None;
+            last.ctx_width = 0;
         }
     }
-    let last_index = rows.len().saturating_sub(1);
     let mut links = Vec::new();
     let mut footer_tokens_area = Rect::default();
+    let mut footer_cwd_area = Rect::default();
     for (index, row) in rows.iter().enumerate() {
         if index as u16 >= bar.height {
             break;
@@ -339,33 +363,25 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
         let right_width = right.width() as u16;
         let spaced = (row_area.x + left_width + 1).min(row_area.right());
         let right_x = row_area.right().saturating_sub(right_width).max(spaced);
+        if let Some((from, to)) = row.cwd {
+            let x = row_area.x + left.spans[..from].iter().map(Span::width).sum::<usize>() as u16;
+            let width = left.spans[from..to].iter().map(Span::width).sum::<usize>() as u16;
+            if width > 0 && x < row_area.right() {
+                footer_cwd_area = Rect::new(x, row_area.y, width.min(row_area.right() - x), 1);
+            }
+        }
         if row.kind == RowKind::Session {
-            // The cwd's painted span; the rail's Cwd chrome and its hover read it.
-            // The status line, when it replaced this row, painted no cwd at all.
-            let painted_cwd = row.cwd.filter(|_| {
-                (!status_taken || index != last_index) && app.session.cwd.is_some()
-            });
-            app.view.footer_cwd_area = match painted_cwd {
-                Some(cwd_index) if cwd_index < left.spans.len() => {
-                    let before =
-                        left.spans[..cwd_index].iter().map(Span::width).sum::<usize>() as u16;
-                    let width = left.spans[cwd_index].width() as u16;
-                    let x = row_area.x + before;
-                    if width > 0 && x < row_area.right() {
-                        Rect::new(x, row_area.y, width.min(row_area.right() - x), 1)
-                    } else {
-                        Rect::default()
-                    }
-                }
-                _ => Rect::default(),
-            };
             if let (Some((from, len)), Some(path)) = (
                 row.icon,
                 app.session.cwd.clone().map(crate::replay::footer_cwd),
             ) {
                 let start: usize = left.spans[..from].iter().map(Span::width).sum();
                 // Many fonts draw the copy icon over the blank cell after it, so that cell clicks too.
-                let width = left.spans[from..from + len].iter().map(Span::width).sum::<usize>() + 1;
+                let width = left.spans[from..from + len]
+                    .iter()
+                    .map(Span::width)
+                    .sum::<usize>()
+                    + 1;
                 links.push(BarLink {
                     area: Rect {
                         x: row_area.x + start as u16,
@@ -404,11 +420,11 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
         );
     }
     app.view.bottom_bar_links = links;
+    app.view.footer_cwd_area = footer_cwd_area;
     app.view.footer_tokens_area = footer_tokens_area;
     if app.view.mouse_position.is_some_and(|at| tokens_at(app, at)) {
         super::list_hover::paint_button(f.buffer_mut(), app.view.footer_tokens_area);
     }
-    use crate::rail::nav::{self, Chrome};
     if let Some(chrome @ (Chrome::Cwd | Chrome::Context)) = nav::focused(app) {
         super::list_hover::paint_button(f.buffer_mut(), nav::area(app, chrome));
     }
@@ -598,7 +614,10 @@ mod tests {
         let rows = rows(&app, 120);
         assert_eq!(rows.len(), 4);
         assert_eq!(height(&app, 120), 4);
-        let context = rows.iter().find(|row| row.kind == RowKind::Context).unwrap();
+        let context = rows
+            .iter()
+            .find(|row| row.kind == RowKind::Context)
+            .unwrap();
         assert!(row_text(context).contains("cost $0.06"));
     }
 }

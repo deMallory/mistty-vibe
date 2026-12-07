@@ -1,9 +1,9 @@
 #!/bin/sh
-# Denylist pre-push guard for the this fork fork. Git hands the pushed
+# Denylist pre-push guard for the deMallory/mistty fork. Git hands the pushed
 # ranges to this hook on stdin; publish/leak_guard.py reads them, scans the
 # new commits against the denylist and gitleaks, and refuses the push on any
 # hit. The denylist lives outside the repo, never committed: it comes from the
-# path in $MISTTY_DENYLIST, default the mistty3 home/denylist.txt. When that file is
+# path in $MISTTY_DENYLIST, default ~/.mistty3/denylist.txt. When that file is
 # missing the guard prints a warning and lets the push through.
 #
 # Install once per clone, from the repo root:

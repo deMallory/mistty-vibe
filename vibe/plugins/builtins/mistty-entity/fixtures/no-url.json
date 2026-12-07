@@ -1,0 +1,19 @@
+{
+  "steps": [
+    {
+      "event": {
+        "hook_event_name": "post_agent",
+        "session_id": "s1",
+        "parent_session_id": null,
+        "turn_id": "turn-cc",
+        "response_text": "Wrote the loader."
+      },
+      "expect": {
+        "exit_code": 0,
+        "stdout": "{\"system_message\": \"entity off: no endpoint configured (set MISTTY_ENTITY_URL or add url to config.json)\"}",
+        "state_text": "{\n  \"off_noticed\": true,\n  \"fallbacks\": 0,\n  \"last_turn_id\": \"\",\n  \"facts\": []\n}",
+        "requests": []
+      }
+    }
+  ]
+}

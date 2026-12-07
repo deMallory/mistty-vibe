@@ -51,7 +51,7 @@ def hint(
     found = sandbox.denial(text)
     if found is None:
         return None
-    config = sandbox.state_dir() / "config.toml"
+    config = sandbox.config_source()
     if found.host is not None:
         fix = f'The user can set network = "allow" in {config}.'
     else:

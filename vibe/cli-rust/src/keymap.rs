@@ -86,7 +86,7 @@ pub fn action_for(k: &KeyEvent) -> Option<Action> {
 }
 
 /// Emacs Ctrl+N as the Down it stands for; other keys come back unchanged.
-/// Ctrl+P is the command palette, not history.
+/// Ctrl+P is the command palette, not history (MTY-1252).
 pub fn line_alias(key: KeyEvent) -> KeyEvent {
     let code = match key.code {
         KeyCode::Char('n') if key.modifiers == KeyModifiers::CONTROL => KeyCode::Down,

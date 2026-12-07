@@ -9,6 +9,7 @@
   "extensions": {
     "ai.mistral.vibe": {
       "schemaVersion": 1,
+      "displayName": "MISTTy Skills",
       "toolNamespace": "mistty_skills"
     }
   }

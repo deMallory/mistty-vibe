@@ -8,6 +8,7 @@ use crate::core::features::compaction::{
     EstimateCorrection, ExactRequestTokens, PendingCompaction,
 };
 use crate::core::features::notifications::Notification;
+use crate::core::features::repeated_tool_failure::{ProgramCalls, ProgramLimit};
 use crate::core::features::usage::CommittedTokenUsage;
 use crate::core::hooks::HookPoint;
 use crate::core::hooks::HookToolKey;
@@ -135,13 +136,23 @@ impl HarnessState {
     }
 
     pub(crate) fn tool_context(&self) -> Result<ToolContext<'_>, CoreError> {
+        let active = self.require_active()?;
         Ok(ToolContext::new(
             self.resolved_tools(),
             self.hook_binding_index(),
-            self.require_active()?.turn_id.as_str(),
+            active.turn_id.as_str(),
             self.context.message_count(),
             self.config().settings.tools.permissions.as_ref(),
+            self.program_limit(active),
         ))
+    }
+
+    pub(crate) fn program_limit<'a>(&'a self, active: &'a ActiveTurn) -> Option<ProgramLimit<'a>> {
+        self.config()
+            .settings
+            .turn
+            .max_identical_tool_failures
+            .map(|limit| ProgramLimit::new(&self.context, &active.program_calls, limit))
     }
 
     pub(crate) fn receive_notification(
@@ -181,6 +192,21 @@ impl HarnessState {
             || self
                 .active()
                 .is_some_and(|active| !active.pending_context.is_empty())
+    }
+
+    /// The user and context messages admitted to the active Turn but not yet in the model
+    /// context, in the order Core will commit them: the context waiting alone, then the
+    /// steering queue. Notifications are left out. Empty when no Turn is active.
+    pub(crate) fn pending_model_input(&self) -> Vec<Message> {
+        let Some(active) = self.active() else {
+            return Vec::new();
+        };
+        active
+            .pending_context
+            .iter()
+            .chain(self.pending_input.steering())
+            .map(|stored| stored.message.clone())
+            .collect()
     }
 
     pub(crate) fn defer_steer(&mut self, message: StoredMessage) -> Result<(), CoreError> {
@@ -507,6 +533,7 @@ impl HarnessState {
                 TurnState::Active(active) => Ok(Turn::Running {
                     turn_id: active.turn_id.clone(),
                     held: active.in_talk,
+                    step: active.step,
                 }),
                 TurnState::Compacting { pending } => Ok(Turn::Compacting {
                     trigger: pending.trigger(),
@@ -524,6 +551,7 @@ impl HarnessState {
             TurnState::Active(active) => Turn::Running {
                 turn_id: active.turn_id.clone(),
                 held: active.in_talk,
+                step: active.step,
             },
             TurnState::Terminal { turn_id, outcome } => {
                 terminal_turn(turn_id.clone(), outcome.clone())
@@ -638,6 +666,9 @@ pub(crate) enum TurnState {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ActiveTurn {
     pub turn_id: String,
+    /// MTY-1469: tool boundaries reached this turn, so a steer can tell where
+    /// it would land (C-66). Persisted with the turn, so it survives a resume.
+    pub step: u32,
     pub iterations: u32,
     pub phase: ActivePhase,
     /// Model-only context received during this turn, held until the next
@@ -651,9 +682,9 @@ pub(crate) struct ActiveTurn {
     /// Agent completions this turn discarded because they reached the output
     /// token limit; bounded by `settings.turn.output_limit_recovery`.
     pub output_limit_retries: u32,
-    /// The provider-outage wait this turn is parked on, if any.
+    /// The provider-outage wait this turn is parked on, if any (MTY-1217).
     pub provider_retry: Option<crate::core::features::provider_retry::ProviderRetry>,
-    /// The reasoning-loop guard watching this turn's model calls.
+    /// The reasoning-loop guard watching this turn's model calls (MTY-1217).
     pub reasoning_guard: Option<crate::core::features::reasoning_guard::ReasoningGuard>,
     /// How many times the reasoning guard stopped a call this turn.
     pub reasoning_trips: u32,
@@ -675,6 +706,8 @@ pub(crate) struct ActiveTurn {
     /// ADR 0033: the talk hold is open, so the turn runs no step and owns no
     /// Runtime action until a resume or an interrupt answers it.
     pub in_talk: bool,
+    /// Failing calls of this turn's programs that the identical-failure count still reads.
+    pub program_calls: Vec<ProgramCalls>,
 }
 
 /// What the Runtime is currently waiting on for the active turn.

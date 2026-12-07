@@ -1,4 +1,4 @@
-//! The client half of the governance status feed.
+//! The client half of the governance status feed (MTY-1234).
 //!
 //! The app server owns the data (ADR 0016, ADR 0024): this module only asks
 //! to watch the session (`governance/status/watch`) once per session and

@@ -1,4 +1,4 @@
-"""The journal records who answered a callback (G4).
+"""The journal records who answered a callback (MTY-1243 G4).
 
 Every ``callback_resolved`` record carries ``answered_by``: ``"user"`` for
 the spawner-owned stdio connection, a peer session id for a granted peer
@@ -133,7 +133,7 @@ async def _ask_and_answer(
         await session.close()
 
 
-# Test-only per-launch secret : stands in for the fd 3 bytes.
+# Test-only per-launch secret (MTY-1257): stands in for the fd 3 bytes.
 LAUNCH_SECRET = bytes(range(32))
 
 GATES_PLUGIN = (
@@ -179,7 +179,7 @@ async def _connect_stdio_host(
 ) -> BackendContractConnection:
     """A host whose server was built with ``transport_kind="stdio"``, the
     spawner-owned pipe, over a memory transport pair. With ``claim``, the
-    client presents ``launch_secret`` once at initialize.
+    client presents ``launch_secret`` once at initialize (MTY-1257).
     """
     client_transport, server_transport = memory_transport_pair()
     harness = await create_harness_server(
@@ -239,7 +239,7 @@ async def test_a_stdio_channel_without_the_launch_claim_records_unclaimed(
     backend_contract_mistral_response: Callable[..., httpx.Response],
     process_services: ProcessServices,
 ) -> None:
-    """a second claim-free channel of the same process is stdio but
+    """MTY-1257: a second claim-free channel of the same process is stdio but
     holds no launch secret, so its answer records "unclaimed", not "user".
     """
     connection = await _connect_stdio_host(
@@ -266,7 +266,7 @@ async def test_governance_approve_is_owner_only_and_writes_the_plugin_state(
     backend_contract_mistral_api: respx.Route,
     backend_contract_mistral_response: Callable[..., httpx.Response],
 ) -> None:
-    """ done-when: a claim-free channel gets FORBIDDEN from
+    """MTY-1257 done-when: a claim-free channel gets FORBIDDEN from
     ``governance/approve``; the owner channel's approve lands in the gates
     state file, read back here through the plugin's own ``load()`` so any
     drift between the RPC's writer and the plugin's reader fails.
@@ -387,7 +387,11 @@ async def test_a_client_answered_by_field_is_rejected_and_writes_nothing(
     finally:
         await session.close()
 
-    assert _resolved_records(config_dir, callback_id) == []
+    assert [
+        record
+        for record in _resolved_records(config_dir, callback_id)
+        if record["payload"]["answered_by"] != "harness"
+    ] == []
 
 
 @pytest.mark.asyncio

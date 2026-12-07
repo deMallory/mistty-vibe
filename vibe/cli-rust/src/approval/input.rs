@@ -4,21 +4,13 @@ use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, MouseEvent};
 
-use super::ApprovalOption;
 use crate::app::App;
 use crate::question_app::input_grace_period;
 use crate::selection::RegionId;
-use crate::server::Client;
+use crate::server::{ApprovalDecisionType, Client};
 
+const MAX_DIGIT_OPTIONS: usize = 9;
 const MOUSE_SCROLL_STEP: usize = 2;
-
-fn option_count(app: &App) -> usize {
-    app.approval
-        .active
-        .as_ref()
-        .map(|callback| super::options_for(&callback.detail).len())
-        .unwrap_or(0)
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyAction {
@@ -28,10 +20,11 @@ pub enum KeyAction {
     ScrollDown,
     Submit,
     Choose(usize),
+    Decide(ApprovalDecisionType),
 }
 
 pub fn handle_key(app: &mut App, client: &Arc<Client>, key: KeyEvent) {
-    match key_action(&key, option_count(app)) {
+    match key_action(&key) {
         Some(KeyAction::NavigateUp) => navigate(app, false),
         Some(KeyAction::NavigateDown) => navigate(app, true),
         Some(KeyAction::ScrollUp) => scroll_detail(app, false, app.approval.detail_viewport.max(1)),
@@ -40,12 +33,20 @@ pub fn handle_key(app: &mut App, client: &Arc<Client>, key: KeyEvent) {
         }
         Some(KeyAction::Submit) => choose(app, client, app.approval.list.selected()),
         Some(KeyAction::Choose(option)) => choose(app, client, option),
+        Some(KeyAction::Decide(decision)) => {
+            if let Some(option) = super::active_options(app)
+                .iter()
+                .position(|option| option.decision == decision)
+            {
+                choose(app, client, option);
+            }
+        }
         None => {}
     }
 }
 
-pub fn key_action(key: &KeyEvent, option_count: usize) -> Option<KeyAction> {
-    if !key.modifiers.is_empty() || option_count == 0 {
+pub fn key_action(key: &KeyEvent) -> Option<KeyAction> {
+    if !key.modifiers.is_empty() {
         return None;
     }
     match key.code {
@@ -54,9 +55,9 @@ pub fn key_action(key: &KeyEvent, option_count: usize) -> Option<KeyAction> {
         KeyCode::PageUp => Some(KeyAction::ScrollUp),
         KeyCode::PageDown => Some(KeyAction::ScrollDown),
         KeyCode::Enter => Some(KeyAction::Submit),
-        KeyCode::Char('y') => Some(KeyAction::Choose(0)),
-        KeyCode::Char('n') | KeyCode::Esc => Some(KeyAction::Choose(option_count - 1)),
-        _ => crate::list_nav::digit(key, option_count).map(KeyAction::Choose),
+        KeyCode::Char('y') => Some(KeyAction::Decide(ApprovalDecisionType::Approve)),
+        KeyCode::Char('n') | KeyCode::Esc => Some(KeyAction::Decide(ApprovalDecisionType::Deny)),
+        _ => crate::list_nav::digit(key, MAX_DIGIT_OPTIONS).map(KeyAction::Choose),
     }
 }
 
@@ -85,7 +86,7 @@ fn scroll_detail(app: &mut App, down: bool, amount: usize) {
 }
 
 fn navigate(app: &mut App, down: bool) {
-    let count = option_count(app);
+    let count = super::active_options(app).len();
     app.approval.list.step(down, count, true, |_| true);
 }
 
@@ -98,17 +99,12 @@ fn choose(app: &mut App, client: &Arc<Client>, option: usize) {
     {
         return;
     }
-    let choice = app
-        .approval
-        .active
-        .as_ref()
-        .and_then(|callback| super::options_for(&callback.detail).get(option).copied());
-    let Some(choice) = choice else {
+    let Some(choice) = super::active_options(app).into_iter().nth(option) else {
         return;
     };
-    super::respond(app, client, choice);
+    super::respond(app, client, &choice);
     // Every deny is a rejection, whichever key sent it.
-    if app.approval.responding && matches!(choice, ApprovalOption::Deny) {
+    if app.approval.responding && choice.decision == ApprovalDecisionType::Deny {
         crate::telemetry::user_cancelled_action(app, "reject_approval");
     }
 }

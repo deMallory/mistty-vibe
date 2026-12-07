@@ -53,7 +53,11 @@ fn recap_first_marker(recap: &str) -> String {
     lines
         .lines()
         .iter()
-        .find(|line| line.spans.iter().any(|span| span.content.contains("items done")))
+        .find(|line| {
+            line.spans
+                .iter()
+                .any(|span| span.content.contains("items done"))
+        })
         .expect("the recap count line renders")
         .spans[0]
         .content
@@ -62,9 +66,18 @@ fn recap_first_marker(recap: &str) -> String {
 
 #[test]
 fn recap_gets_the_mark_only_when_every_item_is_done() {
-    assert_eq!(recap_first_marker("3 of 3 items done\nWhat changed:\n- A"), "✓ ");
-    assert_eq!(recap_first_marker("1 of 3 items done\nWhat changed:\n- A"), "  ");
-    assert_eq!(recap_first_marker("0 of 3 items done\nWhat is next:\n- A"), "  ");
+    assert_eq!(
+        recap_first_marker("3 of 3 items done\nWhat changed:\n- A"),
+        "✓ "
+    );
+    assert_eq!(
+        recap_first_marker("1 of 3 items done\nWhat changed:\n- A"),
+        "  "
+    );
+    assert_eq!(
+        recap_first_marker("0 of 3 items done\nWhat is next:\n- A"),
+        "  "
+    );
 }
 
 fn progress_message(text: &str) -> MessageEntry {
@@ -92,7 +105,11 @@ fn progress_rows_render_as_plain_lines_without_a_mark() {
     let rendered: String = lines
         .lines()
         .iter()
-        .find(|line| line.spans.iter().any(|span| span.content.contains("Turn running")))
+        .find(|line| {
+            line.spans
+                .iter()
+                .any(|span| span.content.contains("Turn running"))
+        })
         .expect("the progress line renders")
         .spans
         .iter()

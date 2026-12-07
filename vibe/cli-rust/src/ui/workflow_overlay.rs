@@ -1,5 +1,5 @@
 //! The selected run's overlay, drawn in the workflow window's place: header,
-//! phases, gates, children and any control failure.
+//! phases, gates, children and any control failure (MTY-1232).
 
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;

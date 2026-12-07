@@ -130,7 +130,12 @@ fn cut_off_twice_with_no_text_fails_the_compaction() {
         runtime.apply(
             length_completion(&retry, ""),
             failed(turn_id, error.clone())
-                .observe(context_compaction_failed(turn_id, &retry, error.clone(), None))
+                .observe(context_compaction_failed(
+                    turn_id,
+                    &retry,
+                    error.clone(),
+                    None,
+                ))
                 .observe(turn_failed(turn_id, error)),
         );
     }
@@ -173,7 +178,12 @@ fn reasoning_then_whitespace_cut_off_fails_without_an_empty_summary() {
     runtime.apply(
         length_completion(&retry, " \n\t<summary>\n "),
         failed(turn_id, error.clone())
-            .observe(context_compaction_failed(turn_id, &retry, error.clone(), None))
+            .observe(context_compaction_failed(
+                turn_id,
+                &retry,
+                error.clone(),
+                None,
+            ))
             .observe(turn_failed(turn_id, error)),
     );
 }

@@ -4,7 +4,7 @@ A compaction replaces the model's messages with a summary, so the notes are
 re-stated as user content after every compaction rather than delivered once:
 ``scratchpad_block_to_restate`` reads the notes and the digest of the newest
 block the model can still see, and the adapter appends the block on the next
-prepared turn (, ported from 2.x).
+prepared turn (MTY-1244, ported from 2.x).
 """
 
 from __future__ import annotations

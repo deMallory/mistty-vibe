@@ -235,7 +235,7 @@ fn a_failed_automatic_compaction_in_a_turn_adds_no_usage() {
                 turn_id,
                 &standalone,
                 error.clone(),
-                None,
+                Some("empty_summary"),
             ))
             .observe(turn_failed(turn_id, error)),
     );

@@ -126,6 +126,7 @@ async fn run(
     logging::init_file_logging(logging::log_file().as_deref());
     observability::sentry::install_panic_hook();
     ui::loading::easter_eggs::init();
+    vibe_rs::user_hints::init();
 
     // Load ~/.vibe/.env into the client's own environment. The app-server
     // child loads the file itself: the dotenv-set keys are stripped from its
@@ -137,6 +138,27 @@ async fn run(
     }
     if let Some(vibe_rs::cli::CliCommand::Config { command }) = &cli.command {
         return Ok(vibe_rs::config_command::run(command, launch).await);
+    }
+    if let Some(vibe_rs::cli::CliCommand::Workers {
+        count,
+        model,
+        thinking,
+        title,
+        prompt,
+    }) = &cli.command
+    {
+        let options = vibe_rs::workers::WorkerOptions {
+            count: *count as usize,
+            model: model.clone(),
+            thinking: thinking.clone(),
+            title: title.clone(),
+            prompt: prompt.clone(),
+        };
+        return Ok(
+            vibe_rs::workers::run(options, launch, Some(cwd_text.clone()))
+                .await
+                .into(),
+        );
     }
     if let Some(vibe_rs::cli::CliCommand::RunServer {
         max_runs,
@@ -246,6 +268,10 @@ async fn run(
     } else {
         None
     };
+    // The early handshake names the terminal before `terminal::init` reads tmux.
+    if worktree_run {
+        vibe_rs::tmux::refresh();
+    }
     let early = match shutdown.as_mut() {
         Some(signals) => match worktree_gate::early_start(
             launch.clone(),

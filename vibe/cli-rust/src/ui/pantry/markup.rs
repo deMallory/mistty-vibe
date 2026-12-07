@@ -1,4 +1,4 @@
-//! The sheet stories and the render pass (slices 3 and 5, ported in ).
+//! The sheet stories and the render pass (MTY-715 slices 3 and 5, ported in MTY-1253).
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Rect, Size};

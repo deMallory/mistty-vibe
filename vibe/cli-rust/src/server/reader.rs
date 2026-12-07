@@ -180,7 +180,7 @@ pub(super) fn spawn<R: AsyncRead + Unpin + Send + 'static>(
                         reading = false;
                     }
                 },
-                _ = flush_tick.tick() => {
+                _ = flush_tick.tick(), if !sink.backlog.is_empty() => {
                     if !sink.flush() {
                         reading = false;
                     }

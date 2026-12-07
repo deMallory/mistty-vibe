@@ -7,7 +7,7 @@ use vibe_rs::app::App;
 use vibe_rs::server::PublicSessionArtifact;
 use vibe_rs::ui::footer_fit::elide_path;
 
-use crate::support::{bottom_bar_rows, bottom_bar_last_row};
+use crate::support::{bottom_bar_last_row, bottom_bar_rows};
 
 const URL: &str = "https://github.com/mistral-ai/vibe/pull/123";
 
@@ -41,9 +41,18 @@ fn a_wide_bar_shows_the_model_session_and_context_rows() {
 
     assert_eq!(rows.len(), 3, "{rows:?}");
     assert_eq!(rows[0].trim_end(), "mistral-medium-3.5[high]", "{rows:?}");
-    assert!(rows[1].starts_with("MISTTy · ← sessions · /tmp/project "), "{rows:?}");
-    assert!(!rows.iter().any(|row| row.contains("#123")), "PRs live on the rail: {rows:?}");
-    assert!(rows[2].trim_end().ends_with("ctx ▎      23k/600k"), "{rows:?}");
+    assert!(
+        rows[1].starts_with("MISTTy · ← sessions · /tmp/project "),
+        "{rows:?}"
+    );
+    assert!(
+        !rows.iter().any(|row| row.contains("#123")),
+        "PRs live on the rail: {rows:?}"
+    );
+    assert!(
+        rows[2].trim_end().ends_with("ctx ▎      23k/600k"),
+        "{rows:?}"
+    );
 }
 
 #[test]
@@ -54,7 +63,10 @@ fn the_rows_narrow_on_their_own() {
     let mut rows = |width| bottom_bar_rows(&mut app, width);
 
     let wide = rows(50);
-    assert_eq!(wide[1].trim_end(), "MISTTy · ~/work/dashboard/vibe/cli-rust");
+    assert_eq!(
+        wide[1].trim_end(),
+        "MISTTy · ~/work/dashboard/vibe/cli-rust"
+    );
     assert_eq!(wide[2].trim_end(), "ctx ▎      23k/600k");
     let narrow = rows(38);
     assert_eq!(
@@ -67,7 +79,11 @@ fn the_rows_narrow_on_their_own() {
     let tight = rows(20);
     assert_eq!(tight[1].trim_end(), "MISTTy · …rust ⧉");
     assert_eq!(tight[2].trim_end(), "ctx ▎      23k/600k");
-    assert_eq!(rows(10)[2].trim_end(), "ctx ▁ 4%", "the gauge turns into a level");
+    assert_eq!(
+        rows(10)[2].trim_end(),
+        "ctx ▁ 4%",
+        "the gauge turns into a level"
+    );
     assert_eq!(rows(7)[2].trim_end(), "ctx ▁");
 }
 
@@ -75,7 +91,6 @@ fn the_rows_narrow_on_their_own() {
 fn no_git_row_renders_without_a_push() {
     let rows = bottom_bar_rows(&mut app(), 120);
 
-    assert!(rows[1].starts_with("MISTTy · ← sessions · /tmp/project "), "{rows:?}");
     assert!(!rows.iter().any(|row| row.contains('⎇')), "{rows:?}");
 }
 
@@ -84,7 +99,9 @@ fn the_gauge_reads_the_token_counts_and_its_short_form_never_more_than_full() {
     let mut app = app();
     app.session.tokens = (700_000, 600_000);
 
-    assert!(bottom_bar_last_row(&mut app, 120).trim_end().ends_with("ctx ██████ 700k/600k"));
+    assert!(bottom_bar_last_row(&mut app, 120)
+        .trim_end()
+        .ends_with("ctx ██████ 700k/600k"));
     assert_eq!(bottom_bar_last_row(&mut app, 7).trim_end(), "ctx █");
 }
 
@@ -124,7 +141,9 @@ fn a_pending_quit_hint_takes_the_last_row() {
     let rows = bottom_bar_rows(&mut app, 120);
 
     assert!(
-        rows.last().unwrap().starts_with("Press Ctrl+C again to quit "),
+        rows.last()
+            .unwrap()
+            .starts_with("Press Ctrl+C again to quit "),
         "{rows:?}"
     );
     assert!(!rows.iter().any(|row| row.contains(['⧉', '⎇'])), "{rows:?}");
@@ -161,4 +180,3 @@ fn wide_paths_are_cut_on_whole_cells() {
     assert_eq!(elide_path("~/工作/项目/仓库", 2), "…");
     assert_eq!(elide_path("~/abc", 1), "…");
 }
-

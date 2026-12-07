@@ -1,4 +1,4 @@
-"""Process-level memory diagnostics: the app server's own census, served over the wire."""
+"""Process-level memory diagnostics: the app server's own census, served over the wire (MTY-1251)."""
 
 from __future__ import annotations
 

@@ -17,12 +17,12 @@ pub(super) fn build<'a>(
     expanded: &HashSet<String>,
     transcript: &Transcript,
     explain: &crate::explain::ExplainState,
-    width: u16,
     (paused, raw, details): (bool, bool, Option<DetailsContext>),
     limit: u16,
 ) -> Option<&'a TranscriptLayout> {
+    let width = cache.width();
     let revision = transcript.revision();
-    if cache.layout(revision, width).is_none() {
+    if cache.layout(revision).is_none() {
         let mut top = 0u16;
         let mut entries = Vec::new();
         let mut queue_top = None;
@@ -64,8 +64,7 @@ pub(super) fn build<'a>(
                 queue_top = Some(top);
             }
             let entry_expanded = entry.is_open(expanded);
-            let entry_preview =
-                expanded.contains(&crate::transcript::fold::preview_key(entry.id));
+            let entry_preview = expanded.contains(&crate::transcript::fold::preview_key(entry.id));
             let group_expanded = entry
                 .group
                 .as_ref()
@@ -85,7 +84,7 @@ pub(super) fn build<'a>(
             .wrapping_add(u64::from(step.is_some_and(|step| step.expanded)) * 4)
             .wrapping_add(u64::from(step.is_some_and(|step| step.first(entry.index))) * 2)
             .wrapping_add(u64::from(step.is_some_and(|step| step.last(entry.index))));
-            let geometry = cache.geometry(entry.index, key, width, || {
+            let geometry = cache.geometry(entry.index, key, || {
                 let rendered = entry::render(
                     &entry,
                     width,
@@ -122,10 +121,10 @@ pub(super) fn build<'a>(
                 return None;
             }
         }
-        let layout = cache.store_layout(revision, width, top, entries, queue_top, prompts);
+        let layout = cache.store_layout(revision, top, entries, queue_top, prompts);
         (layout.details, layout.steers) = (groups, steers);
     }
-    cache.layout(revision, width)
+    cache.layout(revision)
 }
 
 /// Whether turns collapse their details (`collapse_turn_details`), and whether one is running.

@@ -1,4 +1,4 @@
-//! turn-level tests: the reasoning guard stops a model call whose
+//! MTY-1217 turn-level tests: the reasoning guard stops a model call whose
 //! reasoning loops on itself, and a retryable provider failure parks the turn
 //! with a waiting status until the outage budget runs out.
 

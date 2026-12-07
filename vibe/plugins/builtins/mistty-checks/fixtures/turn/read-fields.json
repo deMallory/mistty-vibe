@@ -1,0 +1,74 @@
+{
+  "steps": [
+    {
+      "event": {
+        "hook_event_name": "pre_agent",
+        "session_id": "s1",
+        "cwd": "/project"
+      },
+      "now": 1796000000000,
+      "expect": {
+        "exit_code": 0,
+        "reply": null,
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "post_tool",
+        "session_id": "s1",
+        "cwd": "/project",
+        "tool_name": "read_file",
+        "tool_status": "success",
+        "tool_input": {
+          "path": "src/a.py"
+        },
+        "tool_output": {
+          "content": "line one\nline two\n",
+          "was_truncated": true,
+          "num_lines": 2,
+          "total_lines": 900
+        }
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": null,
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 18, \"reads_truncated\": 1, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "post_tool",
+        "session_id": "s1",
+        "cwd": "/project",
+        "tool_name": "read_file",
+        "tool_status": "success",
+        "tool_input": {
+          "path": "src/b.py"
+        },
+        "tool_output": {
+          "content": "abcdef",
+          "was_truncated": false
+        }
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": null,
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 24, \"reads_truncated\": 1, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "post_agent",
+        "session_id": "s1",
+        "cwd": "/project",
+        "response_text": "Both files read. Nothing claimed."
+      },
+      "expect": {
+        "exit_code": 0,
+        "reply": null,
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 24, \"reads_truncated\": 1, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      }
+    }
+  ]
+}

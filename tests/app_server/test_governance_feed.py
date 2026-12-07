@@ -1,4 +1,4 @@
-"""The governance status feed (, ADR 0024 shape on 3.x)."""
+"""The governance status feed (MTY-1234, ADR 0024 shape on 3.x)."""
 
 from __future__ import annotations
 

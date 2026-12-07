@@ -22,6 +22,8 @@ mod approval_keys;
 mod approval_options;
 #[path = "units/approval_question_hover.rs"]
 mod approval_question_hover;
+#[path = "units/approval_resolved.rs"]
+mod approval_resolved;
 #[path = "units/argument_hint.rs"]
 mod argument_hint;
 #[path = "units/artifacts.rs"]
@@ -60,6 +62,8 @@ mod cd_answers;
 mod cd_resolve;
 #[path = "units/check_upgrade_flags.rs"]
 mod check_upgrade_flags;
+#[path = "units/child_session_events.rs"]
+mod child_session_events;
 #[path = "units/clear_history.rs"]
 mod clear_history;
 #[path = "units/click_chain.rs"]
@@ -232,6 +236,8 @@ mod headless_system_prompt;
 mod hints;
 #[path = "units/history_loading.rs"]
 mod history_loading;
+#[path = "units/history_paging_keys.rs"]
+mod history_paging_keys;
 #[path = "units/history_wrapped_recall.rs"]
 mod history_wrapped_recall;
 #[path = "units/hook_notices.rs"]
@@ -244,10 +250,10 @@ mod image_placeholders;
 mod image_prompt;
 #[path = "units/incomplete_stream_retry.rs"]
 mod incomplete_stream_retry;
-#[path = "units/inline_images.rs"]
-mod inline_images;
 #[path = "units/info_modal.rs"]
 mod info_modal;
+#[path = "units/inline_images.rs"]
+mod inline_images;
 #[path = "units/input_edit_keys.rs"]
 mod input_edit_keys;
 #[path = "units/input_line_edges.rs"]
@@ -270,8 +276,6 @@ mod jump_to_bottom;
 mod key_burst;
 #[path = "units/launch.rs"]
 mod launch;
-#[path = "units/leanstall.rs"]
-mod leanstall;
 #[path = "units/linked_lines_gaps.rs"]
 mod linked_lines_gaps;
 #[path = "units/list_nav.rs"]
@@ -282,6 +286,8 @@ mod list_scroll;
 mod literal_image_paste;
 #[path = "units/loading_frames.rs"]
 mod loading_frames;
+#[path = "units/loading_label_live_call.rs"]
+mod loading_label_live_call;
 #[path = "units/long_paste.rs"]
 mod long_paste;
 #[path = "units/loop_routing.rs"]
@@ -350,6 +356,8 @@ mod mutation_runtime;
 mod narrator_audio;
 #[path = "units/narrator_status.rs"]
 mod narrator_status;
+#[path = "units/navigation_letters.rs"]
+mod navigation_letters;
 #[path = "units/navigation_mode.rs"]
 mod navigation_mode;
 #[path = "units/notice_state.rs"]
@@ -398,6 +406,8 @@ mod option_clicks;
 mod option_hover;
 #[path = "units/option_list.rs"]
 mod option_list;
+#[path = "units/pantry_markup.rs"]
+mod pantry_markup;
 #[path = "units/paste_image.rs"]
 mod paste_image;
 #[path = "units/paste_image_clipboard.rs"]
@@ -408,8 +418,6 @@ mod paste_path;
 mod paste_path_list;
 #[path = "units/paste_probe.rs"]
 mod paste_probe;
-#[path = "units/pantry_markup.rs"]
-mod pantry_markup;
 #[path = "units/paused_queue_commands.rs"]
 mod paused_queue_commands;
 #[path = "units/pending_commands.rs"]
@@ -424,6 +432,12 @@ mod plugins_detail;
 mod pointer_shape;
 #[path = "units/provider_auth.rs"]
 mod provider_auth;
+#[path = "units/provider_key.rs"]
+mod provider_key;
+#[path = "units/provider_key_pick.rs"]
+mod provider_key_pick;
+#[path = "units/provider_key_telemetry.rs"]
+mod provider_key_telemetry;
 #[path = "units/proxy_setup.rs"]
 mod proxy_setup;
 #[path = "units/question_app.rs"]
@@ -674,6 +688,10 @@ mod tab_cells;
 mod talk;
 #[path = "units/terminal_notifier.rs"]
 mod terminal_notifier;
+#[path = "units/tmux_focus.rs"]
+mod tmux_focus;
+#[path = "units/tmux_keys.rs"]
+mod tmux_keys;
 #[path = "units/todo_tracker.rs"]
 mod todo_tracker;
 #[path = "units/tools_hub.rs"]
@@ -688,8 +706,12 @@ mod trust_folder_keys;
 mod trust_folder_margin;
 #[path = "units/trust_folder_selection.rs"]
 mod trust_folder_selection;
+#[path = "units/trust_folder_small_terminal.rs"]
+mod trust_folder_small_terminal;
 #[path = "units/whats_new_dismiss.rs"]
 mod whats_new_dismiss;
+#[path = "units/workers_view.rs"]
+mod workers_view;
 #[path = "units/worktree.rs"]
 mod worktree;
 #[path = "units/zero_width_graphemes.rs"]
@@ -711,8 +733,6 @@ mod support;
 mod telemetry_environment;
 #[path = "units/telemetry_events.rs"]
 mod telemetry_events;
-#[path = "units/terminal_colors.rs"]
-mod terminal_colors;
 #[path = "units/terminal_detect.rs"]
 mod terminal_detect;
 #[path = "units/terminal_input_filter.rs"]
@@ -804,6 +824,8 @@ mod update_version;
 mod usage;
 #[path = "units/usage_gauge_reads.rs"]
 mod usage_gauge_reads;
+#[path = "units/user_hints.rs"]
+mod user_hints;
 #[path = "units/version_flag.rs"]
 mod version_flag;
 #[path = "units/vim.rs"]

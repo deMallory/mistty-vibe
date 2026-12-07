@@ -1,5 +1,5 @@
 //! Slash-command argument completion: the server-served value lists offered
-//! past a command word and a space.
+//! past a command word and a space (MTY-1245).
 
 use vibe_rs::app::App;
 use vibe_rs::completion_manager as completion;

@@ -24,7 +24,7 @@ exactly one outcome per test. Every absorbed retry raises a PytestWarning
 naming the test, so a flake shows in the run output instead of vanishing.
 A real regression fails both attempts and
 stays red; only the transient drop is absorbed. The vendored plugin files
-are never touched.
+are never touched (MTY-1198).
 """
 
 from __future__ import annotations

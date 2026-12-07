@@ -3,8 +3,9 @@
 post_tool scores the tool output, pre_agent scores the user prompt. The advisor
 never blocks a turn and never denies: the hook spawns the scorer in its own
 session and exits 0 with empty stdout whatever happens. With no scorer URL in
-MISTTY_ADVISOR_URL or the config file, the plugin stays off and says so once on
-stderr. Stdlib only: hooks run under bare system python3.
+MISTTY_ADVISOR_URL, the config.toml `[advisor]` table or the plugin's own
+config.json, the plugin stays off and says so once on stderr. Stdlib only:
+hooks run under bare system python3.
 """
 
 from __future__ import annotations
@@ -19,7 +20,9 @@ import sys
 sys.dont_write_bytecode = True
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 
+from scorer import load_config, scorer_url as configured_url  # noqa: E402
 from store_root import store_root  # noqa: E402
 from vibe_hook import read_event  # noqa: E402
 
@@ -38,18 +41,13 @@ def plugin_root() -> Path:
 
 
 def scorer_url() -> str | None:
-    """MISTTY_ADVISOR_URL wins over <store root>/mistty-advisor/config.json."""
-    url = os.environ.get("MISTTY_ADVISOR_URL")
-    if url:
-        return url
-    try:
-        data = json.loads(
-            (store_root("mistty-advisor") / "config.json").read_text(encoding="utf-8")
-        )
-    except (OSError, ValueError):
-        return None
-    url = data.get("url") if isinstance(data, dict) else None
-    return url if isinstance(url, str) and url else None
+    """The endpoint, read once for both the hook and the scorer it spawns.
+
+    MISTTY_ADVISOR_URL wins over config.toml's [advisor] table, which wins over
+    <store root>/mistty-advisor/config.json.
+    """
+    url, _ = configured_url(load_config())
+    return url
 
 
 def say_off_once() -> None:
@@ -60,7 +58,8 @@ def say_off_once() -> None:
             return
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_text(
-            "no scorer URL in MISTTY_ADVISOR_URL or config.json; staying off\n",
+            "no scorer URL in MISTTY_ADVISOR_URL, config.toml or config.json;"
+            " staying off\n",
             encoding="utf-8",
         )
     except OSError:

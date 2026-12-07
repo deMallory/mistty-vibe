@@ -155,6 +155,17 @@ def client_tool_callback_id(action_id: str) -> str:
     return str(uuid5(_CALLBACK_ID_NAMESPACE, action_id))
 
 
+def user_question_callback_id(turn_id: str, call_id: str) -> str:
+    """The ID clients know the question of the call ``call_id`` by.
+
+    The app server shows a question's ``client_tool`` callback under this ID,
+    derived from the call (its ``question_callback_id``), and the journal
+    records the question's registration and answer under it, so the answer's
+    author is found by the ID the user was asked under (MTY-1243 G4).
+    """
+    return f"user-input-{turn_id}-{call_id}"
+
+
 def _no_root() -> tuple[RustToolGroupDefinition, ...] | None:
     return None
 
@@ -575,4 +586,5 @@ __all__ = [
     "plugin_clash_message",
     "plugin_clashes",
     "tool_groups_from_definitions",
+    "user_question_callback_id",
 ]

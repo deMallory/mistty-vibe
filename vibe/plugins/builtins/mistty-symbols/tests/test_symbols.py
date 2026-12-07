@@ -2,7 +2,7 @@
 
 The server rows spawn the server as Vibe would and speak JSON-RPC over its
 stdin/stdout. The navigation rows pin the no-hang rule: with the prebuilt
-vibe-lsp host binary absent (pins it per platform), a definition
+vibe-lsp host binary absent (MTY-1193 pins it per platform), a definition
 call must answer the fixed ``not_built`` sentence and end the process, so
 the missing binary is a clear refusal, never a hang. The env overrides
 MISTTY_SYMBOLS_LSP_HOST, MISTTY_SYMBOLS_PYTHON_SERVER and VIBE_HOME keep
@@ -29,10 +29,21 @@ SERVER = PLUGIN / "mcp" / "server.py"
 sys.path.insert(0, str(PLUGIN / "lib"))
 sys.path.insert(0, str(PLUGIN / "_shared"))
 
+# Load this plugin's `store_root` by path under its module name: another
+# builtin's test suite (mistty-checks) ships a module of the same name, and
+# whichever test file a pytest process collects first keeps the name in
+# `sys.modules`.
+_store_root_spec = importlib.util.spec_from_file_location(
+    "store_root", PLUGIN / "_shared" / "store_root.py"
+)
+assert _store_root_spec is not None and _store_root_spec.loader is not None
+store_root = importlib.util.module_from_spec(_store_root_spec)
+sys.modules["store_root"] = store_root
+_store_root_spec.loader.exec_module(store_root)
+
 from indexer import PythonIndex  # noqa: E402
 from rust_index import RustIndexUnavailable, rust_symbols  # noqa: E402
 import sandbox_spawn  # noqa: E402
-import store_root  # noqa: E402
 from symbols import (  # noqa: E402
     DEFAULT_SENSITIVE_PATTERNS,
     SymbolsArgs,
@@ -78,7 +89,7 @@ def helper():
 
 def make_workdir() -> tuple[str, str, str]:
     """A temp tree with two modules; returns (workdir, greeter, again) paths."""
-    workdir = tempfile.mkdtemp(prefix="demo-1210-")
+    workdir = tempfile.mkdtemp(prefix="mty-1210-")
     pkg = Path(workdir) / "pkg"
     pkg.mkdir()
     greeter = pkg / "greeter.py"
@@ -265,7 +276,7 @@ class Server(unittest.TestCase):
         self.assertEqual(result["structuredContent"]["status"], "not_found")
 
     def test_navigation_without_a_host_refuses_before_locating(self) -> None:
-        """with no host installed, references refuses before indexing.
+        """MTY-1221: with no host installed, references refuses before indexing.
 
         The two same-name helper symbols stay observable at the lib level
         (EnsureScope.test_references_on_two_same_name_symbols_is_ambiguous);
@@ -330,7 +341,7 @@ class Server(unittest.TestCase):
 
 
 class EnsureScope(unittest.TestCase):
-    """The lazy first answer : a call indexes only the files it names."""
+    """The lazy first answer (MTY-1221): a call indexes only the files it names."""
 
     def setUp(self) -> None:
         self.workdir, self.greeter, self.again = make_workdir()
@@ -398,7 +409,7 @@ class EnsureScope(unittest.TestCase):
 
 
 class ServerLazy(unittest.TestCase):
-    """The cold-index rules, in-process: fresh module per row."""
+    """The cold-index rules (MTY-1221), in-process: fresh module per row."""
 
     @staticmethod
     def _server_module() -> object:

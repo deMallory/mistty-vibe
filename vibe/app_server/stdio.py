@@ -29,17 +29,17 @@ async def serve_stdio(
     additional_builtin_plugin_roots: Sequence[Path] = (),
     agent_socket: AgentSocketMount | None = None,
     end_on_sigterm: bool = False,
+    launch_secret: bytes | None = None,
     tune_gc: bool = False,
     startup_started_at: float | None = None,
-    launch_secret: bytes | None = None,
 ) -> None:
     """``end_on_sigterm``: SIGTERM ends the input as its end does; the process
     exits once serving has wound down. ``tune_gc``: freeze the loaded modules
     out of garbage collection and collect less often. Both for the process's
     own server only.
 
-    ``launch_secret``: the per-launch secret read from fd 3 at boot; only a
-    connection presenting it at initialize may answer as "user".
+    ``launch_secret``: the per-launch secret read from fd 3 at boot (MTY-1257);
+    only a connection presenting it at initialize may answer as "user".
     """
     from vibe.app_server.transport import StdioJsonRpcTransport
 
@@ -58,9 +58,9 @@ async def serve_stdio(
             multiplex=multiplex,
             additional_builtin_plugin_roots=additional_builtin_plugin_roots,
             agent_socket=agent_socket,
+            launch_secret=launch_secret,
             tune_gc=tune_gc,
             startup_started_at=startup_started_at,
-            launch_secret=launch_secret,
         )
 
 
@@ -70,12 +70,15 @@ async def _serve(
     multiplex: bool,
     additional_builtin_plugin_roots: Sequence[Path],
     agent_socket: AgentSocketMount | None,
+    launch_secret: bytes | None = None,
     tune_gc: bool,
     startup_started_at: float | None = None,
-    launch_secret: bytes | None = None,
 ) -> None:
+    from vibe._experimental_harness import require_experimental_harness
     from vibe.app_server._process_services import ProcessServices, StartupTiming
     from vibe.app_server._serving import serve_with
+
+    require_experimental_harness()
 
     if tune_gc:
         from vibe.app_server._gc_tuning import tune_gc_for_serving
@@ -144,27 +147,18 @@ def parse_arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _builtin_plugin_roots(args: argparse.Namespace) -> list[Path]:
-    """The extra built-in plugin roots ``args`` asks for, CLI ones first."""
-    if not args.cli_plugins:
-        return list(args.additional_builtin_plugin_roots)
-    from vibe.app_server._plugins import packaged_cli_plugin_root
-
-    return [packaged_cli_plugin_root(), *args.additional_builtin_plugin_roots]
-
-
 # Upper bound on the launch-secret read: the spawner sends 32 bytes; anything
 # longer is not a launch secret.
 _LAUNCH_SECRET_MAX = 128
 
-# The spawner (vibe-rs) names the fd carrying the per-launch secret in this
-# variable. A variable, not an argument: an older server on PATH would reject
-# an unknown flag, while it ignores the variable (ADR 0014).
+# MTY-1257: the spawner (vibe-rs) names the fd carrying the per-launch secret
+# in this variable. A variable, not an argument: an older server on PATH would
+# reject an unknown flag, while it ignores the variable (ADR 0014).
 _LAUNCH_SECRET_FD_ENV = "VIBE_LAUNCH_SECRET_FD"
 
 
 def _launch_secret_from_env() -> bytes | None:
-    """The launch secret, only when the spawner flagged its fd.
+    """The launch secret, only when the spawner flagged its fd (MTY-1257).
 
     The marker is popped from ``os.environ`` at once, so no tool or child
     process this server spawns ever inherits it. Without it the fd is never
@@ -184,7 +178,7 @@ def _launch_secret_from_env() -> bytes | None:
 
 
 def _read_launch_secret_fd(fd: int) -> bytes | None:
-    """The per-launch secret on the flagged fd, read once at boot.
+    """The per-launch secret on the flagged fd, read once at boot (MTY-1257).
 
     Only a FIFO is read and closed: the flag says the spawner passed a pipe,
     and a non-FIFO descriptor is foreign, so it is left alone. A missing,
@@ -221,6 +215,15 @@ def _read_launch_secret_fd(fd: int) -> bytes | None:
     return secret or None
 
 
+def _builtin_plugin_roots(args: argparse.Namespace) -> list[Path]:
+    """The extra built-in plugin roots ``args`` asks for, CLI ones first."""
+    if not args.cli_plugins:
+        return list(args.additional_builtin_plugin_roots)
+    from vibe.app_server._plugins import packaged_cli_plugin_root
+
+    return [packaged_cli_plugin_root(), *args.additional_builtin_plugin_roots]
+
+
 _PROCESS_TITLE = "vibe-app-server"
 
 
@@ -239,7 +242,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     started_at = time.monotonic()
     args = parse_arguments(argv)
     # The launch secret is read before anything else here opens files, and the
-    # marker var is popped at once.
+    # marker var is popped at once (MTY-1257).
     launch_secret = _launch_secret_from_env()
     from vibe.core.paths import bootstrap_vibe_home
 
@@ -284,9 +287,9 @@ def main(argv: Sequence[str] | None = None) -> None:
                 additional_builtin_plugin_roots=_builtin_plugin_roots(args),
                 agent_socket=agent_socket,
                 end_on_sigterm=True,
+                launch_secret=launch_secret,
                 tune_gc=True,
                 startup_started_at=started_at,
-                launch_secret=launch_secret,
             )
         )
     except ExperimentalHarnessUnavailableError as e:

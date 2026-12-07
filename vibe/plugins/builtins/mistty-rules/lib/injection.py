@@ -1,4 +1,4 @@
-"""Per-session bookkeeping for retrieved rule blocks (, port of 2.x _injection.py).
+"""Per-session bookkeeping for retrieved rule blocks (MTY-1208, port of 2.x _injection.py).
 
 The retrieval stays in ``retrieval.py``; this module holds what the hooks
 agree on: which file tools inject rules and where their path argument sits,
@@ -10,11 +10,15 @@ under the plugin's store folder, like the memory and checks plugins.
 from __future__ import annotations
 
 from collections.abc import Mapping
+import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import time
 from typing import Any
+
+from corpus import CORPUS_DIR
 
 FILE_RULE_TOOLS: Mapping[str, tuple[str, ...]] = {
     "read_file": ("file_path", "path"),
@@ -88,3 +92,38 @@ class RuleInjectionState:
 
 def session_state_path(store: Path, session_id: str) -> Path:
     return store / "sessions" / f"{_SAFE.sub('_', session_id)}.json"
+
+
+def corpus_record_path(store: Path, session_id: str) -> Path:
+    """Where a session's corpus path is kept; mistty-enforcer reads it there.
+
+    Each version of this plugin installs as its own package, so only the
+    session knows which copy it loaded. The name is a hash both plugins
+    compute the same way.
+    """
+    digest = hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:32]
+    return store / "corpus" / f"{digest}.txt"
+
+
+def record_corpus(store: Path, session_id: str) -> None:
+    """Keep the corpus this session loaded; a no-op when it is already kept."""
+    path = corpus_record_path(store, session_id)
+    text = str(CORPUS_DIR)
+    try:
+        if path.read_text(encoding="utf-8") == text:
+            # Pruning goes by mtime: a session still running keeps its record.
+            os.utime(path)
+            return
+    except OSError:
+        pass
+    path.parent.mkdir(parents=True, exist_ok=True)
+    staging = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    staging.write_text(text, encoding="utf-8")
+    staging.replace(path)
+    cutoff = time.time() - STALE_SECONDS
+    for old in path.parent.glob("*.txt"):
+        try:
+            if old != path and old.stat().st_mtime < cutoff:
+                old.unlink()
+        except OSError:
+            pass

@@ -1,4 +1,4 @@
-"""The periodic in-turn progress report (, slice 2).
+"""The periodic in-turn progress report (MTY-1250, slice 2).
 
 The app server owns the timer in 3.x: the external runtime has no cadence
 middleware, so one asyncio task per root turn fires the report at a fixed

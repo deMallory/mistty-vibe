@@ -28,6 +28,8 @@ timeline: Timeline = [
     "s",
     # The stopped snapshot pins the list with the "stopped ship it" notice.
     take_snapshot("stopped"),
+    # Esc closes the dock back to navigation mode; a second Esc returns to the prompt.
+    _fixtures.ESCAPE,
     _fixtures.ESCAPE,
     # A second queued prompt releases the batch the poller's empty push rides on.
     "again\r",

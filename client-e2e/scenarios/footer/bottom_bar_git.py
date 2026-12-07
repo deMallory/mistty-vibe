@@ -32,7 +32,7 @@ timeline: Timeline = [
     user_msg("hi"),
     _STATS,
     git_status_updated(
-        branch="demo-1256", pull_request=58, insertions=12, deletions=3, unstaged=True
+        branch="mty-1256", pull_request=58, insertions=12, deletions=3, unstaged=True
     ),
     # Five gated events: the three above plus stats and the turn-start drain.
     {"release": 5},
@@ -43,7 +43,7 @@ screen_contains = (
     "mistral-medium-3.5[medium]",
     "ctx",
     "cost $0.06",
-    "⎇ demo-1256",
+    "⎇ mty-1256",
     "PR #58",
     "(+12,-3)",
     "*",

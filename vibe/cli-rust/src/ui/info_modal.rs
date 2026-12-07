@@ -1,5 +1,5 @@
 //! The info modal paint: a centered box of wrapped lines over the base view
-//! and the statusline menu, opened from the menu's `i` hint.
+//! and the statusline menu, opened from the menu's `i` hint (MTY-1252).
 
 use ratatui::layout::Rect;
 use ratatui::Frame;

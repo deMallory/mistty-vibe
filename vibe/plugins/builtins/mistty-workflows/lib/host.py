@@ -1,6 +1,6 @@
 """The Starlark host bindings, journaling and schema judging, ported from 2.x.
 
-Port notes (plan ): `apply_worktree` is removed and calls it loudly
+Port notes (plan MTY-1201): `apply_worktree` is removed and calls it loudly
 (plan Q2); `telemetry` is journaled and never sent (Q3); the owned-host pieces
 of the 2.x kernel (lookup re-attach, gate pass-through beyond validate) ride
 the WorkflowChildPort seam.
@@ -769,7 +769,7 @@ class WorkflowHost:
 
         Returns None when the parent's ceiling changed since the child was
         stored: the attempt is journaled abandoned, and the caller starts a
-        new one under the current ceiling.
+        new one under the current ceiling (MTY-1084).
         """
         session_id = _bound_session(lines, attempt)
         try:

@@ -1,4 +1,4 @@
-"""A question or approval notifies once, at ten minutes, and not before."""
+"""A question or approval notifies once, at ten minutes, and not before (MTY-531)."""
 
 from __future__ import annotations
 

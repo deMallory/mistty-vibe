@@ -4,17 +4,16 @@ use std::sync::Arc;
 
 use super::{ApprovalOption, Event};
 use crate::app::App;
-use crate::server::{method, ApprovalCallback, CallbackOutput, Client};
+use crate::server::{method, ApprovalCallback, CallbackOutput, Client, RequestFailure};
 
 pub(super) fn send(
     app: &App,
     client: &Arc<Client>,
     callback: &ApprovalCallback,
-    option: ApprovalOption,
-    ttl_hours: Option<f64>,
+    option: &ApprovalOption,
 ) -> bool {
-    let (decision, path_scope, grant_ttl_hours) = option.decision(ttl_hours);
-    let output = CallbackOutput::approval(decision, path_scope, grant_ttl_hours);
+    let output =
+        CallbackOutput::approval(option.decision, option.path_scope, option.grant_ttl_hours);
     let Some(params) = callback
         .address
         .result_params(app.session.session_id.as_deref(), &output)
@@ -34,6 +33,13 @@ pub(super) fn send(
     crate::work::spawn(async move {
         let event = match client.request(method::CALLBACK_RESULT, params).await {
             Ok(_) => Event::Responded { callback_id },
+            Err(error)
+                if error
+                    .downcast_ref::<RequestFailure>()
+                    .is_some_and(RequestFailure::is_callback_gone) =>
+            {
+                Event::Gone { callback_id }
+            }
             Err(error) => {
                 tracing::warn!(%error, "failed to answer approval callback");
                 Event::Failed {

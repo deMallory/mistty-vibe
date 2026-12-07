@@ -1,5 +1,5 @@
 //! The `/tools` hub: the app server's modules and the local pantry in a modal
-//! over the base view.
+//! over the base view (MTY-1253).
 
 use std::sync::Arc;
 
@@ -74,7 +74,10 @@ fn the_list_shows_each_module_and_the_keys_it_answers() {
 
     let mut app = app_with(vec![]);
     let text = screen(&mut app, 80, 24);
-    assert!(text.contains("Component pantry"), "the pantry alone lists:\n{text}");
+    assert!(
+        text.contains("Component pantry"),
+        "the pantry alone lists:\n{text}"
+    );
     assert!(!text.contains("select"), "one row moves nothing:\n{text}");
 }
 
@@ -202,13 +205,22 @@ fn the_pantry_module_opens_the_story_panel() {
         text.contains("Sheet / sheet:banner"),
         "the list shows the stories:\n{text}"
     );
-    for hint in ["↑↓ story", "PgUp/PgDn page", "←/tab list", "r refresh", "Esc close"] {
+    for hint in [
+        "↑↓ story",
+        "PgUp/PgDn page",
+        "←/tab list",
+        "r refresh",
+        "Esc close",
+    ] {
         assert!(text.contains(hint), "missing hint {hint} in:\n{text}");
     }
 
     press(&mut app, KeyCode::Down);
     let text = screen(&mut app, 100, 30);
-    assert!(text.contains("sheet:banner"), "the next story opens:\n{text}");
+    assert!(
+        text.contains("sheet:banner"),
+        "the next story opens:\n{text}"
+    );
 
     press(&mut app, KeyCode::Left);
     assert!(screen(&mut app, 100, 30).contains("Enter open"));

@@ -4,13 +4,13 @@ The bundled plugins ship terminal CLIs (mistty-gov, the decisions CLI, the
 memory CLI) that resolve their store root as `VIBE_HOME`, else the home
 recovered from `PLUGIN_DATA`, else `~/.vibe`. Run from a plain terminal the
 last branch wins, so the CLIs would write to the official Vibe home while a
-mistty3 session reads `the mistty3 home`.
+mistty3 session reads `~/.mistty3`.
 
 These entry points close that gap without touching a vendored file: they
-default `VIBE_HOME` to `the mistty3 home` when the variable is unset or empty,
+default `VIBE_HOME` to `~/.mistty3` when the variable is unset or empty,
 honor an explicit `VIBE_HOME`, and run the vendored CLI unchanged. Kept as
 tiny as `mistty3_launcher.py`: stdlib only plus the launcher's
-`MISTTY3_HOME`, so the CLIs and the session can never split homes.
+`MISTTY3_HOME`, so the CLIs and the session can never split homes (MTY-1195).
 """
 
 from __future__ import annotations

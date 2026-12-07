@@ -948,7 +948,7 @@ async def test_discover_stdio_fails_only_the_server_with_an_unset_reference(
 ) -> None:
     # One stdio server whose env references an unset variable must not stop
     # the other server from starting: the good one's tools load, the bad one
-    # is reported failed.
+    # is reported failed (MTY-1240).
     monkeypatch.delenv("MISTTY_UNSET_FAKE", raising=False)
     monkeypatch.setenv("MISTTY_FAKE_TOKEN", "fake-value-123")
     registry = MCPRegistry()

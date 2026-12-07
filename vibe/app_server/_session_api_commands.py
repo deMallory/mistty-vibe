@@ -13,14 +13,28 @@ settings changes and a model switch while a Turn is reserved.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Mapping,
+    Sequence,
+)
+import contextlib
 from contextlib import AbstractAsyncContextManager, aclosing, asynccontextmanager
 from dataclasses import replace
+from functools import partial
 import json
 import logging
 from typing import TYPE_CHECKING, Any, Protocol, assert_never, cast
 
+from pydantic import JsonValue
+
 from mistralai_vibe_local_harness.protocol import RustHarnessConfig
+from mistralai_vibe_local_harness.session_api.app_server.session import (
+    UnsupportedSessionProcedureError,
+)
 from mistralai_vibe_local_harness.session_api.app_server.session.models import (
     AgentConfig,
     CallbackResult as ApiCallbackResult,
@@ -36,6 +50,7 @@ from mistralai_vibe_local_harness.session_api.app_server.session.models import (
 )
 from mistralai_vibe_local_harness.session_api.app_server.session.procedures import (
     AuthoredCallbackResultParams,
+    CallbackResultParams as ApiCallbackResultParams,
     CallbackResultResponse as ApiCallbackResultResponse,
     CatalogDeleteParams,
     CatalogDeleteResponse,
@@ -85,6 +100,7 @@ from mistralai_vibe_local_harness.vibe._session_api_transport import (
     session_api_view_of,
 )
 from vibe.app_server._config_writer import SessionConfigWriter
+from vibe.app_server._runtime_host_port import target_unsupported
 from vibe.app_server._session_api_projection import INJECTED
 from vibe.app_server._session_backend_port import ProtocolErrorCode, SessionBackendError
 from vibe.app_server._session_commands import (
@@ -117,6 +133,7 @@ from vibe.app_server.protocol import (
 from vibe.user_content import UserBlobResource, UserResourceLink, UserTextResource
 
 if TYPE_CHECKING:
+    from mistralai_vibe_local_harness.session_protocol import JsonObject
     from vibe.app_server._runtime_session_port import RuntimeSessionPort
     from vibe.app_server._target_session_transport import TargetSessionApiTransport
     from vibe.app_server.approvals import ApprovalTransport
@@ -152,6 +169,20 @@ type StreamGapTranslation = Callable[[], AbstractAsyncContextManager[None]]
 ``SessionEventGapError``."""
 
 
+type TargetModelWrite = Callable[[Mapping[str, JsonValue]], Mapping[str, JsonValue]]
+"""The ``AgentConfig`` fields of a model write, for the ``completion`` the
+Session runs: its type names the model settings its own way. No fields write
+nothing."""
+
+
+type TargetModelFields = Callable[[SessionConfig], TargetModelWrite | None]
+"""The ``AgentConfig`` fields that carry Vibe's model on a target Session.
+
+``None`` while the Session does not exist in the target runtime yet: its start
+builds the whole Agent from Vibe's settings then.
+"""
+
+
 class SessionApiCommands(SessionCommands):
     """The Session API commands of one root Session and its subagents.
 
@@ -168,10 +199,14 @@ class SessionApiCommands(SessionCommands):
         stream_gaps: StreamGapTranslation | None = None,
         on_target: bool = False,
         approvals: ApprovalTransport | None = None,
+        target_model: TargetModelFields | None = None,
+        target_admission: Callable[[], AbstractAsyncContextManager[None]] | None = None,
     ) -> None:
         self._session = session
         self._children = children
         self._on_target = on_target
+        self._target_model = target_model
+        self._target_admission = target_admission or contextlib.nullcontext
         self.approvals = approvals
         """Set when the approval gate answers the Session's approvals."""
         self.transport = transport
@@ -180,6 +215,11 @@ class SessionApiCommands(SessionCommands):
         self._config = SessionConfigWriter(transport, session.session_id)
         self._opened = False
         self._open_lock = asyncio.Lock()
+
+    @property
+    def on_target(self) -> bool:
+        """Whether the Session runs on the target runtime."""
+        return self._on_target
 
     @classmethod
     def local(
@@ -202,11 +242,13 @@ class SessionApiCommands(SessionCommands):
         session: RuntimeSessionPort,
         transport: TargetSessionApiTransport,
         approvals: ApprovalTransport,
+        model: TargetModelFields,
     ) -> SessionApiCommands:
         """The commands of a target runtime Session.
 
         The approval gate answers its approvals. A hidden Turn is marked in its
-        blocks' ``meta`` for the projection to hide.
+        blocks' ``meta`` for the projection to hide. ``model`` gives the
+        settings a model switch writes.
         """
         from vibe.app_server._target_session_errors import (
             target_refusals,
@@ -217,10 +259,12 @@ class SessionApiCommands(SessionCommands):
             session,
             None,
             transport=transport,
-            refusals=target_refusals,
+            refusals=partial(target_refusals, session.session_id),
             stream_gaps=target_stream_gaps,
             on_target=True,
             approvals=approvals,
+            target_model=model,
+            target_admission=transport.idle_admission,
         )
 
     async def ensure_open(self) -> None:
@@ -246,22 +290,26 @@ class SessionApiCommands(SessionCommands):
             async for batch in stream:
                 yield batch
 
-    async def start_turn(self, params: TurnStartParams) -> CommandResult[StartedTurn]:
+    async def start_turn(
+        self, params: TurnStartParams, *, content_meta: JsonObject | None = None
+    ) -> CommandResult[StartedTurn]:
+        if content_meta is not None and not self._on_target:
+            return turn_started(
+                await self._session.start_turn(params, content_meta=content_meta)
+            )
         if params.user_display_content is not None or (
             params.injected and not self._on_target
         ):
             # The API's Turn start has no field for Vibe display content.
             return turn_started(await self._session.start_turn(params))
         message = api_blocks(params.message)
+        extra_meta: JsonObject = {}
         if params.injected:
-            message = [
-                block.model_copy(
-                    update={"meta": {**(block.meta or {}), INJECTED: True}}
-                )
-                if isinstance(block, TextContentBlock)
-                else block
-                for block in message
-            ]
+            extra_meta[INJECTED] = True
+        if content_meta:
+            extra_meta.update(content_meta)
+        if extra_meta:
+            message = _with_block_meta(message, extra_meta)
         await self.ensure_open()
         async with self.refusals(self._active_turn_id):
             response = await self.transport.request(
@@ -284,10 +332,19 @@ class SessionApiCommands(SessionCommands):
             )
         )
 
-    async def steer_turn(self, params: TurnSteerParams) -> CommandResult[Accepted]:
+    async def steer_turn(
+        self, params: TurnSteerParams, *, content_meta: JsonObject | None = None
+    ) -> CommandResult[Accepted]:
+        if content_meta is not None and not self._on_target:
+            return accepted(
+                await self._session.steer_turn(params, content_meta=content_meta)
+            )
         if params.user_display_content is not None:
             # The API's steer has no field for Vibe display content.
             return accepted(await self._session.steer_turn(params))
+        message = api_blocks(params.message)
+        if content_meta:
+            message = _with_block_meta(message, content_meta)
         await self.ensure_open()
         async with self.refusals(self._active_turn_id):
             await self.transport.request(
@@ -297,7 +354,7 @@ class SessionApiCommands(SessionCommands):
                     session_id=params.session_id,
                     expected_turn_id=params.expected_turn_id,
                     message_entry_id=params.client_user_message_id,
-                    message=api_blocks(params.message),
+                    message=message,
                 ),
                 ApiTurnSteerResponse,
             )
@@ -306,6 +363,7 @@ class SessionApiCommands(SessionCommands):
     async def interrupt_turn(
         self, params: TurnInterruptParams, *, reason: str | None = None
     ) -> CommandResult[Accepted]:
+        self._require_known_session(params.session_id)
         await self.ensure_open()
         interrupt = ApiInterruptParams(
             session_id=params.session_id,
@@ -315,10 +373,22 @@ class SessionApiCommands(SessionCommands):
             # USER_INTERRUPT_REASONS).
             reason=CLIENT_INTERRUPT if reason is None else reason,
         )
-        async with self.refusals(self._active_turn_id):
-            await self.transport.request(
-                "app_server/session/turn/interrupt", interrupt, ApiInterruptResponse
-            )
+        try:
+            async with self.refusals(partial(self._active_turn_id, params.session_id)):
+                await self.transport.request(
+                    "app_server/session/turn/interrupt", interrupt, ApiInterruptResponse
+                )
+        except UnsupportedSessionProcedureError as exc:
+            if (
+                params.session_id != self._session.session_id
+                and self._children is not None
+                and self._children.live_child(
+                    self._session.session_id, params.session_id
+                )
+                is None
+            ):
+                raise HarnessStaleTurnError(None) from exc
+            raise
         return _ACCEPTED
 
     async def talk_open(self, params: TurnTalkOpenParams) -> CommandResult[Accepted]:
@@ -362,7 +432,7 @@ class SessionApiCommands(SessionCommands):
         return _ACCEPTED
 
     async def answer_question(
-        self, params: CallbackResultParams, callback_id: str
+        self, params: CallbackResultParams, callback_id: str, *, answered_by: str
     ) -> CommandResult[Accepted]:
         """Answer a question to the user, the ``client_tool`` callback
         ``callback_id``, with the client's answer in ``params``.
@@ -372,23 +442,27 @@ class SessionApiCommands(SessionCommands):
         async with self.refusals(self._active_turn_id):
             await self.transport.request(
                 "app_server/session/callback/result",
-                ApiCallbackResultParams(
-                    session_id=params.session_id,
-                    result=question_answer(callback_id, params.result),
-                ),
+                AuthoredCallbackResultParams.model_validate({
+                    "sessionId": params.session_id,
+                    "result": question_answer(callback_id, params.result).model_dump(
+                        mode="json", by_alias=True
+                    ),
+                    "answeredBy": answered_by,
+                }),
                 ApiCallbackResultResponse,
             )
         return _ACCEPTED
 
     async def compact(self, instructions: str | None) -> ApiCompactResponse:
         await self.ensure_open()
-        return await self.transport.request(
-            "app_server/session/compact",
-            ApiCompactParams(
-                session_id=self._session.session_id, instructions=instructions
-            ),
-            ApiCompactResponse,
-        )
+        async with self.refusals(self._active_turn_id):
+            return await self.transport.request(
+                "app_server/session/compact",
+                ApiCompactParams(
+                    session_id=self._session.session_id, instructions=instructions
+                ),
+                ApiCompactResponse,
+            )
 
     async def rename(self, title: str) -> Session:
         """Rename this Session through ``catalog/rename``; see ``rename_session``.
@@ -406,14 +480,19 @@ class SessionApiCommands(SessionCommands):
         """Apply Vibe's settings: a model switch goes through ``config/write``.
 
         Any other change goes to the Runtime directly, as does one applied past
-        a reserved Turn, because ``config/write`` needs an idle Session.
+        a reserved Turn, because ``config/write`` needs an idle Session. On a
+        target Session, the model goes through ``config/write`` and the rest
+        stays with the app server: the approval gate reads the approval policy
+        from the adapter.
         """
-        if (
-            not allow_reserved_turn
-            and not self._session.ephemeral
-            and _is_model_switch(
-                self._session.core_config, self._session.adapter_config, config
+        if self._target_model is not None:
+            await self.write_target_model(config)
+            await self._session.apply_config(
+                config, allow_reserved_turn=allow_reserved_turn
             )
+            return
+        if not allow_reserved_turn and _is_model_switch(
+            self._session.core_config, self._session.adapter_config, config
         ):
             try:
                 await self._write_model(config)
@@ -454,16 +533,10 @@ class SessionApiCommands(SessionCommands):
         def with_model(current: AgentConfig) -> AgentConfig:
             # The write is the whole configuration: a key the new model leaves
             # unset, such as ``top_p``, must not keep the previous model's value.
-            # The provider type is not the model's, and a switch keeps it.
-            kept = {
-                key: value
-                for key, value in current.completion.items()
-                if key == "type" or key not in COMPLETION_FIELDS_APPLIED
-            }
             return current.model_copy(
                 update={
                     "completion": {
-                        **kept,
+                        **_kept_by_switch(current.completion),
                         **AppliedCompletion.of(config.local.active_model, facts).dump(),
                     },
                     "auto_compact_threshold": facts.compaction_threshold,
@@ -471,6 +544,32 @@ class SessionApiCommands(SessionCommands):
             )
 
         await self._config.update(with_model)
+
+    async def write_target_model(self, config: SessionConfig) -> None:
+        """Write ``config``'s model to a target Session; nothing on a local one.
+
+        Raises ``HarnessConfigurationRejectedError`` when the target refuses it,
+        which then leaves the Session as it was, and
+        ``HarnessTurnConflictError`` while a Turn runs.
+        """
+        if (target_model := self._target_model) is not None:
+            await self._write_target_model(target_model(config))
+
+    async def _write_target_model(self, write: TargetModelWrite | None) -> None:
+        """Write a target Session's model fields, built by ``write`` for the
+        completion type it runs; ``None`` writes nothing.
+
+        Raises ``HarnessConfigurationRejectedError`` when the target refuses
+        them, for example for a model of another provider, and
+        ``HarnessTurnConflictError`` while a Turn runs, which parks the pick.
+        """
+        if write is None:
+            return
+        async with self.refusals(self._active_turn_id):
+            await self._config.update(
+                partial(_with_target_model, write=write),
+                admission=self._target_admission,
+            )
 
     async def write_tools(self, tools: Sequence[ToolDefinition]) -> None:
         """Make ``tools`` the Session's ``AgentConfig.tools``.
@@ -491,6 +590,36 @@ class SessionApiCommands(SessionCommands):
         except HarnessTurnConflictError as exc:
             # The local runtime refuses it as its own Turn conflict.
             raise SessionTurnConflictError(str(exc)) from exc
+
+    async def move_to(self, workdir: str, config: SessionConfig) -> None:
+        """Move the Session to ``workdir``, on the ``config`` built there.
+
+        A ``config/write`` that changes ``workdir`` is a move on the target
+        runtime. The same write carries the folder's instructions and the
+        model ``config`` runs, written as ``write_target_model`` writes it, as
+        a local move pushes its whole configuration; the rest, the permission
+        policy included, stays. A Session saved without its folder cannot move.
+        """
+        await self.ensure_open()
+        target_model = self._target_model
+
+        def moved(current: AgentConfig) -> AgentConfig:
+            if current.workdir is None:
+                target_unsupported("Moving a Session saved without its folder")
+            if write is not None:
+                current = _with_target_model(current, write=write)
+            return current.model_copy(
+                update={
+                    "workdir": workdir,
+                    "instructions": config.core.system_instructions,
+                }
+            )
+
+        # Refused as the model write is refused: the target's refusal as the
+        # Runtime's, and only while no Turn runs.
+        async with self.refusals(self._active_turn_id):
+            write = None if target_model is None else target_model(config)
+            await self._config.update(moved, admission=self._target_admission)
 
     async def answer_client_tool(
         self, session_id: str, result: ApiCallbackResult
@@ -518,10 +647,14 @@ class SessionApiCommands(SessionCommands):
         ):
             raise HarnessSessionNotFoundError(session_id)
 
-    async def _active_turn_id(self) -> str | None:
+    async def _active_turn_id(self, session_id: str | None = None) -> str | None:
         response = await self.transport.request(
             "app_server/session/read",
-            ApiReadParams(session_id=self._session.session_id),
+            ApiReadParams(
+                session_id=self._session.session_id
+                if session_id is None
+                else session_id
+            ),
             ApiReadResponse,
         )
         return response.state.active_turn_id
@@ -593,9 +726,9 @@ def question_answer(callback_id: str, result: CallbackResult) -> ApiCallbackResu
                 code=QUESTION_DELIVERY_FAILED, message=result.error.message
             ),
         )
-    answer = UserInputCallbackOutput.model_validate(result.output).model_dump(
-        mode="json", by_alias=True
-    )["result"]
+    answer = UserInputCallbackOutput.model_validate(
+        result.output, extra="forbid"
+    ).model_dump(mode="json", by_alias=True)["result"]
     return ApiCallbackResult(
         callback_id=callback_id,
         output=answer,
@@ -606,6 +739,34 @@ def question_answer(callback_id: str, result: CallbackResult) -> ApiCallbackResu
 async def _no_active_turn() -> str | None:
     """A catalog command names no Turn, so a Turn conflict names none either."""
     return None
+
+
+def _with_target_model(current: AgentConfig, *, write: TargetModelWrite) -> AgentConfig:
+    """``current`` with the model fields ``write`` builds for it.
+
+    ``fields`` name the models and their settings; the provider's type,
+    endpoint and credential variable stay the Session's own, which the target
+    refuses to change (``immutable_field``).
+    """
+    running = {
+        "completion": current.completion,
+        "compaction_completion": current.compaction_completion or current.completion,
+    }
+    fields = write(current.completion)
+    update: dict[str, object] = {}
+    for name, written in fields.items():
+        if name not in running:
+            update[name] = written
+            continue
+        update[name] = {
+            **{
+                key: value
+                for key, value in cast(dict[str, JsonValue], written).items()
+                if not _is_kept_by_switch(key, _TARGET_MODEL_SETTINGS)
+            },
+            **_kept_by_switch(running[name], _TARGET_MODEL_SETTINGS),
+        }
+    return current.model_copy(update=update)
 
 
 def _is_model_switch(
@@ -625,8 +786,8 @@ def _is_model_switch(
     the Session's own MCP and connector snapshots, and ``apply_config`` never
     pushes them to it, on either path. The classifier model and pricing stay
     fixed: they configure a utility completion, not the active model being
-    switched. Only a resident Session gets here (``ephemeral`` is checked
-    first).
+    switched. A classifier that only falls back to the active model is left
+    out too, and keeps the model it had.
 
     ``config/write`` carries no price, so the Runtime keeps the previous
     model's. A switch that changes the price under a price budget therefore
@@ -643,6 +804,12 @@ def _is_model_switch(
     ):
         return False
     follows = local.compaction_model == local.active_model
+    # With no fast model the classifier falls back to the active one, so each
+    # derivation names the new model; the running classifier stays on the old.
+    classifier_follows = (
+        local.classifier_model == local.active_model.model
+        and config.local.classifier_model == config.local.active_model.model
+    )
     moved = replace(
         local,
         active_model=config.local.active_model,
@@ -650,6 +817,11 @@ def _is_model_switch(
         active_model_alias=config.local.active_model_alias,
         compaction_model=(
             config.local.active_model if follows else local.compaction_model
+        ),
+        classifier_model=(
+            config.local.classifier_model
+            if classifier_follows
+            else local.classifier_model
         ),
         affinity_id=config.local.affinity_id,
         completion_metadata=config.local.completion_metadata,
@@ -675,6 +847,34 @@ def _without_model(core: RustHarnessConfig) -> dict[str, Any]:
     dumped["settings"]["context"].pop("model_facts", None)
     dumped["settings"]["context"].pop("compaction_model_input_modalities", None)
     return dumped
+
+
+_TARGET_MODEL_SETTINGS = COMPLETION_FIELDS_APPLIED | {"thinking"}
+"""The ``completion`` keys a target Session's model switch writes: the local
+runtime's, and Anthropic's thinking level, which the target also applies."""
+
+
+def _is_kept_by_switch(
+    key: str, applied: frozenset[str] = COMPLETION_FIELDS_APPLIED
+) -> bool:
+    """Whether a model switch keeps the running Session's ``completion`` ``key``.
+
+    The provider type, endpoint and credential variable are the Session's, not
+    the model's: the runtime refuses to change them.
+    """
+    return key == "type" or key not in applied
+
+
+def _kept_by_switch(
+    completion: Mapping[str, JsonValue],
+    applied: frozenset[str] = COMPLETION_FIELDS_APPLIED,
+) -> dict[str, JsonValue]:
+    """The keys of a running Session's ``completion`` a model switch keeps."""
+    return {
+        key: value
+        for key, value in completion.items()
+        if _is_kept_by_switch(key, applied)
+    }
 
 
 @asynccontextmanager
@@ -719,6 +919,25 @@ def api_blocks(message: Sequence[VibeContentBlock]) -> list[ContentBlock]:
     return [_api_block(block) for block in message]
 
 
+def _with_block_meta(
+    blocks: list[ContentBlock], additions: JsonObject
+) -> list[ContentBlock]:
+    return [
+        block.model_copy(update={"meta": {**(block.meta or {}), **additions}})
+        if isinstance(
+            block,
+            (
+                TextContentBlock,
+                ImageContentBlock,
+                ResourceLinkContentBlock,
+                EmbeddedResourceContentBlock,
+            ),
+        )
+        else block
+        for block in blocks
+    ]
+
+
 def _api_block(block: VibeContentBlock) -> ContentBlock:
     if isinstance(block, VibeTextContentBlock):
         return TextContentBlock(text=block.text)
@@ -758,6 +977,7 @@ __all__ = [
     "SessionApiCommands",
     "SessionEventGapError",
     "StreamGapTranslation",
+    "TargetModelWrite",
     "api_blocks",
     "delete_session",
     "rename_session",

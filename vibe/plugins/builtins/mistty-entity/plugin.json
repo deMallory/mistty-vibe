@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mistty-entity",
+  "version": "0.1.0",
+  "description": "Runs the Scribe job at turn end: typed facts from the session on a grammar-bound model, returning span ids, recorded per turn and never injected.",
+  "author": {
+    "name": "deMallory"
+  },
+  "extensions": {
+    "ai.mistral.vibe": {
+      "schemaVersion": 1,
+      "displayName": "MISTTy Entity",
+      "toolNamespace": "mistty_entity",
+      "configTables": [
+        "entity_model"
+      ]
+    }
+  }
+}

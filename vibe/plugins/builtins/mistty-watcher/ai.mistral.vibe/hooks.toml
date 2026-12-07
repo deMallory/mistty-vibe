@@ -1,0 +1,33 @@
+# One script, four points of the turn; it reads hook_event_name from stdin.
+# pre_agent injects the card, three points raise a notice as system_message,
+# and notification only stamps the minute a condition opened: the host fires it
+# in the background and discards its output.
+# All run on the main agent only and never block a turn.
+
+[[hooks]]
+name = "watcher-card"
+type = "pre_agent"
+match = "main"
+timeout = 30
+command = "python3 \"${PLUGIN_ROOT}/hooks/watcher.py\""
+
+[[hooks]]
+name = "watcher-turn"
+type = "post_agent"
+match = "main"
+timeout = 30
+command = "python3 \"${PLUGIN_ROOT}/hooks/watcher.py\""
+
+[[hooks]]
+name = "watcher-tool"
+type = "post_tool"
+match = "main"
+timeout = 30
+command = "python3 \"${PLUGIN_ROOT}/hooks/watcher.py\""
+
+[[hooks]]
+name = "watcher-notice"
+type = "notification"
+match = "main"
+timeout = 30
+command = "python3 \"${PLUGIN_ROOT}/hooks/watcher.py\""

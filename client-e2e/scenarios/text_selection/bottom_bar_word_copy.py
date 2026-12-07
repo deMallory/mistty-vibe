@@ -11,10 +11,10 @@ handshake = {
     "runtime/read": {"runtime": {"config": {"autocopyToClipboard": False}}},
 }
 
-# Without a git feed the bar is 3 rows, so the session row is terminal
-# row 39; it reads "MISTTy · /test/workdir", so "workdir" spans columns 16-22.
+# Without a git feed the bar is 3 rows, so the session row is terminal row 39;
+# it reads "MISTTy · ← sessions · /test/workdir", so "workdir" spans columns 29-35.
 _ROW = 39
-_CLICK = f"\x1b[<0;18;{_ROW}M\x1b[<0;18;{_ROW}m"
+_CLICK = f"\x1b[<0;31;{_ROW}M\x1b[<0;31;{_ROW}m"
 _DOUBLE_CLICK = _CLICK * 2
 _COMMAND_C = "\x1b[99;9u"
 

@@ -40,7 +40,7 @@ class ChildBindingChangedSignal(EvalError):
 
     The parent's ceiling changed between the child's start and this resume. The
     runner journals the attempt abandoned and starts a new one under the
-    current ceiling, as for any unfinished child.
+    current ceiling, as for any unfinished child (MTY-1084).
     """
 
     def __init__(self, message: str, child_session_id: str) -> None:
@@ -52,5 +52,5 @@ class ChildCutShortSignal(EvalError):
     """A port raises it when a host stop, not the child, ended the child's turn.
 
     The runner journals the attempt abandoned instead of committing it, so
-    resume starts the child again under a new invocation.
+    resume starts the child again under a new invocation (MTY-1078).
     """

@@ -11,8 +11,9 @@ use ratatui::Frame;
 use super::theme::{self, on_bg};
 use super::{list_cursor, popup_box, scrollbar};
 use crate::app::App;
-use crate::approval::options_for;
+use crate::approval::ApprovalOption;
 use crate::hints::{self, action, key};
+use crate::server::ApprovalDecisionType;
 use crate::utils::text::wrap_hard;
 
 const MAX_HEIGHT_RATIO: (u16, u16) = (7, 10);
@@ -42,7 +43,7 @@ struct ApprovalRows {
     detail_viewport: usize,
     detail_scroll: usize,
     options_start: u16,
-    options_count: usize,
+    option_count: usize,
 }
 
 fn draw_box(app: &mut App, f: &mut Frame, area: Rect, rows: ApprovalRows) {
@@ -54,12 +55,12 @@ fn draw_box(app: &mut App, f: &mut Frame, area: Rect, rows: ApprovalRows) {
     f.render_widget(Paragraph::new(rows.lines).style(on_bg::plain()), content);
     let options = Rect {
         y: content.y.saturating_add(rows.options_start),
-        height: rows.options_count as u16,
+        height: rows.option_count as u16,
         ..content
     };
     app.approval
         .list
-        .layout_rows(rows.options_count, options.intersection(content));
+        .layout_rows(rows.option_count, options.intersection(content));
     let detail = Rect {
         y: content.y.saturating_add(rows.detail_start),
         height: rows.detail_viewport as u16,
@@ -80,13 +81,10 @@ fn rows(app: &mut App, width: u16, max_rows: u16) -> ApprovalRows {
             detail_viewport: 0,
             detail_scroll: 0,
             options_start: 0,
-            options_count: 0,
+            option_count: 0,
         };
     };
-    let labels: Vec<String> = options_for(&callback.detail)
-        .into_iter()
-        .map(|option| option.label(callback.detail.grant_ttl_hours))
-        .collect();
+    let options = crate::approval::options(&callback.detail);
     let permission_labels = callback
         .detail
         .required_permissions
@@ -109,7 +107,7 @@ fn rows(app: &mut App, width: u16, max_rows: u16) -> ApprovalRows {
     };
     let title_style = theme::text(theme::warning()).add_modifier(Modifier::BOLD);
     let help = super::hint_line::lines(HELP, width);
-    let reserved = labels.len() + 2 + help.len();
+    let reserved = options.len() + 2 + help.len();
     let title_limit = (max_rows as usize).saturating_sub(reserved);
     let title =
         crate::utils::text::ellipsize(&title, usize::from(width).saturating_mul(title_limit));
@@ -162,7 +160,8 @@ fn rows(app: &mut App, width: u16, max_rows: u16) -> ApprovalRows {
     title_rows.extend(detail_rows.lines);
     title_rows.push(Line::default());
     let options_start = title_rows.len() as u16;
-    title_rows.extend(option_rows(app.approval.list.selected(), width, &labels));
+    let option_count = options.len();
+    title_rows.extend(option_rows(options, app.approval.list.selected(), width));
     title_rows.push(Line::default());
     title_rows.extend(help);
     ApprovalRows {
@@ -172,22 +171,23 @@ fn rows(app: &mut App, width: u16, max_rows: u16) -> ApprovalRows {
         detail_viewport,
         detail_scroll,
         options_start,
-        options_count: labels.len(),
+        option_count,
     }
 }
 
-fn option_rows<'a>(
+fn option_rows(
+    options: Vec<ApprovalOption>,
     selected: usize,
     width: u16,
-    labels: &'a [String],
-) -> impl Iterator<Item = Line<'static>> + 'a {
-    labels.iter().enumerate().map(move |(index, label)| {
-        let text = format!("  {}. {label}", index + 1);
+) -> impl Iterator<Item = Line<'static>> {
+    options.into_iter().enumerate().map(move |(index, option)| {
+        let text = format!("  {}. {}", index + 1, option.label);
+        let text = crate::utils::text::ellipsize(&text, usize::from(width));
         if index == selected {
             let bar = list_cursor::padded(&text, usize::from(width));
             return Line::from(Span::styled(bar, list_cursor::style()));
         }
-        let color = if index == labels.len() - 1 {
+        let color = if option.decision == ApprovalDecisionType::Deny {
             theme::error()
         } else {
             theme::foreground()

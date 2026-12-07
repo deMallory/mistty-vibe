@@ -1,5 +1,5 @@
 //! Live progress of the streaming reasoning entry: the tail's last line, shown
-//! in the loading line while reasoning rows are hidden.
+//! in the loading line while reasoning rows are hidden (MTY-1252).
 
 use std::time::Instant;
 

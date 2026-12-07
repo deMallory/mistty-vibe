@@ -9,7 +9,12 @@
   "extensions": {
     "ai.mistral.vibe": {
       "schemaVersion": 1,
-      "toolNamespace": "mistty_gates"
+      "displayName": "MISTTy Gates",
+      "toolNamespace": "mistty_gates",
+      "configTables": [
+        "native_governance_enabled",
+        "governance_default_mode"
+      ]
     }
   }
 }

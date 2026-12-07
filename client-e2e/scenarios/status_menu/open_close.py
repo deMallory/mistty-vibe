@@ -1,4 +1,4 @@
-"""A bare click on the bottom bar opens the statusline menu; Esc closes it."""
+"""A bare click on the bottom bar opens the statusline menu; Esc closes it (MTY-1252)."""
 
 from __future__ import annotations
 

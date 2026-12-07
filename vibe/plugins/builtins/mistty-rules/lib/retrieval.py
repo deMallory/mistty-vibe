@@ -1,4 +1,4 @@
-"""In-process rule retrieval over the shipped corpus (, port of 2.x _retrieval.py).
+"""In-process rule retrieval over the shipped corpus (MTY-1208, port of 2.x _retrieval.py).
 
 The 2.x pipeline is domain filter, keyword (BM25), then weighted fusion of
 severity and confidence plus a graph proximity term, all above a 0.30
@@ -7,7 +7,7 @@ channel was opt-in through an ONNX runtime, and the plugin ruling says no
 vector channel, so the vector weight stays folded into the keyword channel
 (W_KEYWORD 0.792). The keyword term is the BM25 match strength relative to
 the best match in the result set, so the floor judges how well a rule
-matches, never its rank. Stdlib only.
+matches, never its rank (MTY-1215). Stdlib only.
 
 A retrieved rule is context for the model. Nothing here denies a tool, opens
 a gate, or returns a decision.
@@ -49,7 +49,7 @@ FILE_HEAD_LINES = 40  # the file hook query: the first lines of the file
 FILE_HEAD_CHARS = 4000
 _MIN_TOKEN_LEN = 2
 
-# Editorial and print layout rules never ride the always-on block.
+# Editorial and print layout rules never ride the always-on block (MTY-1215).
 ALWAYS_ON_EXCLUDED = frozenset(
     {
         "EDIT-ARCH-IDENTIFY-001",
@@ -60,7 +60,7 @@ ALWAYS_ON_EXCLUDED = frozenset(
 )
 
 # A rule about one specific framework or medium only matches a query that
-# names that context. Keyed on the rule's category; a rule whose
+# names that context (MTY-1218). Keyed on the rule's category; a rule whose
 # category is absent matches every query as before.
 CONTEXT_MARKERS: dict[str, tuple[str, ...]] = {
     "CAT-CODE-FW-MAGENTO-001": ("magento", "m2"),
@@ -127,7 +127,7 @@ def rule_applies_at(rule: CorpusRule, at: str, context: str = "") -> bool:
 
 
 def context_allows(rule: CorpusRule, query: str) -> bool:
-    """Whether ``query`` names the context a guarded rule is about.
+    """Whether ``query`` names the context a guarded rule is about (MTY-1218).
 
     A Magento rule needs magento in the query, an editorial rule a print or
     editorial medium; anything else matches as before.
@@ -271,7 +271,7 @@ class RuleIndex:
 
         The RELEVANCE_FLOOR gates on the BM25 match strength relative to
         the best match, so it judges how well a rule matches the query,
-        never its rank. The fused score orders the survivors.
+        never its rank (MTY-1215). The fused score orders the survivors.
         """
         terms = _tokenize(query)
         candidates = [
@@ -347,7 +347,7 @@ def always_on_rule_context() -> str | None:
     """The always-on block injected once per session, or ``None``.
 
     Editorial and print layout rules stay out: they match print work, not
-    every coding session.
+    every coding session (MTY-1215).
     """
     pool = [
         rule
@@ -364,7 +364,7 @@ def _relative_name(path: str, root: str | None) -> str:
 
     Without a root, or for a path outside the root, only the file name
     remains: directories above the project never enter the query, and
-    neither does the extension.
+    neither does the extension (MTY-1215).
     """
     candidate = Path(path)
     if root:
@@ -398,7 +398,7 @@ def file_rule_context(path: str, root: str | None = None) -> str | None:
     """The rendered rule block for one file the agent reads or writes.
 
     The query is the file's name relative to the project root plus the
-    file's first lines; the absolute path never enters it.
+    file's first lines; the absolute path never enters it (MTY-1215).
     """
     name = _relative_name(path, root)
     location = Path(path)

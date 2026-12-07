@@ -14,6 +14,7 @@ from typing import Final, Protocol
 
 from pydantic import Field
 
+from vibe.app_server._input_origin import InputOrigin
 from vibe.app_server.protocol import (
     ReplyOutcome,
     SessionOptions,
@@ -33,6 +34,9 @@ class HostedSendParams(SessionPeerSendParams):
     # The ended turn a reply is for, and how it ended.
     reply_turn_id: str | None = Field(default=None, exclude=True)
     reply_outcome: ReplyOutcome | None = Field(default=None, exclude=True)
+    # MTY-1469: the origin of a governor's word, so its author and the three
+    # policies cross the host boundary with the steer.
+    origin: InputOrigin | None = Field(default=None, exclude=True)
 
     @classmethod
     def of(
@@ -42,16 +46,25 @@ class HostedSendParams(SessionPeerSendParams):
         to: str | None = None,
         reply_turn_id: str | None = None,
         reply_outcome: ReplyOutcome | None = None,
+        origin: InputOrigin | None = None,
     ) -> HostedSendParams:
         fields = {
             name: getattr(params, name) for name in SessionPeerSendParams.model_fields
         }
         return cls(
-            **fields, to=to, reply_turn_id=reply_turn_id, reply_outcome=reply_outcome
+            **fields,
+            to=to,
+            reply_turn_id=reply_turn_id,
+            reply_outcome=reply_outcome,
+            origin=origin,
         )
 
 
 class SessionHost(Protocol):
+    """A host's sessions relay their user's words, so ``_sender_meta`` gives
+    their messages the ``relays_user`` role.
+    """
+
     @property
     def max_reply_chars(self) -> int: ...
 

@@ -43,6 +43,15 @@ impl Transcript {
         if !self.is_expandable(id) {
             return None;
         }
+        // A question defaults open, so its id in `expanded` means folded: it toggles, with no preview.
+        if self.opens_unfolded(id) {
+            let opened = self.toggle_fold(expanded, id)?;
+            return Some(if opened {
+                Disclosure::Expanded
+            } else {
+                Disclosure::Collapsed
+            });
+        }
         let next = Disclosure::of(expanded, id).cycle(peek_cut);
         let lone = self.group_of(id).is_none();
         // A lone call carries its disclosure into the group a later call may open
@@ -73,8 +82,9 @@ impl Transcript {
         if !body.is_empty() {
             return fold::outgrows_preview(&body);
         }
-        stored.attached_output.as_deref().is_some_and(|output| {
-            clean_output(output).lines().count() > fold::PREVIEW_MAX
-        })
+        stored
+            .attached_output
+            .as_deref()
+            .is_some_and(|output| clean_output(output).lines().count() > fold::PREVIEW_MAX)
     }
 }

@@ -12,7 +12,7 @@ command = "python3 \"${PLUGIN_ROOT}/hooks/turn_checks.py\""
 [[hooks]]
 name = "turn-record"
 type = "post_tool"
-match = "re:write_file|edit|bash|process_start"
+match = "re:write_file|edit|bash|process_start|read_file|task"
 timeout = 10
 command = "python3 \"${PLUGIN_ROOT}/hooks/turn_checks.py\""
 

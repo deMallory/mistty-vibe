@@ -20,6 +20,7 @@ __all__ = [
     "CHECKPOINT_KIND",
     "EFFECT",
     "INPUT_ENTRY_ID",
+    "INPUT_ORIGIN",
     "NOTICE_DETAILS_KEY",
     "OUTCOME",
     "RELATED_ENTRY_ID",
@@ -40,6 +41,7 @@ OUTCOME: Final = "vibe.outcome"
 NOTICE_DETAILS_KEY: Final = "vibe.noticeDetailsKey"
 CHECKPOINT_KIND: Final = "vibe.checkpointKind"
 EFFECT: Final = "vibe.effect"
+INPUT_ORIGIN: Final = "vibe.origin"
 
 
 def annotation(annotations: Mapping[str, JsonValue], key: str) -> JsonValue:

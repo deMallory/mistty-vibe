@@ -25,12 +25,18 @@ fn cache_is_bounded_and_evicts_oldest_first() {
 fn pending_dedupes_until_the_answer_lands() {
     let mut state = ExplainState::default();
     assert!(state.begin("a"));
-    assert!(!state.begin("a"), "a second request while pending is a no-op");
+    assert!(
+        !state.begin("a"),
+        "a second request while pending is a no-op"
+    );
     assert_eq!(state.row_for("a"), ExplainRow::Pending);
     let mut app = App::default();
     apply_event(&mut app, explained("a", Some("text")));
     assert_eq!(app.view.explain.row_for("a"), ExplainRow::Text("text"));
-    assert!(!app.view.explain.begin("a"), "a cached answer is not re-requested");
+    assert!(
+        !app.view.explain.begin("a"),
+        "a cached answer is not re-requested"
+    );
 }
 
 #[test]

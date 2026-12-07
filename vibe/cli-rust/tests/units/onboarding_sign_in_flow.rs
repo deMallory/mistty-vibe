@@ -195,7 +195,7 @@ fn the_confirm_steps_gradient_stays_one_line() {
 #[test]
 fn the_steps_stack_clamps_to_its_row_budget() {
     let state = error_state(
-        "Failed to start browser sign-in: error sending request for url (https://console.example.com/vibe/sign-in): client error (Connect): tcp connect error: connection refused (via proxy http://10.0.0.1:8080)",
+        "Failed to start browser sign-in: error sending request for url (https://console.example.com/vibe/sign-in): client error (Connect): tcp connect error: connection refused (via proxy http://192.0.2.x:8080)",
     );
     // A 13-row budget leaves two wrapped lines; the second ends clamped.
     let lines = step_detail_lines(&state, 0, 0, 68, 2);

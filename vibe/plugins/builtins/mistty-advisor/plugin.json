@@ -9,7 +9,11 @@
   "extensions": {
     "ai.mistral.vibe": {
       "schemaVersion": 1,
-      "toolNamespace": "mistty_advisor"
+      "displayName": "MISTTy Advisor",
+      "toolNamespace": "mistty_advisor",
+      "configTables": [
+        "advisor"
+      ]
     }
   }
 }

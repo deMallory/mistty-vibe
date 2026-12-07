@@ -12,7 +12,7 @@ the current home.
   `PLUGIN_DATA`, else `~/.vibe`. In a session the MCP server sees only
   `PLUGIN_DATA`, and recovers the home from it; a terminal run without
   `VIBE_HOME` lands on `~/.vibe`, so export `VIBE_HOME` (the mistty3 home is
-  `the mistty3 home`) when driving the store by hand.
+  `~/.mistty3`) when driving the store by hand.
 - Read only. Nothing is written, repaired or rewritten; an unreadable session
   is skipped, never a failure.
 - Stdlib only. Tests: `uv run --no-sync pytest vibe/plugins/builtins/mistty-sessions`

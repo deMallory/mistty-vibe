@@ -1,4 +1,4 @@
-"""The mistty-enforcer hooks : one script, three points of the turn.
+"""The mistty-enforcer hooks (MTY-1213): one script, three points of the turn.
 
 pre_tool denies a call that breaks a judge-marked rule, post_agent sends the
 turn back when the final answer breaks one, and pre_agent adds the digest of
@@ -35,6 +35,12 @@ from vibe_hook import leaf_tool_name, read_event, respond  # noqa: E402
 def _session_id(event: dict[str, Any]) -> str | None:
     raw = event.get("session_id")
     return raw if isinstance(raw, str) and raw else None
+
+
+def _session_ids(event: dict[str, Any]) -> tuple[str, ...]:
+    """The session, then its parent: a subagent reads its parent's rules record."""
+    ids = (event.get("session_id"), event.get("parent_session_id"))
+    return tuple(i for i in ids if isinstance(i, str) and i)
 
 
 def _call_text(event: dict[str, Any]) -> str:
@@ -143,7 +149,7 @@ def handle_pre_tool(event: dict[str, Any]) -> None:
     if session_id is None:
         return
     state = enforcer.load_state(session_id)
-    config = enforcer.load_config()
+    config = enforcer.load_config(session_ids=_session_ids(event))
     notice = _off_notice(state, config)
     if notice is not None:
         enforcer.save_state(session_id, state)
@@ -180,7 +186,7 @@ def handle_post_agent(event: dict[str, Any]) -> None:
     if not isinstance(response_text, str) or not response_text.strip():
         return
     state = enforcer.load_state(session_id)
-    config = enforcer.load_config()
+    config = enforcer.load_config(session_ids=_session_ids(event))
     notice = _off_notice(state, config)
     if notice is not None:
         enforcer.save_state(session_id, state)
@@ -217,7 +223,7 @@ def handle_pre_agent(event: dict[str, Any]) -> None:
     state = enforcer.load_state(session_id)
     # A new turn starts with a fresh refusal cap.
     enforcer.reset_refusals(state)
-    config = enforcer.load_config()
+    config = enforcer.load_config(session_ids=_session_ids(event))
     notice = _off_notice(state, config)
     if notice is not None or config is None or config.corpus is None:
         enforcer.save_state(session_id, state)

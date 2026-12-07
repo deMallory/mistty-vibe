@@ -1,5 +1,5 @@
 //! The statusline menu: Alt+G or a bare click on the bottom bar opens it; while
-//! open it owns every key and paste, and any key closes it.
+//! open it owns every key and paste, and any key closes it (MTY-1252).
 
 use crate::app::{App, BarClick};
 use crate::hints::{self, action, key, Hint};

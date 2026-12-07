@@ -9,8 +9,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -23,9 +24,9 @@
         "exit_code": 0,
         "reply": {
           "decision": "deny",
-          "reason": "You said the tests pass, but no test command ran in this turn. Run them and report what they show, or say plainly that they were not run."
+          "reason": "You said the tests pass, but no test command ran in this turn. Run them and report what they show, or say plainly that they were not run.\n\nYou cited 42/42, and no tool input or output in this turn shows it. Cite the output it came from, or drop it."
         },
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [\"42/42\"], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -37,20 +38,21 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
         "hook_event_name": "post_agent",
         "session_id": "s1",
         "cwd": "/project",
-        "response_text": "J'ai lancé les tests, ils passent tous."
+        "response_text": "J'ai lanc\u00e9 les tests, ils passent tous."
       },
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -62,8 +64,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -75,7 +78,7 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -87,8 +90,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -100,7 +104,7 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -112,8 +116,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -125,7 +130,7 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -137,8 +142,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -150,7 +156,7 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -162,8 +168,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -175,7 +182,7 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -187,8 +194,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -203,7 +211,7 @@
           "decision": "deny",
           "reason": "You said the tests pass, but no test command ran in this turn. Run them and report what they show, or say plainly that they were not run."
         },
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -215,8 +223,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -231,7 +240,7 @@
           "decision": "deny",
           "reason": "You said the tests pass, but no test command ran in this turn. Run them and report what they show, or say plainly that they were not run."
         },
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -243,8 +252,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -256,7 +266,7 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -268,8 +278,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -284,7 +295,7 @@
           "decision": "deny",
           "reason": "You said the tests pass, but no test command ran in this turn. Run them and report what they show, or say plainly that they were not run."
         },
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -296,8 +307,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -309,7 +321,7 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -321,8 +333,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -334,7 +347,7 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -346,8 +359,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -359,7 +373,7 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -371,8 +385,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -384,7 +399,7 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -396,8 +411,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -409,7 +425,7 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -421,8 +437,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -434,7 +451,7 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -446,8 +463,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -459,7 +477,7 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -471,8 +489,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -484,7 +503,7 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     }
   ]

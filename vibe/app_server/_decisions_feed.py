@@ -1,4 +1,4 @@
-"""Pushes the attached root's decision log to a client that asked.
+"""Pushes the attached root's decision log to a client that asked (MTY-1255).
 
 A read-only port of the 2.x feed over the mistty-decisions plugin's on-disk
 store: the app server never writes it, and nothing is pushed to a connection

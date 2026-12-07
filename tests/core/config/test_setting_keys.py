@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -110,6 +111,22 @@ async def test_a_custom_compaction_prompt_id_is_flagged_as_no_longer_used() -> N
         "compaction_prompt_id": KeyIssueKind.RETIRED
     }
     assert _issues({"compaction_prompt_id": "compact"}) == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", [["lean"], []])
+async def test_the_removed_installed_agents_setting_loads_without_a_notice(
+    value: list[str],
+) -> None:
+    # `/leanstall` wrote it, and no agent needs installing since Lean left.
+    config = await _supplied({"strict_config": True, "installed_agents": value})
+
+    assert not config.validation_warnings
+    for layer in ("user-toml", "project-toml", "agent-profile"):
+        assert _issues({"installed_agents": value}, layer=layer) == {}
+    schema = config_json_schema(VibeConfigSchema)["properties"]["installed_agents"]
+    assert schema["deprecated"] is True
+    assert schema["type"] == "array"
 
 
 def test_tool_paths_left_in_a_config_is_flagged_as_no_longer_used() -> None:
@@ -294,7 +311,7 @@ async def test_strict_config_accepts_a_clean_config() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("value", [True, False])
 async def test_the_session_peers_setting_loads_without_a_notice(value: bool) -> None:
-    # the Rust TUI reads this key to decide whether to advertise
+    # MTY-1219: the Rust TUI reads this key to decide whether to advertise
     # capabilities.sessionPeers; the server must accept it as a declared key.
     config = await _supplied({"session_peers": {"enabled": value}})
 
@@ -468,3 +485,64 @@ def test_a_refused_profile_switch_keeps_the_session_on_its_profile(
 
     assert agents.active_agent.name == previous
     orchestrator.rebuild()
+
+
+def _write_user_plugin(config_dir: Path, name: str, config_tables: list[str]) -> None:
+    plugin_dir = config_dir / "plugins" / name
+    plugin_dir.mkdir(parents=True)
+    manifest = {
+        "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+        "name": name,
+        "extensions": {
+            "ai.mistral.vibe": {"schemaVersion": 1, "configTables": config_tables}
+        },
+    }
+    (plugin_dir / "plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+
+def test_a_table_a_plugin_owns_and_its_keys_are_not_reported(config_dir: Path) -> None:
+    _write_user_plugin(config_dir, "mistty-advisor", ["advisor"])
+
+    assert _issues({"advisor": {"name": "x", "timeout": 30}}) == {}
+
+
+def test_every_key_of_a_table_a_plugin_owns_is_not_reported(config_dir: Path) -> None:
+    _write_user_plugin(config_dir, "test-sessions", ["session_logging"])
+
+    issues = _issues({
+        "session_logging": {"enabeld": False, "search_homes": ["~/.vibe"]}
+    })
+
+    assert issues == {}
+
+
+def test_an_owned_dotted_subkey_hides_only_its_own_report(config_dir: Path) -> None:
+    _write_user_plugin(config_dir, "test-dotted-sessions", ["session_logging.homse"])
+
+    issues = _issues({"session_logging": {"homse": ["~/.vibe"], "enabeld": False}})
+
+    assert set(issues) == {"session_logging.enabeld"}
+
+
+def test_keys_no_plugin_owns_are_still_reported(config_dir: Path) -> None:
+    _write_user_plugin(config_dir, "mistty-advisor", ["advisor"])
+
+    issues = _issues({"advisor": {"name": "x"}, "actiev_model": "x"})
+
+    assert set(issues) == {"actiev_model"}
+
+
+def test_without_a_declaring_manifest_the_keys_are_still_reported(
+    config_dir: Path,
+) -> None:
+    issues = _issues({
+        "advisr": {"name": "x"},
+        "native_governance_enabeld": False,
+        "session_logging": {"homse": ["~/.vibe"]},
+    })
+
+    assert set(issues) == {
+        "advisr",
+        "native_governance_enabeld",
+        "session_logging.homse",
+    }

@@ -1,4 +1,4 @@
-"""The status question asked on an uncommitted turn end (slice 2)."""
+"""The status question asked on an uncommitted turn end (MTY-1249 slice 2, MTY-913)."""
 
 from __future__ import annotations
 
@@ -229,6 +229,7 @@ class _FakeRoot:
         self.waits = waits
         self.enqueued: list[TurnEnqueueParams] = []
         self.removed: list[str] = []
+        self.drains = 0
 
     async def enqueue_turn(self, params: TurnEnqueueParams) -> Any:
         self.enqueued.append(params)
@@ -236,8 +237,11 @@ class _FakeRoot:
             response=TurnEnqueueResponse(
                 queue_item_id="q1", waits=self.waits, turn_id=None
             ),
-            after_response=None,
+            after_response=self._drain,
         )
+
+    def _drain(self) -> None:
+        self.drains += 1
 
     async def remove_queued_turn(self, params: TurnQueueRemoveParams) -> Any:
         self.removed.append(params.queue_item_id)
@@ -261,6 +265,19 @@ async def test_ask_enqueues_the_question_text_when_idle() -> None:
     block = params.entries[0].content[0]
     assert getattr(block, "text", None) == QUESTION
     assert root.removed == []
+
+
+@pytest.mark.asyncio
+async def test_the_asked_question_starts_by_draining_the_queue() -> None:
+    root = _FakeRoot(waits=False)
+    queued = await AppServer._ask_status_question(
+        cast(Any, _server_with_root(root)), "root"
+    )
+
+    # An idle session ends no turn, so nothing else would drain the queue.
+    assert queued is not None and queued.start is not None
+    queued.start()
+    assert root.drains == 1
 
 
 @pytest.mark.asyncio

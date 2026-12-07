@@ -7,6 +7,7 @@ the current directory.
 
     mistty-gov mode <name>       set the mode and close its gates
     mistty-gov approve [gate]    open one gate, or every gate of the mode
+    mistty-gov yes <class>       release one shared class for one call, 120 seconds
     mistty-gov root-cause <text> record the root cause (debug mode)
     mistty-gov status            show the mode and the gates
     mistty-gov off               remove the state: the gate stops refusing
@@ -30,15 +31,19 @@ import gates
 def main(argv: list[str] | None = None) -> int:
     args = _arguments(argv)
     state = gates.load(args.project)
-    command: Literal["mode", "approve", "root-cause", "status", "off"] = args.command
+    command: Literal["mode", "approve", "yes", "root-cause", "status", "off"] = (
+        args.command
+    )
     match command:
         case "status":
             print(gates.status_text(state))
             return 0
         case "off":
-            print(
-                "Gate off." if gates.remove(args.project) else "Gate was already off."
-            )
+            removed = gates.remove(args.project)
+            print(_off_text(removed))
+            return 0
+        case "yes":
+            print(_lease_text(args))
             return 0
         case "mode":
             new_state = _mode_state(args)
@@ -55,6 +60,17 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def _off_text(removed: bool) -> str:
+    """What `off` did, and the mode config.toml still governs the folder with."""
+    mode = gates.governed_mode()
+    if mode is not None:
+        return (
+            "No state file left; config.toml governs every folder, so this one"
+            f" runs in {mode} mode."
+        )
+    return "Gate off." if removed else "Gate was already off."
+
+
 def _arguments(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog=gates.CLI, description=__doc__.splitlines()[0]
@@ -69,6 +85,10 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
         "approve", help="open a gate, or every gate of the mode"
     )
     approve.add_argument("gate", nargs="?", choices=gates.GATES)
+    yes = commands.add_parser("yes", help="release one shared class for one call")
+    yes.add_argument(
+        "cls", choices=gates.SHARED_CLASSES, help=", ".join(gates.SHARED_CLASSES)
+    )
     cause = commands.add_parser("root-cause", help="record the root cause")
     cause.add_argument("text", nargs="+")
     commands.add_parser("status", help="show the mode and the gates")
@@ -119,6 +139,16 @@ def _recorded_state(args: argparse.Namespace, state: gates.State | None) -> gate
         mode=state.mode,
         approved=approved,
         root_cause=" ".join(args.text),
+    )
+
+
+def _lease_text(args: argparse.Namespace) -> str:
+    """Write the user's yes for one class and say what it releases."""
+    project = gates.project_key(args.project)
+    gates.grant_lease(project, args.cls)
+    return (
+        f"One {args.cls} call is released within {gates.LEASE_SECONDS:.0f} seconds, "
+        "then the gate asks again."
     )
 
 

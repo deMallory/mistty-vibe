@@ -133,16 +133,6 @@ exists, Vibe falls back to the flag or the default, and keeps that from then on.
 A session saved before agents and approval policies were split restores its
 mode as its approval policy.
 
-### Talking to a Busy Agent
-
-`/talk` asks the running turn to hold at its next tool boundary: the running
-tool finishes, then the turn pauses instead of taking its next step, and the
-loading line reads `Held for a talk`. Prompts submitted while the hold is open
-are talk messages the agent answers with no tools; `/talk resume` continues
-the turn where it stopped, with the talk in its context. `Esc`/`Ctrl+C` still
-interrupts a held turn. A hold never cancels a running tool, and one the user
-never resumes is released after its five-minute budget and the turn continues.
-
 ## Configuration (config.toml)
 
 The configuration file uses TOML format. When it does not exist, Vibe uses its
@@ -184,6 +174,7 @@ vim_keybindings = false  # Vim Normal and Insert modes in the prompt input
 autocopy_to_clipboard = true  # Enable automatic copying of selected text to clipboard
 enable_mouse_capture = true  # Capture the mouse for scrolling, clicks and selection; false keeps the terminal's native selection
 enable_sticky_prompt = true  # Pin the prompt of the section at the top of the transcript while scrolling
+enable_user_hints = true  # Show occasional tips about Vibe CLI shortcuts and commands while waiting on a long turn or after a reply
 collapse_turn_details = false  # Collapse each settled turn's steps into a "Worked for" group above its final answer
 enable_file_autocomplete = true  # Offer @ file completion; off skips the file index entirely
 file_watcher_for_autocomplete = true  # Refresh @ suggestions and pick up skill changes after workspace changes
@@ -209,7 +200,7 @@ enable_model_catalog = true        # List the models of Mistral's model catalog 
 enable_builtin_models = true       # Offer Mistral Large 4 and Mistral Medium 3.5 when the model catalog lists none; false (e.g. a self-hosted deployment that does not serve them) leaves only your [[models]] entries, and a config left with no model fails with "No models are configured"
 enable_pr_monitoring = true        # Track the session's PRs/MRs (gh/glab): detect created ones, find existing ones for the branch, keep their status fresh
 uncommitted_turn_flag_enabled = true # Flag a turn that edits files and ends without a commit on the session row (session/list, session/read); one sanitized git probe per turn end, never outside a repository; false keeps the field absent
-system_prompt_id = "cli"          # System prompt: "cli", "lean", or custom .md filename
+system_prompt_id = "cli"          # System prompt: "cli" or custom .md filename
 enable_telemetry = true
 enable_update_checks = true       # Daily update check (uv or PyPI); prompts on next launch when a newer release exists
 enable_notifications = true
@@ -222,11 +213,14 @@ api_timeout = 720.0               # API request timeout in seconds
 api_retry_max_elapsed_time = 300.0  # Retry budget for retryable API failures in seconds
 api_stream_idle_timeout = 300.0   # Silence after the model starts answering that counts as a stall, in seconds; 0 allows api_timeout
 # auto_compact_threshold = 200000 # optional fallback for models without their own threshold, from any layer including the admin config (the model catalog can set one per model, which wins; override it with a [[models]] entry holding just that model's name and auto_compact_threshold; an admin applies one value to every model with one such entry per model, which the managed config requires to also name the provider, so the entry defines the model and keeps it listed after the catalog drops it); unset: derived from each model's context window
+idle_compaction = true           # Compact a main session idle for 60 s after a turn once its context passes idle_compaction_fraction of its compaction threshold, so the next turn starts small; each one is a model call; false compacts only in turns
+idle_compaction_fraction = 0.85  # Share of the compaction threshold an idle session must reach; above 0, at most 1
 compaction_reasoning_limit_tokens = 32000  # Reasoning after which a compaction summary is stopped and asked for once more, briefly, without tools and with reasoning off or lowest; 0 disables
 output_limit_retries = 6          # Answers cut off at the output limit that a turn retries with feedback; 0 ends the turn on the first
 agent_max_output_tokens = 0       # Output cap sent as max_tokens on every agent and subagent request, on any provider, held to the model's max output and to the window's room above the compaction threshold; 0 sends one only where the provider requires one (the model's max_output_tokens)
 compaction_max_output_tokens = 0  # Output cap sent as max_tokens on every compaction request, on any provider, held the same way; 0 sends one only where the provider requires one
 # max_goal_token_budget = 2000000 # Optional, > 0: highest token budget a /goal may set, and the budget of a goal set without one; unset allows any budget and a goal without one
+# approval_timeout_seconds = 300  # Optional, >= 0: seconds an unanswered tool approval prompt waits before auto-denying (env VIBE_APPROVAL_TIMEOUT_SECONDS); unset uses the mode default (300s in smart-approve, disabled in ask/accept-edits); 0 disables in every mode; any positive value applies in every mode; after 3 consecutive timeouts, subsequent prompts auto-deny immediately until you respond or send a message
 
 # Git commit behavior
 include_commit_signature = true   # Add "Co-Authored-By" to commits
@@ -251,6 +245,20 @@ Mistral provider, except public regional API hosts that do not serve telemetry.
 To use another collector, set `otel_endpoint` to its base URL; Vibe appends
 `/v1/traces`. Configure custom-collector authentication through the standard
 `OTEL_EXPORTER_OTLP_*` environment variables.
+
+Only Sessions on the target runtime (`experimental_target_runtime`, an
+experimental runtime for new Sessions, off by default) export spans; Sessions on
+the local runtime export none. Each Turn is one trace: an
+`invoke_agent mistral-vibe` span over its `chat <model>` and
+`execute_tool <tool>` spans, with the prompts, answers, tool arguments and
+results, as `service.name = mistral-vibe`. A subagent's Turns join the trace
+of the root Turn whose spawn started them. A Session reads its destination
+(endpoint, credential, redaction) when it opens. Turning either setting off
+stops the export from the next Turn; turning it on applies when the Session is
+reopened. One app server process sends spans to one destination, the first one
+a Session opened with: a Session whose config names another `otel_endpoint` or
+`otel_redaction`, or, without `otel_endpoint`, another Mistral server or API
+key, is not exported, with a warning in the log, until Vibe restarts.
 
 `otel_redaction` controls client-side span attribute redaction: `default`
 redacts sensitive values, `strict` redacts sensitive attributes entirely, and
@@ -333,7 +341,7 @@ temperature = 1.0                 # sampling temperature; omit for 1.0
 input_price = 1.5
 output_price = 7.5
 cached_input_price = 0.15         # per million cached input tokens; omit to bill at input_price
-thinking = "high"                 # "off", "low", "medium", "high", "xhigh", "max", or a level `thinking_levels` lists; sent to the provider as written. Any other word still loads and is sent, with a config warning; pick another level to fix it
+thinking = "high"                 # "off", "low", "medium", "high", "xhigh", "max", or a level `thinking_levels` lists; sent to the provider as written. Any other word still loads and is sent, with a config warning; pick another level to fix it. Omitted with a `thinking_levels` other than the default five (off, low, medium, high, max): "high" when it lists it, else its last entry as written. Otherwise: off where the model can stop, else its lowest level
 # thinking_levels = ["off", "high"] # levels /thinking offers, lowest first (plus `thinking` when outside them); any word the provider takes, e.g. ["low", "turbo"], sent as written (on a Mistral provider, the Mistral SDK leaves out a level its own list lacks, such as "turbo", and the config warns). Wins over the provider's catalogue and the known-model table, which still say whether the model takes an effort or a token budget (a budget model has budgets for the standard levels only; another word sends no thinking, with a warning). Omit to offer the model's known levels (else the default five) plus `thinking`, [] for off only. Including "off" claims the model accepts a no-reasoning request (mistral provider)
 # auto_compact_threshold = 200000 # optional; unset: derived from the context window; a value outside the range the window allows is moved into it, with a warning
 supports_images = true            # vision-capable; allows @-mentioned images
@@ -533,13 +541,9 @@ disabled_agents = ["auto-approve"]
 # Intended for admin-managed (enterprise) config.
 enable_auto_approve = false
 
-# Opt-in builtin agents (only affects agents with install_required=True, e.g. lean)
-installed_agents = ["lean"]
-
 # Agent to use when --agent is not passed (default: "default", Vibe's own
-# instructions and tools). Valid values: "default", "lean" (only when listed in
-# installed_agents), or any custom agent name from ~/.vibe/agents/ or
-# .vibe/agents/. Subagents (e.g. "explore") are rejected. A policy name here
+# instructions and tools). Valid values: "default" or any custom agent name from
+# ~/.vibe/agents/ or .vibe/agents/. Subagents (e.g. "explore") are rejected. A policy name here
 # ("ask", "auto-approve", ...) still works and sets default_approval_policy.
 default_agent = "default"
 
@@ -561,7 +565,7 @@ vibe mcp add mistralai \
   --api-key-env MISTRAL_API_KEY
 
 vibe mcp add linear \
-  --url https://mcp.linear.app/mcp
+  --url 
 
 vibe mcp remove mistralai
 ```
@@ -590,7 +594,7 @@ Shell `add` and `remove NAME` update user config without a chat session;
 Hosted OAuth MCP servers can also be added from inside Vibe:
 
 ```text
-/mcp add https://mcp.linear.app/mcp
+/mcp add 
 /mcp add https://mcp.example.com/mcp --name docs --scope read --transport http --no-login
 ```
 
@@ -621,7 +625,7 @@ api_key_format = "Bearer {token}"
 [[mcp_servers]]
 name = "linear"
 transport = "streamable-http"
-url = "https://mcp.linear.app/mcp"
+url = ""
 
 [mcp_servers.auth]
 type = "oauth"
@@ -636,11 +640,14 @@ HTTP MCP servers can use either static auth or OAuth:
 - Static auth: legacy `api_key_env` / `headers` keys still work and are
   promoted to `auth.type = "static"` internally.
 - OAuth auth: use `auth.type = "oauth"` with `scopes`. Vibe stores tokens
-  in the OS keyring under `mcp-oauth:<alias>:tokens`, dynamic client info
-  under `mcp-oauth:<alias>:client_info`, and config drift fingerprints under
-  `mcp-oauth:<alias>:fingerprint`.
-- Headless environments without an OS keyring cannot store OAuth tokens; use
-  static auth via `api_key_env` instead.
+  under `mcp-oauth:<alias>:tokens`, dynamic client info under
+  `mcp-oauth:<alias>:client_info`, and config drift fingerprints under
+  `mcp-oauth:<alias>:fingerprint` in the OS keyring when a usable backend is
+  available.
+- On headless environments without a usable OS keyring (including disabled or
+  null backends), Vibe automatically falls back to a `0600` JSON file under
+  `$VIBE_HOME/mcp_oauth_tokens.json` (in a `0700` `$VIBE_HOME`). Override with
+  `VIBE_TOKEN_STORE=keyring|file|memory`, or use static auth via `api_key_env`.
 - For SSH/remote browser callbacks, forward the loopback port:
   `ssh -L 47823:127.0.0.1:47823 <host>`.
 
@@ -684,7 +691,15 @@ generate_titles = true            # Background LLM session titles; false uses th
 
 Browser sign-in lets users authenticate through the browser during onboarding.
 Mistral providers use default browser sign-in URLs (`console.mistral.ai` /
-`api.mistral.ai`). Custom or renamed providers must configure both URLs:
+`api.mistral.ai`). When `console_base_url` points to a self-hosted console and
+the `mistral` provider sets no `browser_auth_*` URLs, sign-in uses that console
+(`CONSOLE` and `CONSOLE/api`). These URLs are never written to `config.toml`,
+so they follow `console_base_url`. A console on `mistral.ai`, such as a Private
+Cloud console (`console.<tenant>.mistral.ai`), still signs in on
+`console.mistral.ai`. Sign-in goes to the first of: `VIBE_CUSTOM_CONSOLE_URL`,
+a `browser_auth_base_url` other than `https://console.mistral.ai`, a
+self-hosted `console_base_url`, `console.mistral.ai`. Custom or renamed
+providers must configure both URLs:
 
 ```toml
 [[providers]]
@@ -769,11 +784,13 @@ Mistral API key. On the auth-method screen pick **Launch browser**, then
 **Other** on the sign-in-target screen, and enter a login domain to complete
 browser sign-in. This sets `browser_auth_base_url` (the entered domain) and
 derives `browser_auth_api_base_url` (`DOMAIN/api`). The overridden `mistral`
-provider is persisted to user config so subsequent runs reuse it.
+provider is persisted to user config so subsequent runs reuse it, unless the
+domain is the one `console_base_url` already gives.
 
-The wizard reads any custom `browser_auth_base_url` already in `config.toml`:
-choosing **Other** pre-fills that configured domain so it can be confirmed or
-edited. Choosing **Mistral AI** while a custom domain is configured warns first
+When a custom sign-in domain is configured, through `browser_auth_base_url` or
+a self-hosted `console_base_url`, the wizard preselects **Other** and pre-fills that domain
+so it can be confirmed or edited. Choosing **Mistral AI** while a custom domain
+is configured warns first
 and requires pressing **Enter** again to confirm the reset to the default
 domain, which is then persisted.
 
@@ -878,7 +895,7 @@ pattern starts with `re:` (`"re:(read_file|write_file)"`).
 **Agent matching on `post_agent`.** `post_agent` fires after the main agent's
 turns and after every subagent's turns. Its `match` selects the agent that
 finished its turn, by agent configuration name: the main session's current
-agent (`default`, `lean`, a custom agent file name; never an approval policy), a subagent's
+agent (`default` or a custom agent file name; never an approval policy), a subagent's
 `config_name` (e.g. `reviewer`, or `<plugin-name>:<name>` for a plugin agent), or,
 for a subagent spawned without one, its parent's agent. The reserved alias `main`
 matches the main session (root or fork) whatever its agent, and never a
@@ -1142,6 +1159,10 @@ Every session runs one agent and one approval policy, chosen independently:
 - **accept-edits**: Default policy; auto-approves file edits but asks for other tools
 - **smart-approve**: A classifier auto-runs the calls it judges safe and asks for
   the risky ones (shown once your account has it, or when chosen explicitly)
+  On its prompt, "Allow for remainder of this session" remembers the class of
+  call it names, e.g. reading files under a folder or commands starting with
+  `grep`. Risky calls, such as writes to protected files and force pushes,
+  still ask every time.
 - **auto-approve**: Auto-approves all tool calls
 
 A file in `~/.vibe/agents/` (or an org-managed agents directory) named after a
@@ -1151,9 +1172,10 @@ policy (`accept-edits.toml`, ...) overrides that policy. A project's
 ### Agents
 
 - **default**: Vibe's own instructions, model and tools
-- **lean**: Specialized Lean 4 proof assistant. Not available by default — must be
-  installed with `/leanstall` (removed with `/unleanstall`). Use `--agent lean
-  --auto-approve` or `--agent lean --yolo` to run Lean without tool prompts.
+
+The built-in `lean` agent was removed. A config whose `default_agent` is still
+`lean` starts on `default` with a warning, unless a custom agent is named `lean`;
+`installed_agents` is ignored.
 
 An agent never picks or implies an approval policy: a session runs the policy
 you choose, else `default_approval_policy`. An agent file may set only what the
@@ -1166,7 +1188,11 @@ and `system_prompt_behavior`, and per tool the shell timeouts
 `never`. Any other setting (`safety`, `approval_policy`,
 `bypass_tool_permissions`, `permission = "always"`, `allowlist`, `denylist`,
 `sensitive_patterns`, `enabled_agents`, `enable_auto_approve`, ...) is ignored
-and reported as a config issue naming the agent and the key. A policy never
+and reported as a config issue naming the agent and the key. Two values ask
+for nothing and are not reported: `safety = "neutral"` (the safety every
+custom agent runs at) and a `name` equal to the file name. A legacy
+`[overrides]` table still applies: its `model` becomes `active_model` and its
+`thinking` becomes that model's `models.<alias>.thinking`. A policy never
 loosens a tool the agent sets to `ask` or `never`. Subagents
 (`agent_type = "subagent"`) keep their per-tool rules, which only narrow the
 session's.
@@ -1276,6 +1302,31 @@ stays its identity.
 An unknown top-level `plugin.json` field, or an unknown key in the extension, is
 ignored with a warning and the rest loads. An invalid value for a known
 extension key drops the whole extension.
+
+A MISTTy plugin can declare `"configTables": ["advisor", "memory.enabled"]` in
+the `ai.mistral.vibe` extension: dotted `config.toml` key paths, from the
+config root, that the plugin owns. A top-level table, a top-level scalar, and
+a sub-key of a Vibe table are all valid entries. The unknown-key check
+("Settings in your config.toml that Vibe ignores") does not report a path a
+plugin owns, and the app server writes the merged values of those paths to
+`~/.vibe/mistty-hub/<plugin-name>/config-tables.json` for the plugin's
+stdlib-only hooks and MCP servers to read.
+
+Every MISTTy builtin that reads a config table declares it, restoring the
+MISTTy 2.x setting it came from: `mistty-gates` owns
+`native_governance_enabled` and `governance_default_mode`, `mistty-sessions`
+owns `session_logging.search_homes`, `mistty-memory` owns `memory`,
+`mistty-ledger` owns `ledger_model`, `mistty-advisor` owns `advisor`, and
+`mistty-sandbox` owns `sandbox`. Each one falls back to its own private file
+under `~/.vibe/mistty-hub/` when config.toml sets no table, so a config
+without the table behaves as before.
+
+`advisor`, `ledger_model` and the enforcer's config.json can point at a hosted
+model such as `mistral-small-latest` on `https://api.mistral.ai`:
+`api_key_env_var` names the variable holding the bearer key, and when it is
+unset the hook reads the key Vibe stored under that name in the OS keyring.
+The advisor and the enforcer also need `logprobs = false`, since a hosted
+model refuses logprobs.
 
 Reserved namespaces (rejected): `file_system`, `self`, `process`, `skill`,
 `subagent`, `vibe`.
@@ -1423,6 +1474,11 @@ of matching user-invocable skills, with the same scope prefix.
 ## Environment Variables
 
 - `VIBE_HOME` - Override the Vibe home directory (default: `~/.vibe`)
+- `VIBE_TOKEN_STORE` - Select where OIDC and MCP OAuth tokens are stored:
+  `keyring` (OS keyring only), `file` (`0600` JSON files under `$VIBE_HOME`),
+  or `memory` (process-local, discarded on exit). When unset (default), Vibe
+  uses the OS keyring when a usable backend is available and falls back to the
+  `file` store on headless hosts.
 - `MISTRAL_API_KEY` - API key for Mistral provider
 - `VIBE_ACTIVE_MODEL` - Override active model
 - `VIBE_*` - Any config field can be overridden with the `VIBE_` prefix

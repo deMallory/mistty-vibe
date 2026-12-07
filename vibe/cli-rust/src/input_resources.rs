@@ -1,4 +1,4 @@
-//! The `input/resources/read` lists behind the typed `@` prefixes.
+//! The `input/resources/read` lists behind the typed `@` prefixes (MTY-1220).
 //!
 //! The app server owns the provider data and serves it in one read at session
 //! start; this client scores and renders it locally. Accepting an entry inserts
@@ -59,7 +59,7 @@ pub struct InputResources {
     pub skills: Vec<InputResourceItem>,
     #[serde(default)]
     pub tools: Vec<InputResourceItem>,
-    /// Slash commands' fixed argument value sets; absent on an
+    /// Slash commands' fixed argument value sets (MTY-1245); absent on an
     /// older app server, so defaulted.
     #[serde(default)]
     pub commands: Vec<InputCommandSpec>,
@@ -118,14 +118,9 @@ impl AtKind {
     /// `None` for a bare `@` or a file path.
     pub fn from_token(token: &str) -> Option<AtKind> {
         let rest = token.strip_prefix('@')?;
-        [
-            AtKind::Session,
-            AtKind::Agent,
-            AtKind::Skill,
-            AtKind::Tool,
-        ]
-        .into_iter()
-        .find(|kind| rest.starts_with(kind.prefix()))
+        [AtKind::Session, AtKind::Agent, AtKind::Skill, AtKind::Tool]
+            .into_iter()
+            .find(|kind| rest.starts_with(kind.prefix()))
     }
 }
 

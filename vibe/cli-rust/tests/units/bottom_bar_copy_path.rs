@@ -172,7 +172,10 @@ fn a_cwd_shown_in_full_has_no_icon() {
 
     let row = bottom_bar_row(&mut app, 120);
 
-    assert!(row.starts_with(&format!("MISTTy · ← sessions · {CWD} ")), "{row:?}");
+    assert!(
+        row.starts_with(&format!("MISTTy · ← sessions · {CWD} ")),
+        "{row:?}"
+    );
     assert!(!row.contains('⧉'));
     assert!(app.view.bottom_bar_links.is_empty());
 }

@@ -19,6 +19,7 @@ from vibe.app_server._session_backend_port import (
     SessionBackendError,
     SessionBackendResult,
 )
+from vibe.app_server._session_hosts import NO_SESSION_HOSTS
 from vibe.app_server.models import PublicTurn, PublicTurnStatus, TextContentBlock
 from vibe.app_server.protocol import (
     TurnTalkMessageParams,
@@ -62,7 +63,9 @@ def _app_server(process_services: Any) -> AppServer:
             worktrees=process_services.worktrees,
             experiments=process_services.experiments,
             model_catalog=process_services.model_catalog,
+            session_configs=process_services.session_configs,
         ),
+        session_hosts=NO_SESSION_HOSTS,
     )
 
 

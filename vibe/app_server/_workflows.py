@@ -1,4 +1,4 @@
-"""The workflow run feed for TUI clients.
+"""The workflow run feed for TUI clients (MTY-1232).
 
 Projects the mistty-workflows plugin's on-disk store
 (``<home>/mistty-hub/mistty-workflows/runs/<run_id>/``, the store_root order
@@ -391,7 +391,7 @@ def feed_service() -> WorkflowsFeedService:
 
 
 class WorkflowTodoMirror:
-    """Mirrors a live run's phases into the session's todo list.
+    """Mirrors a live run's phases into the session's todo list (MTY-1241).
 
     The app server records session -> run when it observes a ``workflows_start``
     tool result; the feed's own poller interest keeps the phases coming while

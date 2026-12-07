@@ -1,0 +1,23 @@
+# A steer is a `send_to_session` call with `delivery: queue`: the word that
+# joins the target at its next tool boundary. The tool schema has three fields
+# and forbids others, so the steer is read from `delivery`.
+# pre_tool refuses it without a live grant and records the attempt.
+# post_tool counts the steps of the turn the call belongs to, and records the
+# join the app server accepted. Both run on the main agent only: a subagent's
+# steer is not the governor's, and a refusal there would replace its report.
+
+[[hooks]]
+name = "steer-grant"
+type = "pre_tool"
+match = "main"
+timeout = 10
+description = "Refuses a steer with no live grant or with the caps spent"
+command = "python3 \"${PLUGIN_ROOT}/hooks/steer.py\""
+
+[[hooks]]
+name = "steer-record"
+type = "post_tool"
+match = "main"
+timeout = 10
+description = "Counts the turn's steps and records the steer the app server accepted"
+command = "python3 \"${PLUGIN_ROOT}/hooks/steer.py\""

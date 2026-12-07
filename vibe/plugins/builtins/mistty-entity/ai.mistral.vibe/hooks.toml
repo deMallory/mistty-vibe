@@ -1,0 +1,11 @@
+# One script, one point of the turn; it reads hook_event_name from stdin.
+# post_agent reads the finished turn once, asks the configured endpoint for the
+# fact array and records what came back. The binding runs on the main agent
+# only and never blocks a turn.
+
+[[hooks]]
+name = "entity-scribe"
+type = "post_agent"
+match = "main"
+timeout = 30
+command = "python3 \"${PLUGIN_ROOT}/hooks/entity_turn.py\""

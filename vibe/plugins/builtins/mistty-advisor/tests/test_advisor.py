@@ -26,6 +26,7 @@ SESSION = "s1"
 FAST_HOOK_S = 5.0
 SLOW_SERVER_HOOK_S = 2.0
 NO_LOGPROB = -3.0
+HOSTED_MAX_TOKENS = 3
 
 
 def fake_response(yes: float = -1.0, no: float = -3.0) -> dict:
@@ -47,16 +48,21 @@ def fake_response(yes: float = -1.0, no: float = -3.0) -> dict:
     }
 
 
-def make_server(delay: float = 0.0) -> tuple[ThreadingHTTPServer, list[dict]]:
+def make_server(
+    delay: float = 0.0, reply: dict | None = None
+) -> tuple[ThreadingHTTPServer, list[dict]]:
+    """Each body gains ``_authorization``, the request's Authorization header."""
     bodies: list[dict] = []
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
             length = int(self.headers.get("Content-Length") or 0)
-            bodies.append(json.loads(self.rfile.read(length) or b"{}"))
+            body = json.loads(self.rfile.read(length) or b"{}")
+            body["_authorization"] = self.headers.get("Authorization")
+            bodies.append(body)
             if delay:
                 time.sleep(delay)
-            payload = json.dumps(fake_response()).encode()
+            payload = json.dumps(reply or fake_response()).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(payload)))
@@ -84,6 +90,7 @@ def hook_env(home: Path, url: str | None) -> dict[str, str]:
         "HOME": str(home),
         "VIBE_HOME": str(home),
         "PLUGIN_ROOT": str(PLUGIN),
+        "VIBE_TEST_DISABLE_KEYRING": "1",
     }
     if url:
         env["MISTTY_ADVISOR_URL"] = url
@@ -308,3 +315,49 @@ def test_other_events_are_ignored(tmp_path: Path) -> None:
     assert result.returncode == 0
     assert result.stdout == ""
     assert not scores_file(tmp_path).exists()
+
+
+def test_a_hosted_scorer_is_read_from_its_text_with_its_key(tmp_path: Path) -> None:
+    server, bodies = make_server(reply={"choices": [{"message": {"content": "No."}}]})
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}/v1/chat/completions"
+        config_dir = tmp_path / "mistty-hub" / "mistty-advisor"
+        config_dir.mkdir(parents=True)
+        (config_dir / "config-tables.json").write_text(
+            json.dumps({
+                "advisor": {
+                    "url": url,
+                    "model": "hosted-model",
+                    "api_key_env_var": "ADVISOR_TEST_KEY",
+                    "logprobs": False,
+                }
+            }),
+            encoding="utf-8",
+        )
+        env = {**hook_env(tmp_path, None), "ADVISOR_TEST_KEY": "test-key"}
+        result = run_hook(post_tool_event(), env)
+        assert result.returncode == 0
+        lines = wait_for_lines(scores_file(tmp_path))
+        assert lines[0]["kind"] == "advisor-score"
+        assert lines[0]["answer"] == "no"
+        assert lines[0]["yes_logprob"] is None
+        assert bodies[0]["_authorization"] == "Bearer test-key"
+        assert "logprobs" not in bodies[0]
+        assert bodies[0]["max_tokens"] == HOSTED_MAX_TOKENS
+        assert "ordinary content" in bodies[0]["messages"][0]["content"]
+    finally:
+        server.shutdown()
+
+
+def test_a_local_scorer_gets_no_key(tmp_path: Path) -> None:
+    server, bodies = make_server()
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}/v1/chat/completions"
+        env = {**hook_env(tmp_path, url), "ADVISOR_TEST_KEY": "test-key"}
+        result = run_hook(post_tool_event(), env)
+        assert result.returncode == 0
+        wait_for_lines(scores_file(tmp_path))
+        assert bodies[0]["_authorization"] is None
+        assert bodies[0]["logprobs"] is True
+    finally:
+        server.shutdown()

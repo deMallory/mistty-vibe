@@ -1,5 +1,5 @@
 //! The workflow dock window: the run list, or the selected run's overlay in
-//! its place. Every key the window answers is labeled on the
+//! its place (MTY-1232). Every key the window answers is labeled on the
 //! frame's bottom border.
 
 use ratatui::layout::Rect;
@@ -108,7 +108,8 @@ fn list(app: &mut App, f: &mut Frame, content: Rect) {
                 ellipsize(notice, usize::from(options.width)),
                 theme::muted_style(),
             );
-            f.buffer_mut().set_line(options.x, options.y + shown as u16, &line, options.width);
+            f.buffer_mut()
+                .set_line(options.x, options.y + shown as u16, &line, options.width);
         }
     }
 }

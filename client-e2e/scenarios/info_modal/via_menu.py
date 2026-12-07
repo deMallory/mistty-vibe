@@ -1,4 +1,4 @@
-"""A bar click opens the statusline menu, `i` opens the info modal; Esc closes it."""
+"""A bar click opens the statusline menu, `i` opens the info modal; Esc closes it (MTY-1252)."""
 
 from __future__ import annotations
 

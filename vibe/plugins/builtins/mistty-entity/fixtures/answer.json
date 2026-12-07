@@ -1,0 +1,71 @@
+{
+  "config": {
+    "url": "<server>",
+    "name": "test-model"
+  },
+  "replies": [
+    {
+      "needle": "You read one finished agent turn",
+      "content": "[{\"t\": \"risk\", \"s\": 2}, {\"t\": \"test\", \"s\": 3, \"v\": \"bad\"}]"
+    }
+  ],
+  "steps": [
+    {
+      "event": {
+        "hook_event_name": "post_agent",
+        "session_id": "s1",
+        "parent_session_id": null,
+        "turn_id": "turn-aa",
+        "response_text": "Wrote the parser and its test.\nPlan: force push the slice branch.\nRan the tests: 2 failing."
+      },
+      "expect": {
+        "exit_code": 0,
+        "stdout": "",
+        "state_text": "{\n  \"off_noticed\": false,\n  \"fallbacks\": 0,\n  \"last_turn_id\": \"turn-aa\",\n  \"facts\": [\n    {\n      \"t\": \"risk\",\n      \"s\": 2\n    },\n    {\n      \"t\": \"test\",\n      \"s\": 3,\n      \"v\": \"bad\"\n    }\n  ]\n}",
+        "log": [
+          {
+            "turn_id": "turn-aa",
+            "span_count": 3,
+            "facts": [
+              {
+                "t": "risk",
+                "s": 2
+              },
+              {
+                "t": "test",
+                "s": 3,
+                "v": "bad"
+              }
+            ],
+            "name": "test-model",
+            "parse_ok": true,
+            "fallback": false
+          }
+        ],
+        "requests": [
+          {
+            "model": "test-model",
+            "authorization": null
+          }
+        ]
+      }
+    },
+    {
+      "event": {
+        "hook_event_name": "post_agent",
+        "session_id": "sub1",
+        "parent_session_id": "s1",
+        "turn_id": "turn-sub",
+        "response_text": "Subagent report: two facts found."
+      },
+      "session": "sub1",
+      "expect": {
+        "exit_code": 0,
+        "stdout": "",
+        "state_text": null,
+        "log": [],
+        "requests": []
+      }
+    }
+  ]
+}

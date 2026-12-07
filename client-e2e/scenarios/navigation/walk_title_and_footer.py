@@ -15,6 +15,8 @@ timeline: Timeline = [
     _CTRL_X,
     take_snapshot("model"),
     _RIGHT,
+    # The bar stacks the session row above the context row: Down reaches the directory, then the gauge.
+    _DOWN,
     _DOWN,
     take_snapshot("footer"),
     "\r",

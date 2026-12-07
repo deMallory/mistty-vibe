@@ -1,6 +1,6 @@
-"""Asks a watched session one status question when its turn ends uncommitted.
+"""Asks a watched session one status question when its turn ends uncommitted (MTY-913).
 
-The flag tells a peer the tree is dirty; this turns it into one
+The MTY-1249 flag tells a peer the tree is dirty; this turns it into one
 queued question turn, so the watcher gets a report instead of polling. The
 server's ports decide whether the session may be asked at all (only from
 idle, with an empty queue); this class decides whether it should be asked

@@ -1,4 +1,4 @@
-"""The `[output_retention]` table."""
+"""The `[output_retention]` table (MTY-1251)."""
 
 from __future__ import annotations
 

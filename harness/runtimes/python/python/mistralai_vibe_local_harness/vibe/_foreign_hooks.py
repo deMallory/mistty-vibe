@@ -93,6 +93,7 @@ from mistralai_vibe_local_harness.vibe._processes._windows import WindowsTermina
 from mistralai_vibe_local_harness.vibe._projection import (
     HOOK_CONTEXT_META_KEY,
     HOOK_ORIGINAL_TEXT_META_KEY,
+    OMIT_FROM_CUT_META_KEY,
 )
 from mistralai_vibe_local_harness.vibe._runtime_config import LocalRuntimeAdapterConfig
 from mistralai_vibe_local_harness.vibe._sandbox_helper import kill
@@ -823,9 +824,18 @@ def _accept() -> RustPostAgentTurnHookResult:
     )
 
 
+def _retry_feedback(text: str) -> list[RustContentBlock]:
+    # Core hands it to the model as a user message; the tag keeps smart approve
+    # from reading the hook's text as the user's request.
+    block: RustContentBlock = RustTextContentBlock(text=text).model_copy(
+        update={"meta": {"vibe.injected": True}}
+    )
+    return [block]
+
+
 def _retry(feedback: str) -> RustPostAgentTurnHookResult:
     return RustPostAgentTurnHookResult(
-        output=RustCompletionHookRetry(feedback=_text_reason(feedback))
+        output=RustCompletionHookRetry(feedback=_retry_feedback(feedback))
     )
 
 
@@ -1014,7 +1024,7 @@ def _hook_text_block(text: str) -> RustTextContentBlock:
     return RustTextContentBlock.model_validate({
         "type": "text",
         "text": text,
-        "_meta": {HOOK_CONTEXT_META_KEY: True},
+        "_meta": {HOOK_CONTEXT_META_KEY: True, OMIT_FROM_CUT_META_KEY: True},
     })
 
 
@@ -1354,7 +1364,7 @@ def _interpret_post_llm(
                 return (
                     RustPostLlmCallHookResult(
                         output=RustCompletionHookRetry(
-                            feedback=_text_reason(
+                            feedback=_retry_feedback(
                                 str(reason) if reason else _POST_LLM_DENY_REASON
                             )
                         )

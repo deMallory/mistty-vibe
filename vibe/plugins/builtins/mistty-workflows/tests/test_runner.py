@@ -3,9 +3,9 @@
 The fake child port rows drive full runs in-process; the subprocess rows run
 a stub mistty3 (a Python script started through sys.executable) so the
 constructed command line, the export.json read and the SIGTERM interrupt are
-exercised without a real mistty3 (the worker sandbox blocks the mistty3 home; the
+exercised without a real mistty3 (the worker sandbox blocks ~/.mistty3; the
 live check belongs to search_orchestrator). The proof log the issue asks for
-is written by the last row into tmp/demo-1205-check.log.
+is written by the last row into tmp/mty-1205-check.log.
 
 Run from the repo root: uv run --no-sync pytest vibe/plugins/builtins/mistty-workflows
 """
@@ -466,7 +466,7 @@ class ServerGuard(unittest.TestCase):
 
 
 class ProofLog(unittest.TestCase):
-    """The in-repo proof the issue asks for, logged to tmp/demo-1205-check.log."""
+    """The in-repo proof the issue asks for, logged to tmp/mty-1205-check.log."""
 
     def test_proof_lines_are_recorded(self) -> None:
         tmp = tempfile.TemporaryDirectory()
@@ -482,10 +482,10 @@ class ProofLog(unittest.TestCase):
         port.start(AgentRequest(invocation_id="proof", prompt="job"))
         port.wait("proof")
         argv = json.loads((root / "stub-probe.log").read_text())
-        log = WORKTREE_ROOT / "tmp" / "demo-1205-check.log"
+        log = WORKTREE_ROOT / "tmp" / "mty-1205-check.log"
         log.parent.mkdir(parents=True, exist_ok=True)
         log.write_text(
-            " in-repo proof (the live accept-edits check belongs to"
+            "MTY-1205 in-repo proof (the live accept-edits check belongs to"
             " search_orchestrator)\n"
             f"constructed child command line: {argv}\n"
             "policy: --approval-policy accept-edits passed explicitly, port"

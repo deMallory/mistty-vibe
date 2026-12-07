@@ -4,8 +4,8 @@ use crate::core::error::CoreError;
 use super::{
     CompactionFailureReason, CompactionInputs, CompactionProjection, CompactionProjectionFit,
     CompactionTrigger, PartialSummary, Rebuilt, Reduction, SummaryAcceptance, SummaryCut,
-    SummaryCutCause,
-    SummaryRejection, accept_cut_off_summary, accept_summary, minimum_replacement_fits,
+    SummaryCutCause, SummaryRejection, accept_cut_off_summary, accept_summary,
+    minimum_replacement_fits,
 };
 
 use crate::core::model_context::ModelContext;
@@ -424,7 +424,7 @@ fn inputs_reduced_warning(turn_id: Option<String>, reduction: &Reduction) -> Obs
     }
 }
 
-/// The public reason a summary was rejected.
+/// The public reason a summary was rejected (MTY-1244).
 fn invalid_summary_reason(rejection: SummaryRejection) -> CompactionFailureReason {
     match rejection {
         SummaryRejection::ToolCalls => CompactionFailureReason::ToolCall,

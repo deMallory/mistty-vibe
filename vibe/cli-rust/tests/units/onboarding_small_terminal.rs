@@ -230,7 +230,7 @@ fn a_long_sign_in_error_keeps_the_hint_keys_on_screen() {
     wizard.browser_sign_in.variant = vibe_rs::setup::wizard::SignInVariant::Error;
     wizard.browser_sign_in.message = "Failed to start browser sign-in: error sending request \
          for url (https://console.example.com/vibe/sign-in): client error (Connect): tcp connect \
-         error: connection refused (via proxy http://10.0.0.1:8080)"
+         error: connection refused (via proxy http://192.0.2.x:8080)"
         .into();
     let (width, height) = (80u16, 24u16);
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
@@ -268,11 +268,11 @@ fn a_long_error_on_a_short_terminal_keeps_the_step_cards() {
     wizard.browser_sign_in.variant = vibe_rs::setup::wizard::SignInVariant::Error;
     wizard.browser_sign_in.message = "Failed to start browser sign-in: error sending request \\
          for url (https://console.example.com/vibe/sign-in): client error (Connect): tcp connect \\
-         error: connection refused (via proxy http://10.0.0.1:8080)"
+         error: connection refused (via proxy http://192.0.2.x:8080)"
         .into();
     let roomy = render_wizard(&mut wizard, 80, 20);
     assert!(
-        roomy.contains("10.0.0.1:8080") && roomy.contains("retry"),
+        roomy.contains("192.0.2.x:8080") && roomy.contains("retry"),
         "the shed decoration leaves room for the whole message:\n{roomy}"
     );
     let joined = render_wizard(&mut wizard, 80, 14);

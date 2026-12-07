@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "variant": "yellow",
+  "pixels": [
+    "....................",
+    "....................",
+    "..FFFFFFFFFFFFFFFF..",
+    "..FFFFFFFFFFFFFFFF..",
+    "..FF......FF....FF..",
+    "..FF......FF....FF..",
+    "..FF......FF....FF..",
+    "..FF......FF....FF..",
+    "..FF......FFFFFFFF..",
+    "..FF......FFFFFFFF..",
+    "..FF......FF....FF..",
+    "..FF......FF....FF..",
+    "..FF......FF....FF..",
+    "..FF......FF....FF..",
+    "..FFFFFFFFFFFFFFFF..",
+    "..FFFFFFFFFFFFFFFF..",
+    "..OOOOOOOOOOOOOOOO..",
+    "..OOOOOOOOOOOOOOOO..",
+    "....................",
+    "...................."
+  ]
+}

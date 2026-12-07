@@ -1,4 +1,4 @@
-"""the turn settings carry the reasoning guard and the provider
+"""MTY-1217: the turn settings carry the reasoning guard and the provider
 outage wait, default on with the 2.x limits.
 
 Loads the tracked harness tree by file path: the installed package's __init__
@@ -22,6 +22,11 @@ PKG = REPO / "harness/runtimes/python/python/mistralai_vibe_local_harness"
 
 # Stub the package so protocol.py loads from the tracked tree, not the
 # gitignored root copy, without executing the package __init__ (native ext).
+_saved_package = {
+    name: module
+    for name, module in sys.modules.items()
+    if name.split(".")[0] == "mistralai_vibe_local_harness"
+}
 _pkg = types.ModuleType("mistralai_vibe_local_harness")
 _pkg.__path__ = [str(PKG)]
 sys.modules.setdefault("mistralai_vibe_local_harness", _pkg)
@@ -32,12 +37,17 @@ assert _spec is not None and _spec.loader is not None
 protocol = importlib.util.module_from_spec(_spec)
 sys.modules["mistralai_vibe_local_harness.protocol"] = protocol
 _spec.loader.exec_module(protocol)
+for _name in [
+    n for n in sys.modules if n.split(".")[0] == "mistralai_vibe_local_harness"
+]:
+    del sys.modules[_name]
+sys.modules.update(_saved_package)
 
 RustProviderRetrySettings = protocol.RustProviderRetrySettings
 RustReasoningGuardSettings = protocol.RustReasoningGuardSettings
 RustTurnSettings = protocol.RustTurnSettings
 
-# The 2.x limits the runtime sends by default.
+# The 2.x limits the runtime sends by default (MTY-1217).
 DEFAULT_MAX_WAIT_MS = 3_600_000
 DEFAULT_GUARD = {
     "min_line_chars": 40,

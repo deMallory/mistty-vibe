@@ -1,11 +1,11 @@
 //! The two brand draw sites stay in the palette: the banner wordmark takes the
 //! theme ink and the prompt marker takes the input caret colour on the al
-//! themes, while upstream themes keep the fixed brand orange.
+//! themes, while upstream themes keep the fixed brand orange (MTY-1194).
 
-use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
+use ratatui::Terminal;
 use serde_json::json;
 use vibe_rs::app::App;
 use vibe_rs::ui::banner::Banner;

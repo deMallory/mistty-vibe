@@ -35,6 +35,7 @@ from vibe.app_server._cron import (
     CronArgs,
     CronResult,
     cron_input_schema,
+    cron_operation,
     run_cron,
 )
 from vibe.app_server._enter_worktree import (
@@ -182,6 +183,7 @@ from vibe.core.tools.builtins.todo import (
     write_todos,
 )
 from vibe.core.utils.matching import name_matches
+from vibe.observability.logging import logger
 
 VIBE_TOOL_GROUP = "vibe"
 
@@ -500,7 +502,7 @@ class VibeProvidedTools:
     def mirror_workflow_run(
         self, session_id: str, run_id: str, phases: list[str], phase_states: list[str]
     ) -> None:
-        """Make the session's todo list the live run's phase design.
+        """Make the session's todo list the live run's phase design (MTY-1241).
 
         Only a run that declares phases mirrors: a phaseless run never wipes
         the agent's own list. In place, so the live executor closure and every
@@ -525,7 +527,7 @@ class VibeProvidedTools:
         self._todos.setdefault(session_id, [])[:] = items
 
     def settle_workflow_run(self, session_id: str, run_id: str, status: str) -> None:
-        """Close a settled run's own mirrored items.
+        """Close a settled run's own mirrored items (MTY-1241).
 
         A completed run completes its own items. A run that ended without
         completing cancels its own open items, so no phase reads as still
@@ -563,6 +565,8 @@ class VibeProvidedTools:
         enter_worktree: WorktreeEnterer | None = None,
         list_projects: ProjectLister | None = None,
         move_to_project: ProjectMover | None = None,
+        loop_anchor_of: Callable[[str], str | None] | None = None,
+        cron_finished: Callable[[str, str, ToolOutcome], None] | None = None,
     ) -> ToolRunnerFactory:
         """Build the runner of Vibe's own tools for one Session."""
         root = Path(storage_root).expanduser().resolve()
@@ -571,7 +575,7 @@ class VibeProvidedTools:
             todos = self._todos.setdefault(session_id, [])
             directory = scratchpad_dir(root, session_id)
 
-            async def execute(call: ToolCall) -> ToolOutcome:
+            async def run(call: ToolCall) -> ToolOutcome:
                 try:
                     if call.tool == CRON_TOOL_NAME:
                         if scheduled_loops is None:
@@ -581,6 +585,11 @@ class VibeProvidedTools:
                         result = await run_cron(
                             CronArgs.model_validate(call.arguments),
                             scheduled_loops=await scheduled_loops(session_id),
+                            request_anchor=(
+                                loop_anchor_of(session_id)
+                                if loop_anchor_of is not None
+                                else None
+                            ),
                         )
                     elif call.tool == START_SESSION_TOOL_NAME:
                         if session_spawner is None or session_origin is None:
@@ -677,6 +686,19 @@ class VibeProvidedTools:
                         log_timeout(error, tool=call.tool, session_id=session_id)
                     return _failed(error)
                 return _succeeded(result)
+
+            async def execute(call: ToolCall) -> ToolOutcome:
+                outcome = await run(call)
+                if call.tool == CRON_TOOL_NAME and cron_finished is not None:
+                    try:
+                        cron_finished(
+                            session_id, cron_operation(call.arguments), outcome
+                        )
+                    except Exception:
+                        logger.warning(
+                            "Failed to send schedule telemetry", exc_info=True
+                        )
+                return outcome
 
             return execute
 

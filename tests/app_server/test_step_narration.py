@@ -1,4 +1,4 @@
-"""Step narration derivation : plan, step rows, recap."""
+"""Step narration derivation (MTY-1250 slice 1): plan, step rows, recap."""
 
 from __future__ import annotations
 

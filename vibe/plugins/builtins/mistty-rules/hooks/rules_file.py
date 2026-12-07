@@ -2,7 +2,7 @@
 
 Reads and writes both inject: the query is the file's name relative to the
 project root plus its first lines, never the absolute path, and it feeds
-the same BM25 retrieval as the prompt. One block per path per
+the same BM25 retrieval as the prompt (MTY-1215). One block per path per
 session, tracked in the session's state file, so a file the turn revisits
 does not repeat its rules.
 
@@ -21,7 +21,12 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 
-from injection import RuleInjectionState, file_rule_path, session_state_path
+from injection import (
+    RuleInjectionState,
+    file_rule_path,
+    record_corpus,
+    session_state_path,
+)
 from retrieval import file_rule_context
 from store_root import store_root
 from vibe_hook import leaf_tool_name, read_event, respond
@@ -31,13 +36,15 @@ def main() -> None:
     event = read_event()
     if event.get("hook_event_name") != "post_tool":
         return
+    session = event.get("session_id")
+    if isinstance(session, str) and session:
+        record_corpus(store_root("rules"), session)
     tool = leaf_tool_name(event)
     path = file_rule_path(tool, event.get("tool_input")) if tool else None
     if path is None:
         return
     cwd = event.get("cwd")
     root = cwd if isinstance(cwd, str) and cwd else None
-    session = event.get("session_id")
     if not (isinstance(session, str) and session):
         return
     state = RuleInjectionState(session_state_path(store_root("rules"), session))

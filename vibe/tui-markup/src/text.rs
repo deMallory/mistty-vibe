@@ -1,4 +1,4 @@
-//! Text-leaf rendering: truncate, wrap, and clip in cell units.
+//! Text-leaf rendering: truncate, wrap, and clip in cell units (MTY-715 slice 3).
 //!
 //! Grapheme clusters never split, and a double-width glyph straddling a
 //! boundary moves whole. Truncate clips to the rectangle and writes the

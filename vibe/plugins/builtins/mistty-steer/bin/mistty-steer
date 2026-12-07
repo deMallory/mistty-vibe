@@ -1,0 +1,146 @@
+"""Grant, revoke and read the steers of this Vibe home. Stdlib only.
+
+    python3 bin/mistty-steer grant <session-id>
+    python3 bin/mistty-steer revoke <session-id>
+    python3 bin/mistty-steer status [--json]
+    python3 bin/mistty-steer tail [-n 20] [--json]
+
+A grant lasts eight hours and keys on the session id, so a successor session
+holds nothing. `status` lists the grants that are still live; `tail` prints the
+newest record lines, steers and grant changes alike.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+import time
+
+# Vibe digests the installed folder; a __pycache__ written into it breaks the pin.
+sys.dont_write_bytecode = True
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+
+import grants  # noqa: E402
+import record as steer_record  # noqa: E402
+from paths import store_root  # noqa: E402
+
+
+def now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def parser() -> argparse.ArgumentParser:
+    root = argparse.ArgumentParser(prog="mistty-steer")
+    commands = root.add_subparsers(dest="command", required=True)
+    granting = commands.add_parser("grant", help="give one session a steer grant")
+    granting.add_argument("session_id")
+    revoking = commands.add_parser("revoke", help="remove one session's grant")
+    revoking.add_argument("session_id")
+    status = commands.add_parser("status", help="list the live grants")
+    status.add_argument("--json", action="store_true")
+    tail = commands.add_parser("tail", help="print the newest record lines")
+    tail.add_argument("-n", type=int, default=20)
+    tail.add_argument("--json", action="store_true")
+    return root
+
+
+def grant(store: Path, session_id: str, stamp: int) -> int:
+    held = grants.grant(store, session_id, stamp)
+    steer_record.append(
+        store,
+        steer_record.grant_line(
+            now_ms=stamp, grant=held, action=steer_record.GRANTED
+        ),
+    )
+    print(
+        f"granted {held.grant_id} to {session_id} until {steer_record.iso(held.expires_ms)}"
+    )
+    return 0
+
+
+def revoke(store: Path, session_id: str, stamp: int) -> int:
+    held = grants.load(store).get(session_id)
+    if not grants.revoke(store, session_id) or held is None:
+        print(f"no grant for {session_id}")
+        return 0
+    steer_record.append(
+        store,
+        steer_record.grant_line(now_ms=stamp, grant=held, action=steer_record.REVOKED),
+    )
+    print(f"revoked {held.grant_id} from {session_id}")
+    return 0
+
+
+def status(store: Path, stamp: int, as_json: bool) -> int:
+    live = [
+        grant for grant in grants.load(store).values() if grant.is_live(stamp)
+    ]
+    if as_json:
+        print(
+            json.dumps(
+                [
+                    {
+                        "session_id": grant.session_id,
+                        "grant_id": grant.grant_id,
+                        "expires": steer_record.iso(grant.expires_ms),
+                    }
+                    for grant in sorted(live, key=lambda grant: grant.session_id)
+                ]
+            )
+        )
+        return 0
+    if not live:
+        print("no live grant")
+        return 0
+    for grant in sorted(live, key=lambda grant: grant.session_id):
+        print(
+            f"{grant.session_id} {grant.grant_id} until "
+            f"{steer_record.iso(grant.expires_ms)}"
+        )
+    return 0
+
+
+def tail(store: Path, count: int, as_json: bool) -> int:
+    size = max(count, 1)
+    lines = steer_record.read(store, limit=size)[-size:]
+    for line in lines:
+        print(json.dumps(line) if as_json else text(line))
+    return 0
+
+
+def text(line: dict[str, object]) -> str:
+    """One record line as a row: the steer fields, or the grant fields."""
+    if line.get("kind") == steer_record.GRANT:
+        return (
+            f"{line.get('ts')} grant {line.get('action')} "
+            f"{line.get('target_session_id')} {line.get('grant_id')}"
+        )
+    return (
+        f"{line.get('ts')} steer {line.get('holder_session_id')} -> "
+        f"{line.get('target_session_id')} {line.get('outcome')} "
+        f"step={line.get('step')}"
+    )
+
+
+def main(argv: list[str]) -> int:
+    args = parser().parse_args(argv)
+    store = store_root()
+    stamp = now_ms()
+    match args.command:
+        case "grant":
+            return grant(store, args.session_id, stamp)
+        case "revoke":
+            return revoke(store, args.session_id, stamp)
+        case "status":
+            return status(store, stamp, args.json)
+        case "tail":
+            return tail(store, args.n, args.json)
+        case _:
+            return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

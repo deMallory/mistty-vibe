@@ -1,4 +1,4 @@
-//! The component pantry : the storybook of ported components, browsable from `/tools`.
+//! The component pantry (MTY-1253): the storybook of ported components, browsable from `/tools`.
 //!
 //! The stories are markup sheets embedded at compile time, so the pantry
 //! never reads, and never paints, a filesystem path.

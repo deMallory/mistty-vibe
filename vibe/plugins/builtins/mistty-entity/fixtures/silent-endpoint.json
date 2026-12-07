@@ -1,0 +1,33 @@
+{
+  "config": {
+    "url": "<closed>",
+    "name": "test-model"
+  },
+  "steps": [
+    {
+      "event": {
+        "hook_event_name": "post_agent",
+        "session_id": "s1",
+        "parent_session_id": null,
+        "turn_id": "turn-bb",
+        "response_text": "Asked for the mask at 09:12.\nNo reply yet."
+      },
+      "expect": {
+        "exit_code": 0,
+        "stdout": "",
+        "state_text": "{\n  \"off_noticed\": false,\n  \"fallbacks\": 1,\n  \"last_turn_id\": \"turn-bb\",\n  \"facts\": []\n}",
+        "log": [
+          {
+            "turn_id": "turn-bb",
+            "span_count": 2,
+            "facts": [],
+            "name": "test-model",
+            "parse_ok": false,
+            "fallback": true
+          }
+        ],
+        "requests": []
+      }
+    }
+  ]
+}

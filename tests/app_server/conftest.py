@@ -32,14 +32,6 @@ def _direct_path_tests_turn_the_session_api_off(
         monkeypatch.setenv("VIBE_EXPERIMENTAL_LOCAL_RUNTIME_SESSION_API", "false")
 
 
-@pytest.fixture(autouse=True)
-def _left_turns_listing_without_grace(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Tests' channels rarely list first: their left turns resume at once."""
-    monkeypatch.setattr(_left_turns, "LISTING_GRACE_S", 0.0)
-    monkeypatch.setattr(_left_turns, "STARTUP_GRACE_S", 0.0)
-    monkeypatch.setattr(_left_turns, "LAUNCH_STAGGER_S", 0.0)
-
-
 @pytest.fixture(scope="session")
 def _upstream_packaged_builtin_root(
     tmp_path_factory: pytest.TempPathFactory,
@@ -48,7 +40,7 @@ def _upstream_packaged_builtin_root(
 
     The packaged builtins directory in this tree also carries the fork's
     ``mistty-*`` plugins. Sessions these tests open must keep the packaged
-    set upstream ran with, so the root is rebuilt with just the ``vibe`` folder.
+    set upstream ships, so the root is rebuilt with just the ``vibe`` folder.
     """
     import vibe.plugins.builtins as builtins_pkg
 
@@ -77,6 +69,14 @@ def _no_fork_bundled_plugins(
         "packaged_builtin_plugin_roots",
         lambda: _upstream_packaged_builtin_root,
     )
+
+
+@pytest.fixture(autouse=True)
+def _left_turns_listing_without_grace(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests' channels rarely list first: their left turns resume at once."""
+    monkeypatch.setattr(_left_turns, "LISTING_GRACE_S", 0.0)
+    monkeypatch.setattr(_left_turns, "STARTUP_GRACE_S", 0.0)
+    monkeypatch.setattr(_left_turns, "LAUNCH_STAGGER_S", 0.0)
 
 
 # Asserts what the skill store cleanup left behind through a session, so it
@@ -248,7 +248,7 @@ def _fake_completion(request: httpcore2.Request, body: bytes) -> httpcore2.Respo
 # the loud failure: they run real turns without respx_mock, so without it
 # their turn retries the blocked call until the test times out.
 _CANNED_COMPLETION_TESTS = frozenset({
-    # 's original leak: three real turns, asserts only on instructions.
+    # MTY-1384's original leak: three real turns, asserts only on instructions.
     "test_a_session_reopened_on_another_agent_than_its_first_runs_only_that_one",
     # Guard tests that assert the canned streamed and JSON answers themselves.
     "test_an_unmocked_chat_completion_gets_a_canned_streamed_answer",
@@ -282,6 +282,7 @@ _CANNED_COMPLETION_TESTS = frozenset({
     "test_an_open_session_keeps_answering_after_it_moves[move]",
     "test_an_open_session_keeps_answering_after_it_moves[relocate]",
     "test_listing_keeps_a_local_project_this_server_cannot_parse",
+    "test_listing_keeps_a_project_stamp_this_build_cannot_read",
     "test_listing_restamps_a_cloud_stamp_no_local_project_goes_by",
     "test_listing_restamps_a_session_whose_local_project_was_removed",
     "test_listing_stamps_a_session_open_here_through_its_adapter",

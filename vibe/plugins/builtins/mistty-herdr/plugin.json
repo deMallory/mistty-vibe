@@ -9,6 +9,7 @@
   "extensions": {
     "ai.mistral.vibe": {
       "schemaVersion": 1,
+      "displayName": "MISTTy Herdr",
       "toolNamespace": "mistty_herdr"
     }
   }

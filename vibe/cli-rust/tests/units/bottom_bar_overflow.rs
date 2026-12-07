@@ -17,10 +17,17 @@ fn a_long_cwd_keeps_its_end_and_the_context_gauge_keeps_its_row() {
     let rows = bottom_bar_rows(&mut app, WIDTH);
 
     let session = rows[0].trim_end();
-    assert!(session.starts_with("MISTTy · ← sessions · …"), "{session:?}");
+    assert!(
+        session.starts_with("MISTTy · ← sessions · …"),
+        "{session:?}"
+    );
     assert!(session.ends_with("⧉"), "{session:?}");
     assert_eq!(session.chars().count(), WIDTH as usize, "{session:?}");
-    assert!(rows[1].trim_end().ends_with("ctx        0/600k"), "{:?}", rows[1]);
+    assert!(
+        rows[1].trim_end().ends_with("ctx        0/600k"),
+        "{:?}",
+        rows[1]
+    );
 }
 
 #[test]
@@ -31,6 +38,14 @@ fn a_short_cwd_is_left_untouched() {
 
     let rows = bottom_bar_rows(&mut app, WIDTH);
 
-    assert!(rows[0].starts_with("MISTTy · ← sessions · /tmp/project "), "{:?}", rows[0]);
-    assert!(rows[1].trim_end().ends_with("ctx        0/600k"), "{:?}", rows[1]);
+    assert!(
+        rows[0].starts_with("MISTTy · ← sessions · /tmp/project "),
+        "{:?}",
+        rows[0]
+    );
+    assert!(
+        rows[1].trim_end().ends_with("ctx        0/600k"),
+        "{:?}",
+        rows[1]
+    );
 }

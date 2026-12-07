@@ -1,9 +1,10 @@
-"""The rule enforcer core, ported from the 2.x ``vibe/core/enforcer/``.
+"""The rule enforcer core (MTY-1213), ported from the 2.x ``vibe/core/enforcer/``.
 
 Stdlib only: the hooks run under bare system python3, so nothing here imports
-yaml, pydantic or httpx. The judge is the local Shieldstral server whose URL
-comes from the plugin config (``<store root>/mistty-enforcer/config.json``,
-``MISTTY_ENFORCER_URL`` overrides); there is no key and never a default host.
+yaml, pydantic or httpx. The judge is the local Shieldstral server, or a
+hosted model, whose URL comes from the plugin config
+(``<store root>/mistty-enforcer/config.json``, ``MISTTY_ENFORCER_URL``
+overrides); never a default host. A bearer key goes only to the config's URL.
 
 The judge marks come with the rule corpus of the mistty-rules plugin; this
 plugin never copies corpus files and never authors a policy: it reads the
@@ -14,8 +15,10 @@ corpus, an unreachable judge or a crash all let the turn and the call through.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -28,6 +31,7 @@ import urllib.request
 _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE.parent / "_shared"))
 
+from api_key import api_key  # noqa: E402
 from store_root import store_root  # noqa: E402
 
 TURN_END = "turn-end"
@@ -53,6 +57,8 @@ DEFAULT_MODEL = "shieldstral"
 DEFAULT_TIMEOUT_S = 10.0
 
 STORE_NAME = "mistty-enforcer"
+# mistty-rules' store, where it records the corpus each session loaded.
+RULES_STORE_NAME = "rules"
 CONFIG_ENV_URL = "MISTTY_ENFORCER_URL"
 CONFIG_ENV_CORPUS = "MISTTY_ENFORCER_CORPUS"
 
@@ -84,6 +90,10 @@ class Config:
     model: str
     timeout_s: float
     corpus: Path | None
+    # Hosted APIs such as Mistral's refuse logprobs: the answer is read as text.
+    logprobs: bool = True
+    # The environment variable holding a bearer key, read at call time.
+    api_key_env_var: str | None = None
 
 
 @dataclass(frozen=True)
@@ -118,8 +128,16 @@ def vibe_home() -> Path:
     return store_root(STORE_NAME).parents[1]
 
 
-def default_corpus() -> Path | None:
-    """The installed mistty-rules package's corpus, or None when it is absent.
+def default_corpus(session_ids: Sequence[str] = ()) -> Path | None:
+    """The mistty-rules corpus the session loaded, or None when it is absent.
+
+    mistty-rules records, per session, the corpus of the copy that session
+    loaded: every version installs as its own package, and only the session
+    knows which one is current. The first of ``session_ids`` with a record
+    whose folder still exists wins; a subagent passes its parent after itself.
+    With no record for them, the most recently written record wins: on a
+    session's first turn this hook can run before mistty-rules records it.
+    With no usable record, the first installed package found is the fallback.
 
     Plugins install content-addressed under the session storage root, so the
     sibling package sits at ``<home>/logs/session/plugins/packages/<hex2>/<sha>/``
@@ -127,6 +145,13 @@ def default_corpus() -> Path | None:
     ``plugin.json``, not by a fixed digest. ``corpus/`` is inside the package,
     as in mistty-rules' own ``lib/corpus.py``.
     """
+    for session_id in session_ids:
+        recorded = _recorded_corpus(session_id)
+        if recorded is not None:
+            return recorded
+    newest = _newest_recorded_corpus()
+    if newest is not None:
+        return newest
     packages = vibe_home() / "logs" / "session" / "plugins" / "packages"
     if not packages.is_dir():
         return None
@@ -141,11 +166,41 @@ def default_corpus() -> Path | None:
     return None
 
 
+def _recorded_corpus(session_id: str) -> Path | None:
+    digest = hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:32]
+    record = store_root(RULES_STORE_NAME) / "corpus" / f"{digest}.txt"
+    try:
+        corpus = Path(record.read_text(encoding="utf-8").strip())
+    except OSError:
+        return None
+    return corpus if corpus.is_dir() else None
+
+
+def _newest_recorded_corpus() -> Path | None:
+    folder = store_root(RULES_STORE_NAME) / "corpus"
+    try:
+        records = sorted(
+            folder.glob("*.txt"), key=lambda p: p.stat().st_mtime, reverse=True
+        )
+    except OSError:
+        return None
+    for record in records:
+        try:
+            corpus = Path(record.read_text(encoding="utf-8").strip())
+        except OSError:
+            continue
+        if corpus.is_dir():
+            return corpus
+    return None
+
+
 def config_path() -> Path:
     return store_root(STORE_NAME) / "config.json"
 
 
-def load_config(env: dict[str, str] | None = None) -> Config | None:
+def load_config(
+    env: dict[str, str] | None = None, session_ids: Sequence[str] = ()
+) -> Config | None:
     """The armed config, or None when no URL is configured anywhere.
 
     ``MISTTY_ENFORCER_URL`` overrides the config file; with neither, the
@@ -159,7 +214,8 @@ def load_config(env: dict[str, str] | None = None) -> Config | None:
             raw = loaded
     except (OSError, ValueError):
         raw = {}
-    url = env.get(CONFIG_ENV_URL) or raw.get("url")
+    env_url = env.get(CONFIG_ENV_URL)
+    url = env_url or raw.get("url")
     if not isinstance(url, str) or not url.strip():
         return None
     model = raw.get("model")
@@ -169,12 +225,21 @@ def load_config(env: dict[str, str] | None = None) -> Config | None:
         configured = Path(corpus_raw).expanduser()
         corpus: Path | None = configured if configured.is_dir() else None
     else:
-        corpus = default_corpus()
+        corpus = default_corpus(session_ids)
+    # The key belongs to the config's own URL: an env override never gets it.
+    key_var = None if env_url else raw.get("api_key_env_var")
+    if isinstance(key_var, str):
+        key_var = key_var.strip() or None
+    logprobs = raw.get("logprobs")
     return Config(
+        logprobs=logprobs is not False and str(logprobs).lower() != "false",
+        api_key_env_var=key_var if isinstance(key_var, str) else None,
         url=url.strip(),
         model=model if isinstance(model, str) and model.strip() else DEFAULT_MODEL,
         timeout_s=(
-            timeout if isinstance(timeout, (int, float)) and timeout > 0 else DEFAULT_TIMEOUT_S
+            timeout
+            if isinstance(timeout, (int, float)) and timeout > 0
+            else DEFAULT_TIMEOUT_S
         ),
         corpus=corpus,
     )
@@ -256,10 +321,12 @@ def pretool_marks_matching(marks: list[Mark], call_text: str) -> list[Mark]:
 
 
 def check_judge(config: Config, instruct: str, mark: Mark, document: str) -> Check:
-    """One POST per check: ``max_tokens`` 1, logprobs. Never raises.
+    """One POST per check, read from logprobs or from a short text. Never raises.
 
-    A timeout, a non-200 status, a body without logprobs or any exception is
-    a failed check with answer ``none``: fail-open is the contract.
+    With ``logprobs`` on the judge gets one token and the answer is read from
+    its top logprobs; with it off, three tokens read as text. A timeout, a
+    non-200 status, a body without the answer or any exception is a failed
+    check with answer ``none``: fail-open is the contract.
     """
     truncated = len(document) > MAX_DOCUMENT_CHARS
     payload = {
@@ -278,27 +345,33 @@ def check_judge(config: Config, instruct: str, mark: Mark, document: str) -> Che
         "max_tokens": 1,
         "temperature": 0.0,
         "top_p": 1.0,
-        "logprobs": True,
-        "top_logprobs": 20,
     }
+    if config.logprobs:
+        payload.update({"logprobs": True, "top_logprobs": 20})
+    else:
+        payload["max_tokens"] = 3
+    headers = {"Content-Type": "application/json"}
+    key = api_key(config.api_key_env_var)
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
     body = json.dumps(payload).encode("utf-8")
     request = urllib.request.Request(
-        config.url,
-        data=body,
-        headers={"Content-Type": "application/json"},
-        method="POST",
+        config.url, data=body, headers=headers, method="POST"
     )
     try:
         with urllib.request.urlopen(request, timeout=config.timeout_s) as response:
             data = json.loads(response.read().decode("utf-8"))
-        entries = data["choices"][0]["logprobs"]["content"][0]["top_logprobs"]
-        return Check(
-            rule_id=mark.rule_id,
-            policy=mark.policy,
-            answer=_answer_from_top_logprobs(entries, truncated=truncated),
-        )
+        choice = data["choices"][0]
+        if config.logprobs:
+            entries = choice["logprobs"]["content"][0]["top_logprobs"]
+            answer = _answer_from_top_logprobs(entries, truncated=truncated)
+        else:
+            answer = _answer_from_text(choice["message"]["content"])
+        return Check(rule_id=mark.rule_id, policy=mark.policy, answer=answer)
     except Exception:
-        return Check(rule_id=mark.rule_id, policy=mark.policy, answer="none", failed=True)
+        return Check(
+            rule_id=mark.rule_id, policy=mark.policy, answer="none", failed=True
+        )
 
 
 def _answer_from_top_logprobs(entries: Any, *, truncated: bool) -> str:
@@ -324,6 +397,17 @@ def _answer_from_top_logprobs(entries: Any, *, truncated: bool) -> str:
     return "none"
 
 
+_YES_NO_WORD = re.compile(r"\b(yes|no)\b")
+
+
+def _answer_from_text(content: Any) -> str:
+    """The first yes or no word of the reply, past any markup or prefix."""
+    if not isinstance(content, str):
+        return "none"
+    found = _YES_NO_WORD.search(content.lower())
+    return found.group(1) if found else "none"
+
+
 def judge_marks(
     config: Config, seam: str, marks: list[Mark], document: str
 ) -> list[Check]:
@@ -336,7 +420,9 @@ def judge_marks(
     if not marks:
         return []
     with ThreadPoolExecutor(max_workers=min(8, len(marks))) as pool:
-        return list(pool.map(lambda mark: check_judge(config, instruct, mark, document), marks))
+        return list(
+            pool.map(lambda mark: check_judge(config, instruct, mark, document), marks)
+        )
 
 
 # --- verdict store and refusal counter -----------------------------------------
@@ -359,7 +445,11 @@ def state_path(session_id: str) -> Path:
 
 
 def append_verdict(
-    session_id: str, seam: str, checks: list[Check], action: str, step: str | None = None
+    session_id: str,
+    seam: str,
+    checks: list[Check],
+    action: str,
+    step: str | None = None,
 ) -> None:
     """Append one verdict line. Never raises; never stores the document."""
     record = {
@@ -535,5 +625,11 @@ def _recap_lines(records: list[dict[str, Any]]) -> list[str]:
         if record.get("seam") == TURN_END and record.get("action") == "deny"
     ]
     if later:
-        return [f"{rule_id} violated again after a send-back" for rule_id in sorted(violated)]
-    return [f"{rule_id} violated, unresolved at the last check" for rule_id in sorted(violated)]
+        return [
+            f"{rule_id} violated again after a send-back"
+            for rule_id in sorted(violated)
+        ]
+    return [
+        f"{rule_id} violated, unresolved at the last check"
+        for rule_id in sorted(violated)
+    ]

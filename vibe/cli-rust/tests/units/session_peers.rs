@@ -1,4 +1,4 @@
-//! slice 1: the session-peer answers the client gives to the
+//! MTY-1219 slice 1: the session-peer answers the client gives to the
 //! server's session tools, read from the 3.1.5 session store on disk.
 
 use std::path::Path;
@@ -48,7 +48,10 @@ fn session(home: &Path, id: &str, bumped_at: &str, entries: &[(&str, &str, &str)
             })
         })
         .collect();
-    write(&dir.join("chunks/a.json"), &serde_json::to_string(&entries).unwrap());
+    write(
+        &dir.join("chunks/a.json"),
+        &serde_json::to_string(&entries).unwrap(),
+    );
 }
 
 /// Two live sessions plus one closed one; the closed one has no lease.
@@ -95,7 +98,10 @@ fn enabled_is_off_by_default_and_reads_the_registered_key() {
     // No config file at all: off.
     assert!(!session_peers::enabled(home.path()));
     // A config without the key: off.
-    write(&home.path().join("config.toml"), "[theme]\nname = \"al-pit\"\n");
+    write(
+        &home.path().join("config.toml"),
+        "[theme]\nname = \"al-pit\"\n",
+    );
     assert!(!session_peers::enabled(home.path()));
     // The key set to false: off.
     write(
@@ -116,7 +122,11 @@ fn list_reports_live_sessions_newest_first_and_skips_the_caller() {
     let home = store();
     let result = session_peers::list(home.path(), &list_params(10), Some("old"));
     let sessions = result["sessions"].as_array().unwrap();
-    assert_eq!(sessions.len(), 1, "the caller and the closed session are out");
+    assert_eq!(
+        sessions.len(),
+        1,
+        "the caller and the closed session are out"
+    );
     assert_eq!(sessions[0]["sessionId"], "new");
     assert_eq!(sessions[0]["status"], "idle");
     assert_eq!(sessions[0]["title"], "Session new");
@@ -157,7 +167,10 @@ fn list_filters_by_status_and_pages_with_next_cursor() {
     params.cursor = Some("1".into());
     let page = session_peers::list(home.path(), &params, None);
     assert_eq!(page["sessions"][0]["sessionId"], "old");
-    assert!(page.get("nextCursor").is_none(), "the last page has no cursor");
+    assert!(
+        page.get("nextCursor").is_none(),
+        "the last page has no cursor"
+    );
 }
 
 #[test]

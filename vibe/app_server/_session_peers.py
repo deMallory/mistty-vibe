@@ -27,6 +27,7 @@ import uuid
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic_core import to_json
 
+from mistralai_vibe_local_harness.vibe._storage import session_is_live
 from vibe.app_server._session_hosts import HostedSendParams, SessionHosts
 from vibe.app_server._session_spawn import MAX_SESSION_HOPS, MAX_TURN_STARTED_SESSIONS
 from vibe.app_server.protocol import (
@@ -70,8 +71,6 @@ from vibe.app_server.protocol import (
     SessionPeerWaitingParams,
 )
 from vibe.core.paths import SESSION_LOG_DIR
-from vibe.core.session.session_lease import SessionLease
-from vibe.core.utils.file_lock import acquire_file_lock, release_file_lock
 
 logger = logging.getLogger(__name__)
 
@@ -622,7 +621,7 @@ def require_peer_answer_power(
 
     The owning client answers its own callbacks without a grant; a peer needs
     ``answer_question`` for a user_input callback and ``approve`` for a
-    one-call approval.
+    one-call approval (MTY-1243).
     """
     if caller_session_id == target_session_id:
         return
@@ -662,40 +661,16 @@ def peer_answer_author(
         return None
     base = lease_root or SESSION_LOG_DIR.path
     try:
-        lease = SessionLease(base, claimed)
+        live = session_is_live(base, claimed)
     except ValueError:
-        lease = None
-    if lease is None or claimed == root_session_id or not _lease_is_held(lease.path):
+        live = False
+    if not live or claimed == root_session_id:
         raise SessionPeerError(
             "A peer connection without a verified session identity cannot "
             "answer a callback.",
             reason=PEER_ANSWER_NOT_GRANTED,
         )
     return claimed
-
-
-def _lease_is_held(path: Path) -> bool:
-    """Whether a live process holds the session lease at ``path``.
-
-    Mirrors the per-lease probe of ``vibe.app_server._storage_usage.live``:
-    a lease another process holds counts as live; a missing or unlocked one
-    does not, and a probe error fails closed.
-    """
-    try:
-        file = open(path, "r+b", buffering=0)
-    except FileNotFoundError:
-        return False
-    except PermissionError:
-        return True
-    except OSError:
-        return False
-    with file:
-        try:
-            acquire_file_lock(file)
-        except BlockingIOError:
-            return True
-        release_file_lock(file)
-        return False
 
 
 class SessionPeers(Protocol):

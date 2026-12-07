@@ -1,4 +1,4 @@
-"""The opt-in governance status feed (, ADR 0024 shape on 3.x).
+"""The opt-in governance status feed (MTY-1234, ADR 0024 shape on 3.x).
 
 A client sends ``governance/status/watch`` with a session id and gets ``{}``
 back; the server then pushes ``governance/statusUpdated`` with the session's
@@ -217,7 +217,7 @@ class GovernanceReports:
         entry = parse_hook_governance(raw, source)
         if entry is None:
             logger.warning(
-                "governance object of hook %s is malformed; dropped ", source
+                "governance object of hook %s is malformed; dropped (MTY-1234)", source
             )
             return
         reports = self._reports.setdefault(session_id, {})

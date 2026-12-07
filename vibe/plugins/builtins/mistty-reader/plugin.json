@@ -1,0 +1,16 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mistty-reader",
+  "version": "0.1.0",
+  "description": "Reads the session card at each turn end with one opt-in hosted model call, and records a schema-checked risk list, a digest and an optional draft steer in its own call log.",
+  "author": {
+    "name": "deMallory"
+  },
+  "extensions": {
+    "ai.mistral.vibe": {
+      "schemaVersion": 1,
+      "displayName": "MISTTY Reader",
+      "toolNamespace": "mistty_reader"
+    }
+  }
+}

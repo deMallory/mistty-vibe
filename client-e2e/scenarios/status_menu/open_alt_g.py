@@ -1,4 +1,4 @@
-"""Alt+G opens the statusline menu; Esc closes it."""
+"""Alt+G opens the statusline menu; Esc closes it (MTY-1252)."""
 
 from __future__ import annotations
 

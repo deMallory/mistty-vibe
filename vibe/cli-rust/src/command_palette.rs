@@ -1,5 +1,5 @@
 //! The Ctrl+P command palette: a searchable modal over the slash commands and
-//! skills the app server serves in `input/resources/read`. Rows
+//! skills the app server serves in `input/resources/read` (MTY-1252). Rows
 //! come from the server only, never from the client's dispatch table.
 
 use crossterm::event::{KeyCode, KeyEvent};
@@ -31,10 +31,11 @@ pub fn entries(app: &App) -> Vec<Item> {
         })
         .collect();
     commands.sort();
-    items.extend(commands.into_iter().map(|(label, description)| Item::Row {
-        label,
-        description,
-    }));
+    items.extend(
+        commands
+            .into_iter()
+            .map(|(label, description)| Item::Row { label, description }),
+    );
     if !resources.skills.is_empty() {
         items.push(Item::Header("Skills"));
         let mut skills: Vec<(String, String)> = resources
@@ -43,10 +44,11 @@ pub fn entries(app: &App) -> Vec<Item> {
             .map(|skill| (format!("/{}", skill.name), skill.description.clone()))
             .collect();
         skills.sort();
-        items.extend(skills.into_iter().map(|(label, description)| Item::Row {
-            label,
-            description,
-        }));
+        items.extend(
+            skills
+                .into_iter()
+                .map(|(label, description)| Item::Row { label, description }),
+        );
     }
     items
 }

@@ -157,7 +157,7 @@ pub(crate) enum CompactionTrigger {
     Automatic,
 }
 
-/// The reason a compaction attempt failed (, ported from 2.x).
+/// The reason a compaction attempt failed (MTY-1244, ported from 2.x).
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum CompactionFailureReason {

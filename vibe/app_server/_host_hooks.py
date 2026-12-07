@@ -63,6 +63,7 @@ SESSION_START_CONTEXT_BINDING_ID = "builtin:session_start_context"
 # The ``_meta`` key marking a block a hook added for the model (see the harness
 # projection), so public history leaves it out.
 _HOOK_CONTEXT_META_KEY = "vibe.hookContext"
+_OMIT_FROM_CUT_META_KEY = "core.omitFromCut"
 
 
 class NotificationType(StrEnum):
@@ -177,7 +178,7 @@ class SessionStartResult:
     system_messages: tuple[tuple[str, str], ...] = ()
     failures: tuple[tuple[str, str], ...] = ()
     # ``(hook name, raw governance object)`` for each hook that reported one
-    #. A malformed object drops with a warning and is absent.
+    # (MTY-1234). A malformed object drops with a warning and is absent.
     governance: tuple[tuple[str, dict[str, Any]], ...] = ()
 
 
@@ -208,7 +209,7 @@ def _session_start_output(
     message = parsed.get("system_message")
     governance = parsed.get("governance")
     if governance is not None and not isinstance(governance, dict):
-        # a malformed governance object drops alone with a warning;
+        # MTY-1234: a malformed governance object drops alone with a warning;
         # the hook's decision still applies.
         logger.warning("hook reported a governance object that is not an object")
         governance = None
@@ -469,7 +470,7 @@ def session_start_context_handler(
             block = RustTextContentBlock.model_validate({
                 "type": "text",
                 "text": extra,
-                "_meta": {_HOOK_CONTEXT_META_KEY: True},
+                "_meta": {_HOOK_CONTEXT_META_KEY: True, _OMIT_FROM_CUT_META_KEY: True},
             })
             content = [*content, block]
         return RustPreAgentTurnHookResult(

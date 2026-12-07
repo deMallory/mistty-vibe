@@ -1,4 +1,4 @@
-"""A drag over the info modal's rows selects them and copies on release."""
+"""A drag over the info modal's rows selects them and copies on release (MTY-1252)."""
 
 from __future__ import annotations
 

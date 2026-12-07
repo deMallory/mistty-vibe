@@ -25,10 +25,21 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 
+from config_tables import config_table
 from memory_store import SESSIONS_DIR, Store, memory_root, recall_text
 from vibe_hook import parent_session_id, project_dir, read_event, respond
 
+PLUGIN_NAME = "mistty-memory"
+# The config.toml table this plugin owns, restoring MISTTy 2.x: `enabled` puts
+# recall on or off. A config that sets no table keeps recall on, as it is.
+MEMORY_TABLE = "memory"
+
 _SAFE = re.compile(r"[^A-Za-z0-9_.-]")
+
+
+def recall_enabled() -> bool:
+    """Whether config.toml asks for recall; a value that is no boolean leaves it on."""
+    return config_table(PLUGIN_NAME, MEMORY_TABLE).get("enabled") is not False
 
 
 def sent_path(session_id: str) -> Path:
@@ -70,6 +81,8 @@ def main() -> None:
     prompt = event.get("prompt")
     cwd = project_dir(event)
     if not isinstance(prompt, str) or not prompt.strip() or cwd is None:
+        return
+    if not recall_enabled():
         return
     records = (
         Store.for_scope("repo", cwd).current()

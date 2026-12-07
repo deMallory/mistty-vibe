@@ -1,5 +1,5 @@
 //! The info modal: opened by the statusline menu's `i` hint; while open it owns
-//! every key and paste, and any key closes it.
+//! every key and paste, and any key closes it (MTY-1252).
 
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -27,7 +27,10 @@ pub fn hints() -> Vec<Hint> {
 /// The modal's rows at `width` cells: the banner's info block, then the promo,
 /// then the active notice, each wrapped so the box holds them whole.
 pub fn rows(app: &App, width: usize) -> Vec<Line<'static>> {
-    let mut rows = app.view.banner.info_lines(&app.session.startup_config, None);
+    let mut rows = app
+        .view
+        .banner
+        .info_lines(&app.session.startup_config, None);
     if let Some(promo) = &app.view.promo {
         rows.push(Line::from(""));
         let style = Style::default().fg(theme::secondary());

@@ -28,7 +28,7 @@ pub struct ChildHandle {
 impl ChildHandle {
     /// Launch the app-server with `extra_args` and `env`, its stderr drained to the log.
     /// Returns the child, its stdio, and the per-launch secret (base64) written to
-    /// the child's fd 3; `None` on Windows, where no fd 3 is passed and
+    /// the child's fd 3 (MTY-1257); `None` on Windows, where no fd 3 is passed and
     /// every channel records "unclaimed".
     pub(super) fn launch(
         launch: &Launch,
@@ -64,7 +64,7 @@ impl ChildHandle {
         }
         crate::child_env::strip_tokio_command(&mut cmd);
 
-        // The per-launch secret : 32 random bytes on a pipe whose read
+        // The per-launch secret (MTY-1257): 32 random bytes on a pipe whose read
         // end is mapped to the child's fd 3, the one channel no other channel of
         // the process can read. The fd is flagged so the server touches it only
         // when this launch passed one. Registered before spawn; delivered after.
@@ -89,8 +89,7 @@ impl ChildHandle {
                     libc::close(secret_pipe.1[0]);
                     libc::close(secret_pipe.1[1]);
                 }
-                return Err(error)
-                    .with_context(|| format!("failed to spawn `{}`", launch.program));
+                return Err(error).with_context(|| format!("failed to spawn `{}`", launch.program));
             }
         };
         #[cfg(unix)]
@@ -160,7 +159,7 @@ impl Drop for ChildHandle {
     }
 }
 
-/// The per-launch secret pipe : 32 random bytes whose read end is
+/// The per-launch secret pipe (MTY-1257): 32 random bytes whose read end is
 /// mapped to the child's fd 3, so only the spawner can hand the server a value
 /// no other channel of the process can see. Returns the bytes and the pipe's
 /// two parent-side ends; the read end is closed and the secret written after
@@ -200,7 +199,7 @@ fn launch_secret_pipe(cmd: &mut Command) -> Result<([u8; 32], [libc::c_int; 2])>
     Ok((bytes, fds))
 }
 
-/// Deliver the per-launch secret : close the parent's read end, write
+/// Deliver the per-launch secret (MTY-1257): close the parent's read end, write
 /// the 32 bytes, close the write end, so the server's boot read of fd 3 sees
 /// the bytes then EOF. Returns the base64 wire form, or `None` when the write
 /// failed (the child died at spawn; it then reads EOF and claims nothing).

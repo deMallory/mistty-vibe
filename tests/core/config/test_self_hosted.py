@@ -30,7 +30,7 @@ from vibe.core.types import Backend
         ("https://api.customer.mistral.ai/v1", None),
         ("https://API.Mistral.AI/v1", None),
         ("https://api.asml.example/v1", "api.asml.example"),
-        ("http://10.0.0.5:8080/v1", "10.0.0.5"),
+        ("http://192.0.2.x:8080/v1", "192.0.2.x"),
         ("https://api.mistral.ai.example.com/v1", "api.mistral.ai.example.com"),
         ("https://notmistral.ai/v1", "notmistral.ai"),
         ("", ""),
@@ -114,7 +114,7 @@ def test_without_a_mistral_provider_only_telemetry_decides(
             "wss://api.asml.example",
             "https://api.asml.example",
         ),
-        ("http://10.0.0.5:8080/v1", "ws://10.0.0.5:8080", "http://10.0.0.5:8080"),
+        ("http://192.0.2.x:8080/v1", "ws://192.0.2.x:8080", "http://192.0.2.x:8080"),
     ],
 )
 def test_default_voice_follows_the_mistral_provider(

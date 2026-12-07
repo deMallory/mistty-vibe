@@ -136,7 +136,7 @@ fn build(app: &App, width: Option<u16>, show_egg: bool) -> Option<Vec<Span<'stat
         )
     });
     spans.extend(note.clone());
-    // while a turn thinks with reasoning rows hidden, the line
+    // MTY-1252: while a turn thinks with reasoning rows hidden, the line
     // carries the reasoning tail's last line, muted and cut to the room left,
     // so it never adds a row.
     if let (Some(progress), Some(width)) = (crate::thinking_progress::tail(app), width) {

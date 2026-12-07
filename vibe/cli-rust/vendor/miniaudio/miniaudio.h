@@ -2994,7 +2994,7 @@ retrieved in terms of both the input rate and the output rate with
 The choice of resampling algorithm depends on your situation and requirements.
 
 
-10.3.1.1. Linear Resampling
+192.0.2.x. Linear Resampling
 ---------------------------
 The linear resampler is the fastest, but comes at the expense of poorer quality. There is, however,
 some control over the quality of the linear resampler which may make it a suitable option depending

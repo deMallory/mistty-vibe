@@ -12,6 +12,7 @@ import http.server
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
@@ -40,10 +41,13 @@ class FakeLedgerServer(http.server.BaseHTTPRequestHandler):
     """One OpenAI-compatible chat completion endpoint; replies by prompt shape."""
 
     replies: ClassVar[list[tuple[str, str]]] = []
+    # (model, Authorization header) per request.
+    seen: ClassVar[list[tuple[str, str | None]]] = []
 
     def do_POST(self) -> None:
         length = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(length).decode("utf-8"))
+        type(self).seen.append((body.get("model"), self.headers.get("Authorization")))
         prompt = body["messages"][0]["content"]
         for needle, reply in type(self).replies:
             if needle in prompt:
@@ -64,12 +68,42 @@ class FakeLedgerServer(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def start_fake_server() -> tuple[http.server.ThreadingHTTPServer, str, threading.Thread]:
+def start_fake_server() -> tuple[
+    http.server.ThreadingHTTPServer, str, threading.Thread
+]:
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeLedgerServer)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     url = f"http://127.0.0.1:{server.server_address[1]}/v1/chat/completions"
     return server, url, thread
+
+
+def closed_url() -> str:
+    """A local url nothing listens on, so a request to it is refused."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    return f"http://127.0.0.1:{port}/v1/chat/completions"
+
+
+def hang_up_url(case: unittest.TestCase) -> str:
+    """A local url that accepts each connection and closes it unanswered."""
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen()
+    case.addCleanup(server.close)
+
+    def serve() -> None:
+        while True:
+            try:
+                conn, _ = server.accept()
+            except OSError:
+                return
+            conn.recv(65536)
+            conn.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+    return f"http://127.0.0.1:{server.getsockname()[1]}/v1/chat/completions"
 
 
 def journal_lines(*messages: dict) -> str:
@@ -82,7 +116,11 @@ def journal_lines(*messages: dict) -> str:
 
 
 def user_message(text: str) -> dict:
-    return {"type": "message", "role": "user", "content": [{"type": "text", "text": text}]}
+    return {
+        "type": "message",
+        "role": "user",
+        "content": [{"type": "text", "text": text}],
+    }
 
 
 def assistant_message(text: str, tool: str | None = None) -> dict:
@@ -114,11 +152,14 @@ class LedgerCase(unittest.TestCase):
 
     def env(self, url: str | None = None) -> dict[str, str]:
         env = {k: v for k, v in os.environ.items() if k != "MISTTY_LEDGER_URL"}
+        env["VIBE_TEST_DISABLE_KEYRING"] = "1"
         if url:
             env["MISTTY_LEDGER_URL"] = url
         return env
 
-    def run_hook(self, event: dict, url: str | None = None) -> subprocess.CompletedProcess:
+    def run_hook(
+        self, event: dict, url: str | None = None
+    ) -> subprocess.CompletedProcess:
         return subprocess.run(
             [sys.executable, str(HOOK)],
             input=json.dumps(event),
@@ -155,7 +196,10 @@ class ConfigTests(LedgerCase):
     def test_env_url_overrides_config(self) -> None:
         self.store.mkdir(parents=True)
         (self.store / "config.json").write_text(
-            json.dumps({"url": "http://config.invalid/v1/chat/completions", "model": "m"})
+            json.dumps({
+                "url": "http://config.invalid/v1/chat/completions",
+                "model": "m",
+            })
         )
         config = ledger_config.load_config(self.store)
         assert config is not None
@@ -199,7 +243,10 @@ class TranscriptTests(LedgerCase):
 
     def test_missing_transcript_is_empty(self) -> None:
         self.assertEqual(transcript.estimate_tokens(str(self.session_dir / "nope")), 0)
-        self.assertEqual(transcript.turn_transcript("", "only the answer"), "### assistant\nonly the answer")
+        self.assertEqual(
+            transcript.turn_transcript("", "only the answer"),
+            "### assistant\nonly the answer",
+        )
 
 
 class EngineTests(LedgerCase):
@@ -253,7 +300,9 @@ class EngineTests(LedgerCase):
         )
 
     def test_small_ledger_selects_all_without_a_call(self) -> None:
-        entries = [{"index": i, "summary": f"turn {i}", "file_paths": []} for i in (1, 2)]
+        entries = [
+            {"index": i, "summary": f"turn {i}", "file_paths": []} for i in (1, 2)
+        ]
         chosen = ledger.select_entries(
             complete=lambda prompt: self.fail("no model call expected"),
             request_text="anything",
@@ -295,6 +344,7 @@ class HookTests(LedgerCase):
             ("ledger entry", WRITER_REPLY),
             ("Select the", SELECTOR_REPLY),
         ]
+        FakeLedgerServer.seen = []
         self.server, self.url, self.thread = start_fake_server()
         # Cleanups run LIFO: stop the serve loop first, then join its thread.
         self.addCleanup(self.thread.join)
@@ -312,7 +362,9 @@ class HookTests(LedgerCase):
 
     def test_post_agent_writes_then_pre_agent_recalls(self) -> None:
         written = self.run_hook(
-            self.event("post_agent", response_text="Fixed the off-by-one in src/parser.py."),
+            self.event(
+                "post_agent", response_text="Fixed the off-by-one in src/parser.py."
+            ),
             url=self.url,
         )
         self.assertEqual(written.returncode, 0, written.stderr)
@@ -325,8 +377,7 @@ class HookTests(LedgerCase):
         self.assertEqual(entry["file_paths"], ["src/parser.py"])
 
         recalled = self.run_hook(
-            self.event("pre_agent", prompt="tell me about the parser fix"),
-            url=self.url,
+            self.event("pre_agent", prompt="tell me about the parser fix"), url=self.url
         )
         self.assertEqual(recalled.returncode, 0, recalled.stderr)
         reply = json.loads(recalled.stdout)
@@ -381,7 +432,9 @@ class HookTests(LedgerCase):
     def test_model_failure_writes_nothing_and_still_exits_zero(self) -> None:
         FakeLedgerServer.replies = [("ledger entry", "not json")]
         result = self.run_hook(
-            self.event("post_agent", response_text="Fixed the off-by-one in src/parser.py."),
+            self.event(
+                "post_agent", response_text="Fixed the off-by-one in src/parser.py."
+            ),
             url=self.url,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -390,13 +443,94 @@ class HookTests(LedgerCase):
 
     def test_config_file_without_env(self) -> None:
         (self.store / "config.json").write_text(
-            json.dumps({"url": self.url, "model": "fake-ledger-model", "threshold_tokens": 100})
+            json.dumps({
+                "url": self.url,
+                "model": "fake-ledger-model",
+                "threshold_tokens": 100,
+            })
         )
         result = self.run_hook(
-            self.event("post_agent", response_text="Fixed the off-by-one in src/parser.py.")
+            self.event(
+                "post_agent", response_text="Fixed the off-by-one in src/parser.py."
+            )
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(self.state()["entries"]), 1)
+
+    def tables(self, **ledger_model: object) -> None:
+        (self.store / "config-tables.json").write_text(
+            json.dumps({"ledger_model": ledger_model}), encoding="utf-8"
+        )
+
+    def test_an_unreachable_endpoint_falls_back_with_its_key(self) -> None:
+        self.tables(
+            url=closed_url(),
+            name="local-model",
+            fallback={
+                "url": self.url,
+                "name": "cloud-model",
+                "api_key_env_var": "LEDGER_TEST_KEY",
+            },
+        )
+        os.environ["LEDGER_TEST_KEY"] = "test-key"
+
+        result = self.run_hook(
+            self.event(
+                "post_agent", response_text="Fixed the off-by-one in src/parser.py."
+            )
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.state()["entries"]), 1)
+        self.assertEqual(FakeLedgerServer.seen, [("cloud-model", "Bearer test-key")])
+
+    def test_a_hosted_endpoint_gets_its_key(self) -> None:
+        self.tables(url=self.url, name="cloud-model", api_key_env_var="LEDGER_TEST_KEY")
+        os.environ["LEDGER_TEST_KEY"] = "test-key"
+        self.addCleanup(os.environ.pop, "LEDGER_TEST_KEY", None)
+
+        result = self.run_hook(
+            self.event(
+                "post_agent", response_text="Fixed the off-by-one in src/parser.py."
+            )
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.state()["entries"]), 1)
+        self.assertEqual(FakeLedgerServer.seen, [("cloud-model", "Bearer test-key")])
+
+    def test_an_endpoint_that_hangs_up_falls_back(self) -> None:
+        self.tables(
+            url=hang_up_url(self),
+            name="local-model",
+            fallback={"url": self.url, "name": "cloud-model"},
+        )
+
+        result = self.run_hook(
+            self.event(
+                "post_agent", response_text="Fixed the off-by-one in src/parser.py."
+            )
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(FakeLedgerServer.seen, [("cloud-model", None)])
+
+    def test_a_reachable_endpoint_never_calls_the_fallback(self) -> None:
+        self.tables(
+            url=self.url,
+            name="local-model",
+            fallback={"url": self.url, "name": "cloud-model"},
+        )
+
+        result = self.run_hook(
+            self.event(
+                "post_agent", response_text="Fixed the off-by-one in src/parser.py."
+            )
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.state()["entries"]), 1)
+        self.assertEqual(FakeLedgerServer.seen, [("local-model", None)])
 
 
 if __name__ == "__main__":

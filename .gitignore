@@ -229,6 +229,6 @@ client-e2e/goldens/_live/
 
 # Fork leak guard: these hold personal strings and are never committed. The
 # guard reads them from outside the repo ($MISTTY_DENYLIST, $MISTTY_SCRUB,
-# defaults under the mistty3 home/); these local copies are the owner's source only.
+# defaults under ~/.mistty3/); these local copies are the owner's source only.
 publish/denylist.txt
 publish/scrub.toml

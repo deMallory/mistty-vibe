@@ -1,4 +1,4 @@
-"""Harness-side MCP stdio env expansion.
+"""Harness-side MCP stdio env expansion (MTY-1240).
 
 The tracked harness modules are loaded by path with importlib, as in
 test_pre_tool_ask.py. The harness never imports vibe or vibe.core (ADR 0004),
@@ -58,6 +58,21 @@ def _install_package() -> None:
     pkg.HarnessSession = type("HarnessSession", (), {})  # type: ignore[attr-defined]
 
 
+def _harness_modules() -> dict[str, types.ModuleType]:
+    return {
+        name: module
+        for name, module in sys.modules.items()
+        if name.split(".")[0] == "mistralai_vibe_local_harness"
+    }
+
+
+def _restore_package(saved: dict[str, types.ModuleType]) -> None:
+    for name in _harness_modules():
+        del sys.modules[name]
+    sys.modules.update(saved)
+
+
+_saved_package = _harness_modules()
 _install_package()
 mcp_models = _load(
     "mistralai_vibe_local_harness.vibe._mcp_models", PKG_DIR / "vibe" / "_mcp_models.py"
@@ -72,6 +87,7 @@ mcp_transport = _load(
 mcp_pool = _load(
     "mistralai_vibe_local_harness.vibe._mcp_pool", PKG_DIR / "vibe" / "_mcp_pool.py"
 )
+_restore_package(_saved_package)
 
 from vibe.core.config.models import expand_mcp_stdio_env_mapping as vibe_expand
 
@@ -174,7 +190,7 @@ async def test_pool_isolates_a_server_whose_env_reference_is_unset(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Two pooled servers: one whose open raises the env error, one whose
-    # list_tools still returns.
+    # list_tools still returns (MTY-1240).
     monkeypatch.delenv("MISTTY_UNSET_FAKE", raising=False)
     monkeypatch.setenv("MISTTY_FAKE_TOKEN", "fake-value-123")
     bad = mcp_models.ResolvedMCPServerConfig(

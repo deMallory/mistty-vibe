@@ -221,10 +221,9 @@ impl Slots {
 pub(super) async fn forward(
     slots: Arc<Slots>,
     id: u64,
-    open: String,
+    mut open: Option<String>,
     mut from_client: mpsc::UnboundedReceiver<Option<String>>,
 ) {
-    let mut open = Some(open);
     while let Some(Some(message)) = from_client.recv().await {
         if !slots.send(id, &mut open, &message) {
             // The channel's reader ends with it and fails this request.

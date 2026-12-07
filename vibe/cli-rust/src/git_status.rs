@@ -1,5 +1,5 @@
 //! The git row's feed: opt in to `workspace/git/statusUpdated`, keep the latest
-//! view. No git call ever runs here; the app server owns probing.
+//! view (MTY-1256). No git call ever runs here; the app server owns probing.
 
 use std::sync::Arc;
 

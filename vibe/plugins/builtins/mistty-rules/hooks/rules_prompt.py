@@ -20,7 +20,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 
-from injection import RuleInjectionState, session_state_path
+from injection import RuleInjectionState, record_corpus, session_state_path
 from retrieval import always_on_rule_context, prompt_rule_context
 from store_root import store_root
 from vibe_hook import parent_session_id, read_event, respond
@@ -28,7 +28,12 @@ from vibe_hook import parent_session_id, read_event, respond
 
 def main() -> None:
     event = read_event()
-    if event.get("hook_event_name") != "pre_agent" or parent_session_id(event):
+    if event.get("hook_event_name") != "pre_agent":
+        return
+    session = event.get("session_id")
+    if isinstance(session, str) and session:
+        record_corpus(store_root("rules"), session)
+    if parent_session_id(event):
         return
     prompt = event.get("prompt")
     if not isinstance(prompt, str) or not prompt.strip():

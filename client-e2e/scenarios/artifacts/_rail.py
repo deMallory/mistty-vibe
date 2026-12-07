@@ -9,7 +9,9 @@ ESCAPE = "\x1b[27u"
 OPEN_PRS = [CTRL_X, "p"]
 # The rail sits right above the input box and the three-row bar; SGR rows are 1-indexed.
 RAIL_ROW = ROWS - 8
+# The bar's last row is the context row; navigation mode leads the gauge with its letter.
 FOOTER = "ctx        0/600k"
+NAV_FOOTER = "x ctx        0/600k"
 
 
 def chip_column(chip: str) -> int:

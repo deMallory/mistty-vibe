@@ -493,6 +493,17 @@ def test_removed_plan_default_agent_emits_validation_warning() -> None:
     assert "'ask'" in config.validation_warnings[0]
 
 
+def test_retired_lean_default_agent_emits_validation_warning() -> None:
+    config = VibeConfigSchema.model_validate({"default_agent": "lean"})
+
+    assert config.default_agent == "lean"
+    assert len(config.validation_warnings) == 1
+    assert (
+        "Default agent 'lean' is no longer built in" in (config.validation_warnings[0])
+    )
+    assert "'default' agent" in config.validation_warnings[0]
+
+
 def test_builtin_default_agent_emits_no_validation_warning() -> None:
     config = VibeConfigSchema.model_validate({"default_agent": "ask"})
 
@@ -1764,3 +1775,51 @@ def test_a_retargeted_save_dir_symlink_resolves_to_its_new_target(
 
     assert before == str(first.resolve())
     assert after == str(second.resolve())
+
+
+def test_context_window_is_read_as_max_context_length() -> None:
+    model = ModelConfig.model_validate({
+        "name": "m",
+        "provider": "p",
+        "alias": "m",
+        "context_window": 4096,
+    })
+
+    assert model.max_context_length == 4096
+
+
+def test_when_both_spellings_are_set_max_context_length_wins() -> None:
+    model = ModelConfig.model_validate({
+        "name": "m",
+        "provider": "p",
+        "alias": "m",
+        "context_window": 4096,
+        "max_context_length": 8192,
+    })
+
+    assert model.max_context_length == 8192
+
+
+def test_a_model_using_context_window_raises_no_unknown_key() -> None:
+    from vibe.core.config._setting_keys import find_unused_keys
+
+    issues = find_unused_keys(
+        VibeConfigSchema,
+        [
+            (
+                "user-toml",
+                {
+                    "models": [
+                        {
+                            "name": "m",
+                            "provider": "p",
+                            "alias": "m",
+                            "context_window": 4096,
+                        }
+                    ]
+                },
+            )
+        ],
+    )
+
+    assert issues == []

@@ -29,7 +29,9 @@ def _fake_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     return home
 
 
-def _prepare_exec(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[dict[str, object]]:
+def _prepare_exec(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> list[dict[str, object]]:
     bundled = tmp_path / "_bin" / "vibe-rs"
     bundled.parent.mkdir(parents=True)
     bundled.touch()
@@ -52,7 +54,7 @@ def test_mistty3_sets_its_own_home_before_exec(
 
     (call,) = calls
     assert call["file"] == str(launcher._BUNDLED_BIN)
-    assert call["argv"] == [str(launcher._BUNDLED_BIN), "--version"]
+    assert call["argv"] == ["mistty3", "--version"]
     env = call["env"]
     assert isinstance(env, dict)
     assert env["VIBE_HOME"] == str(mistty3_launcher.MISTTY3_HOME)

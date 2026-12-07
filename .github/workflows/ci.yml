@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [mistty-3.x]
+    branches: [main]
   pull_request:
-    branches: [mistty-3.x]
+    branches: [main]
   workflow_dispatch:
 
 # Only the gitleaks job runs on push and pull_request. The suite jobs
@@ -286,12 +286,13 @@ jobs:
       - name: Run gitleaks over our commits
         id: gitleaks
         continue-on-error: true
-        # Upstream history below v3.1.5 is Mistral's, and the leak guard
-        # skips it the same way the 2.x export does: it scans only the
-        # commits this fork has added on top of it.
+        # Upstream history is Mistral's, and the leak guard skips it the same
+        # way the 2.x export does: it scans only the commits this fork has
+        # added. Origin has no upstream tags, so the last merged upstream
+        # release is pinned by hash (v3.2.1); bump it on every upstream sync.
         run: |
           gitleaks detect --no-banner --source . --config .gitleaks.toml \
-            --log-opts="fb7511a7..HEAD" \
+            --log-opts="HEAD --not 0634fdb8368ad71b1f52597c2ad82339f5163d87" \
             --report-format json --report-path gitleaks-report.json
 
       - name: Upload gitleaks report

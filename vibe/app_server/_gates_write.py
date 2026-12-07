@@ -1,4 +1,4 @@
-"""The mistty-gates write path, mirrored for the owner-only approve RPC.
+"""The mistty-gates write path, mirrored for the owner-only approve RPC (MTY-1257).
 
 One writer owns the gates state file's shape: the mistty-gates plugin
 (``vibe/plugins/builtins/mistty-gates/hooks/gates.py``). The app server does

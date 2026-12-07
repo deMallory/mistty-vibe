@@ -114,13 +114,13 @@ pub(crate) struct TurnSettings {
     pub reasoning_guard: Option<ReasoningGuardSettings>,
 }
 
-/// The 2.x reasoning-guard limits, on by default.
+/// The 2.x reasoning-guard limits, on by default (MTY-1217).
 pub(crate) const DEFAULT_REASONING_GUARD_MIN_LINE_CHARS: u32 = 40;
 pub(crate) const DEFAULT_REASONING_GUARD_REPEAT_LIMIT: u32 = 6;
 pub(crate) const DEFAULT_REASONING_GUARD_WINDOW_CHARS: u64 = 60_000;
 pub(crate) const DEFAULT_REASONING_GUARD_MAX_REASONING_CHARS: u64 = 300_000;
 pub(crate) const DEFAULT_REASONING_GUARD_MAX_REASONING_MS: u64 = 900_000;
-/// The 2.x provider-outage wait, on by default : one hour.
+/// The 2.x provider-outage wait, on by default (MTY-1217): one hour.
 pub(crate) const DEFAULT_PROVIDER_RETRY_MAX_WAIT_MS: u64 = 3_600_000;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]

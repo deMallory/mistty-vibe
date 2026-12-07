@@ -41,7 +41,7 @@ async def lookup_pull_request(repo: str, branch: str) -> int | None:
     if gh is None:
         return None
     # A thread, not an asyncio subprocess: an asyncio spawn cancelled before
-    # its pipe-connect task runs waits on its exit forever. A
+    # its pipe-connect task runs waits on its exit forever (MTY-1006). A
     # cancelled thread still kills and reaps gh at the timeout.
     try:
         result = await asyncio.to_thread(

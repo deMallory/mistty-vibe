@@ -65,10 +65,7 @@ fn peek_cuts_head_ellipsis_tail() {
     assert_eq!(cut.len(), PREVIEW_HEAD + 1 + PREVIEW_TAIL);
     assert_eq!(cut[..PREVIEW_HEAD], full[..PREVIEW_HEAD]);
     assert_eq!(cut[PREVIEW_HEAD].text, ELLIPSIS);
-    assert_eq!(
-        cut[PREVIEW_HEAD + 1..],
-        full[full.len() - PREVIEW_TAIL..]
-    );
+    assert_eq!(cut[PREVIEW_HEAD + 1..], full[full.len() - PREVIEW_TAIL..]);
 }
 
 #[test]

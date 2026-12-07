@@ -26,7 +26,7 @@ use crate::{
     thinking_picker,
 };
 use dispatch::dispatch;
-pub(crate) use dispatch::option_list;
+pub(crate) use dispatch::{option_list, owned_region_event};
 
 /// Lines a shift+arrow keypress scrolls the transcript.
 pub const KEY_SCROLL_STEP: u16 = 5;
@@ -344,9 +344,9 @@ fn handle_wheel(app: &mut App, event: MouseEvent) -> bool {
         | MouseTarget::McpOAuth
         | MouseTarget::ConnectorAuth
         | MouseTarget::BottomBar
-        | MouseTarget::Onboarding
         | MouseTarget::StatusMenuInfo
         | MouseTarget::ModalText
+        | MouseTarget::Onboarding
         | MouseTarget::OnboardingThemeList
         | MouseTarget::OnboardingPreview
         | MouseTarget::OnboardingLinks

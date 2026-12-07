@@ -8,7 +8,7 @@ use vibe_rs::trust_gate::Outcome;
 use vibe_rs::ui::footer_fit::{self, Inputs};
 use vibe_rs::voice::TranscribeState;
 
-use crate::support::{bottom_bar, bottom_bar_row, stub};
+use crate::support::{bottom_bar, bottom_bar_last_row, bottom_bar_row, stub};
 
 fn app() -> App {
     let mut app = App::default();
@@ -23,13 +23,17 @@ fn shows_immediately_left_of_cwd_without_dim_on_the_key() {
     let buffer = bottom_bar(&mut app, 120);
     let row = bottom_bar_row(&mut app, 120);
 
-    assert!(row.starts_with("MISTTy · ← sessions · /tmp/project "), "{row:?}");
     assert!(
-        !buffer[(9, 0)].modifier.contains(Modifier::DIM),
+        row.starts_with("MISTTy · ← sessions · /tmp/project "),
+        "{row:?}"
+    );
+    let key = "MISTTy · ".chars().count() as u16;
+    assert!(
+        !buffer[(key, 0)].modifier.contains(Modifier::DIM),
         "keybinding glyph must not be dimmed"
     );
-    assert!(buffer[(9, 0)].modifier.contains(Modifier::BOLD));
-    // Navigation mode's cwd highlight starts at the path, past the brand and hint.
+    assert!(buffer[(key, 0)].modifier.contains(Modifier::BOLD));
+    // Navigation mode's cwd highlight starts at the path, past the hint.
     assert_eq!(
         app.view.footer_cwd_area.x,
         "MISTTy · ← sessions · ".chars().count() as u16
@@ -93,11 +97,16 @@ fn drops_before_shrinking_gauges_or_pushing_the_cwd_past_its_floor() {
     // Narrow row: hint drops first so the cwd floor and gauge stay intact.
     let narrow = bottom_bar_row(&mut app, 30);
     assert_eq!(narrow.trim_end(), "MISTTy · …/vibe/cli-rust ⧉");
+    assert!(bottom_bar_last_row(&mut app, 30)
+        .trim_end()
+        .ends_with("ctx ▎      23k/600k"));
 
-    // Wide row: hint stays beside the full path; the gauge keeps its own row.
+    // Wide row with full bar gauge: hint stays beside the path.
     let wide = bottom_bar_row(&mut app, 120);
     assert!(wide.starts_with("MISTTy · ← sessions · ~/work/dashboard/vibe/cli-rust "));
-    assert!(wide.trim_end().ends_with("~/work/dashboard/vibe/cli-rust"));
+    assert!(bottom_bar_last_row(&mut app, 120)
+        .trim_end()
+        .ends_with("ctx ▎      23k/600k"));
 }
 
 #[test]

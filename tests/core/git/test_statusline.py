@@ -1,4 +1,4 @@
-"""Tests for vibe.core.git.statusline parsers."""
+"""Tests for vibe.core.git.statusline parsers (MTY-1255)."""
 
 from __future__ import annotations
 

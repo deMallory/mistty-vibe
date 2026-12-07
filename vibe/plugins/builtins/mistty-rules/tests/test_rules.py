@@ -259,6 +259,45 @@ class Hooks(unittest.TestCase):
         payload = json.loads(output)
         return payload.get("hook_specific_output", {}).get("additional_context", "")
 
+    def corpus_record(self, session_id: str) -> Path:
+        store = Path(self.env["VIBE_HOME"]) / "mistty-hub" / "rules"
+        return injection.corpus_record_path(store, session_id)
+
+    def test_a_prompt_records_the_corpus_this_session_loaded(self) -> None:
+        event = hook_event(hook_event_name="pre_agent", prompt="hello")
+        self.run_hook(PROMPT_HOOK, event)
+
+        self.assertEqual(
+            self.corpus_record("s1").read_text(encoding="utf-8"), str(PLUGIN / "corpus")
+        )
+
+    def test_a_kept_record_is_touched_so_pruning_spares_it(self) -> None:
+        event = hook_event(hook_event_name="pre_agent", prompt="hello")
+        self.run_hook(PROMPT_HOOK, event)
+        record = self.corpus_record("s1")
+        os.utime(record, (1, 1))
+
+        self.run_hook(PROMPT_HOOK, event)
+
+        self.assertGreater(record.stat().st_mtime, 1)
+
+    def test_a_subagent_tool_call_records_its_corpus_too(self) -> None:
+        self.run_hook(
+            FILE_HOOK,
+            hook_event(
+                hook_event_name="post_tool",
+                session_id="sub-1",
+                parent_session_id="s1",
+                tool_name="file_system.read_file",
+                tool_input={"path": "README.md"},
+            ),
+        )
+
+        self.assertEqual(
+            self.corpus_record("sub-1").read_text(encoding="utf-8"),
+            str(PLUGIN / "corpus"),
+        )
+
     def test_a_topic_prompt_gets_matching_rules_as_context(self) -> None:
         text = self.context(
             PROMPT_HOOK,

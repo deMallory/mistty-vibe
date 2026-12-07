@@ -33,6 +33,17 @@ alone turns the ledger on. No url in config and no env var: the plugin stays
 off and says so once per session, naming only the missing piece. No host is
 ever assumed.
 
+For a hosted model, `api_key_env_var` names the variable holding the bearer
+key; when it is unset, the key Vibe stored under that name in the OS keyring is
+used. It can also sit in the `[ledger_model]` table of `config.toml`:
+
+```toml
+[ledger_model]
+url = "https://api.mistral.ai/v1/chat/completions"
+name = "mistral-small-latest"
+api_key_env_var = "MISTRAL_API_KEY"
+```
+
 Below the effective token threshold (estimated from the transcript) nothing
 runs: no model call, no injection, no write. Above it the ledger activates
 for the session.

@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from mistralai_vibe_local_harness.session_api.app_server.session.procedures import (
         AuthoredCallbackResultParams,
     )
+    from mistralai_vibe_local_harness.session_protocol import JsonObject
     from mistralai_vibe_local_harness.vibe import (
         SessionConfig,
         UnifiedHarnessSessionBackendHost,
@@ -66,10 +67,16 @@ class SessionCommands(Protocol):
     """The commands the adapter sends to one root Session and its subagents."""
 
     async def start_turn(
-        self, params: TurnStartParams
-    ) -> CommandResult[StartedTurn]: ...
+        self, params: TurnStartParams, *, content_meta: JsonObject | None = None
+    ) -> CommandResult[StartedTurn]:
+        """``content_meta`` lands on the turn's first content block."""
+        ...
 
-    async def steer_turn(self, params: TurnSteerParams) -> CommandResult[Accepted]: ...
+    async def steer_turn(
+        self, params: TurnSteerParams, *, content_meta: JsonObject | None = None
+    ) -> CommandResult[Accepted]:
+        """``content_meta`` lands on the input's first content block."""
+        ...
 
     async def interrupt_turn(
         self, params: TurnInterruptParams, *, reason: str | None = None
@@ -127,11 +134,23 @@ class DirectCommands(SessionCommands):
         self._session = session
         self._host = host
 
-    async def start_turn(self, params: TurnStartParams) -> CommandResult[StartedTurn]:
-        return turn_started(await self._session.start_turn(params))
+    async def start_turn(
+        self, params: TurnStartParams, *, content_meta: JsonObject | None = None
+    ) -> CommandResult[StartedTurn]:
+        if content_meta is None:
+            return turn_started(await self._session.start_turn(params))
+        return turn_started(
+            await self._session.start_turn(params, content_meta=content_meta)
+        )
 
-    async def steer_turn(self, params: TurnSteerParams) -> CommandResult[Accepted]:
-        return accepted(await self._session.steer_turn(params))
+    async def steer_turn(
+        self, params: TurnSteerParams, *, content_meta: JsonObject | None = None
+    ) -> CommandResult[Accepted]:
+        if content_meta is None:
+            return accepted(await self._session.steer_turn(params))
+        return accepted(
+            await self._session.steer_turn(params, content_meta=content_meta)
+        )
 
     async def interrupt_turn(
         self, params: TurnInterruptParams, *, reason: str | None = None
@@ -153,6 +172,12 @@ class DirectCommands(SessionCommands):
             else self._host.live_child(self._session.session_id, params.session_id)
         )
         if child is None:
+            if self._host is not None and self._host.references_child(
+                self._session.session_id, params.session_id
+            ):
+                from mistralai_vibe_local_harness.vibe import HarnessStaleTurnError
+
+                raise HarnessStaleTurnError(None)
             from mistralai_vibe_local_harness.vibe import HarnessSessionNotFoundError
 
             raise HarnessSessionNotFoundError(params.session_id)

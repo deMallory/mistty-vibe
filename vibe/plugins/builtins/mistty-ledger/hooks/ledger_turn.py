@@ -16,6 +16,7 @@ from pathlib import Path
 import sys
 import traceback
 from typing import Any
+import urllib.error
 
 # Vibe digests the installed folder; a __pycache__ written into it breaks the pin.
 sys.dont_write_bytecode = True
@@ -23,6 +24,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 
+from api_key import api_key
 import ledger
 import ledger_config
 import ledger_model
@@ -34,8 +36,7 @@ from vibe_hook import parent_session_id, project_dir, read_event, respond
 STORE_NAME = "mistty-ledger"
 
 OFF_NOTICE = (
-    "ledger off: no endpoint configured "
-    "(set MISTTY_LEDGER_URL or add url to {config})"
+    "ledger off: no endpoint configured (set MISTTY_LEDGER_URL or add url to {config})"
 )
 
 INJECTION_HEADER = "## Session ledger (earlier turns)\n"
@@ -43,11 +44,26 @@ INJECTION_HEADER = "## Session ledger (earlier turns)\n"
 
 def _complete(config: ledger_config.LedgerConfig) -> ledger.CompleteFn:
     def complete(prompt: str) -> str:
+        try:
+            return ledger_model.chat_complete(
+                url=config.url,
+                model=config.model,
+                prompt=prompt,
+                timeout_s=config.request_timeout_s,
+                api_key=api_key(config.api_key_env_var),
+            )
+        # ConnectionError covers a server that hangs up before replying.
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+            # An error reply is an answer: only a silent endpoint falls back.
+            fallback = config.fallback
+            if fallback is None or isinstance(error, urllib.error.HTTPError):
+                raise
         return ledger_model.chat_complete(
-            url=config.url,
-            model=config.model,
+            url=fallback.url,
+            model=fallback.model,
             prompt=prompt,
             timeout_s=config.request_timeout_s,
+            api_key=api_key(fallback.api_key_env_var),
         )
 
     return complete
@@ -92,7 +108,12 @@ def _off_notice(store: Path, session_id: str, state: dict[str, Any]) -> None:
     respond({"system_message": OFF_NOTICE.format(config=config_rel)})
 
 
-def pre_agent(event: dict[str, Any], store: Path, session_id: str, config: ledger_config.LedgerConfig) -> None:
+def pre_agent(
+    event: dict[str, Any],
+    store: Path,
+    session_id: str,
+    config: ledger_config.LedgerConfig,
+) -> None:
     prompt = event.get("prompt")
     if not isinstance(prompt, str) or not prompt.strip():
         return
@@ -109,13 +130,16 @@ def pre_agent(event: dict[str, Any], store: Path, session_id: str, config: ledge
     injection = ledger.render_injection(chosen, config.injection_budget_chars)
     if injection:
         respond({
-            "hook_specific_output": {
-                "additional_context": INJECTION_HEADER + injection
-            }
+            "hook_specific_output": {"additional_context": INJECTION_HEADER + injection}
         })
 
 
-def post_agent(event: dict[str, Any], store: Path, session_id: str, config: ledger_config.LedgerConfig) -> None:
+def post_agent(
+    event: dict[str, Any],
+    store: Path,
+    session_id: str,
+    config: ledger_config.LedgerConfig,
+) -> None:
     state = ledger_store.load_state(store, session_id)
     transcript_path = _transcript_path(event)
     tokens, activated = _gate(state, config, transcript_path)

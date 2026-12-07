@@ -42,12 +42,12 @@ pub(crate) fn cancel_capture(app: &mut App, keep_selection: bool) {
                 | MouseTarget::LoopsForm
                 | MouseTarget::McpOAuth
                 | MouseTarget::ConnectorAuth
+                | MouseTarget::ModalText
                 | MouseTarget::Onboarding
                 | MouseTarget::OnboardingThemeList
                 | MouseTarget::OnboardingPreview
                 | MouseTarget::OnboardingLinks
                 | MouseTarget::OnboardingInputs
-                | MouseTarget::ModalText
         ) {
             if keep_selection {
                 selection::end_drag(app);

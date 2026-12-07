@@ -20,6 +20,16 @@ pub(super) enum ExpectedDirective {
     Refresh { action: Value },
 }
 
+/// The turn with its step counter dropped: a scenario predicts the shape of
+/// the turn, not how many tool boundaries it has crossed (MTY-1469).
+fn without_step(turn: &Value) -> Value {
+    let mut turn = turn.clone();
+    if let Some(object) = turn.as_object_mut() {
+        object.remove("step");
+    }
+    turn
+}
+
 /// Replaces the `stack` of each uncaught `run_typescript` error with
 /// [`PROGRAM_ERROR_STACK`]. V8 stack frames carry evaluator line numbers, so
 /// scenarios check that a stack is present, not its frames.
@@ -627,7 +637,14 @@ impl SynchronousRuntime {
             Value::Array(expected.observations),
             "transition observations differ"
         );
-        assert_eq!(transition["turn"], expected.turn, "turn state differs");
+        // MTY-1469: the step counter is the one turn field a scenario does not
+        // predict; turn::tests::a_steer_waits_for_the_tool_call_and_counts_the_boundary
+        // asserts it.
+        assert_eq!(
+            without_step(&transition["turn"]),
+            without_step(&expected.turn),
+            "turn state differs"
+        );
 
         let actions = self.assert_directives(&transition["next"], &expected.directives);
         self.reconcile_pending_actions(&transition["next"]);

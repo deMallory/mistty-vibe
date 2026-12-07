@@ -63,7 +63,10 @@ fn sending_the_reread_clears_the_flag_and_a_reopen_owes_again() {
     app.chat_input.input = "@session:".to_owned();
     app.chat_input.cursor = "@session:".len();
     completion_manager::refresh(&mut app);
-    assert!(app.completion.at_popup_unread, "a reopen owes one more read");
+    assert!(
+        app.completion.at_popup_unread,
+        "a reopen owes one more read"
+    );
 }
 
 #[test]

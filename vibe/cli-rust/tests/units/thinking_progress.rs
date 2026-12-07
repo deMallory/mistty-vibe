@@ -1,4 +1,4 @@
-//! The reasoning tail's latest line, ported from the 2.x
+//! The reasoning tail's latest line (MTY-1252), ported from the 2.x
 //! thinking_progress tests.
 
 use vibe_rs::thinking_progress::latest_line;

@@ -1,4 +1,4 @@
-"""Composes next-step suggestions for the attached session, pushed to a client that asked.
+"""Composes next-step suggestions for the attached session, pushed to a client that asked (MTY-1255).
 
 A suggestion only fills the client's input; nothing here submits it, runs a
 shell command, or starts a turn. Labels are template text; only the insert

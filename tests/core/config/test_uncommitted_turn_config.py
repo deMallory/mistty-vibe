@@ -1,4 +1,4 @@
-"""The ``uncommitted_turn_flag_enabled`` setting."""
+"""The ``uncommitted_turn_flag_enabled`` setting (MTY-1249)."""
 
 from __future__ import annotations
 

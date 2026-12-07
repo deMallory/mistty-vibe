@@ -31,7 +31,7 @@ _TABLES = """## Unticketed gaps
 
 | Keybinding | Ticket | Coverage |
 |---|---|---|
-| Ctrl+G external editor | [VIBE-4419](https://linear.app/mistral-ai/issue/VIBE-4419) | Opens the configured editor and restores the resulting multiline draft |
+| Ctrl+G external editor | [VIBE-4419]() | Opens the configured editor and restores the resulting multiline draft |
 | Ctrl+O tool output | VIBE-4423 | Toggles expanded tool output without changing the transcript scroll anchor |
 | Ctrl+Backslash debug console | VIBE-4410 | Opens diagnostics while preserving the conversation underneath the panel |
 | Ctrl+Z suspend | VIBE-4385 | Restores the terminal before suspension and redraws cleanly after resume |"""

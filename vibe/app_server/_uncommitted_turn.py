@@ -1,4 +1,4 @@
-"""Flags a turn that edits files and ends without a commit.
+"""Flags a turn that edits files and ends without a commit (MTY-1249).
 
 The flag is peek metadata on the session row that ``session/list`` and
 ``session/read`` return: the app server computes it, clients only render it.
@@ -126,7 +126,7 @@ class UncommittedTurnFlag:
     ) -> None:
         self._store = store
         self._injected_probe = probe
-        # slice 2: fired with each judged flag and its tree snapshot.
+        # MTY-1249 slice 2: fired with each judged flag and its tree snapshot.
         self._on_flag = on_flag
         self._trust_store: TrustedFoldersManager | None = None
         # asyncio keeps only weak references to tasks.

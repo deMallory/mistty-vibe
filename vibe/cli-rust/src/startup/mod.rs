@@ -65,8 +65,8 @@ pub use launch::{
 };
 pub use reads::{
     read_ask_confirmation_on_exit, read_collapse_turn_details, read_enable_sticky_prompt,
-    read_pr_monitoring, read_show_subagent_status_list, read_show_thinking_nodes, read_tokens,
-    read_vim_keybindings, ConfigRead,
+    read_enable_user_hints, read_pr_monitoring, read_show_subagent_status_list,
+    read_show_thinking_nodes, read_tokens, read_vim_keybindings, ConfigRead,
 };
 
 pub enum StartupEvent {
@@ -160,13 +160,14 @@ pub async fn initialize_connection(client: &Client) -> Result<String> {
         },
         capabilities: ClientCapabilities {
             callback_kinds: CALLBACK_KINDS.iter().map(|k| (*k).into()).collect(),
-            // off unless `[session_peers] enabled` is set in
+            // MTY-1219: off unless `[session_peers] enabled` is set in
             // `$VIBE_HOME/config.toml`; with it off the server never offers the
             // session tools and the wire is unchanged.
             session_peers: crate::server::session_peers::advertised(),
+            child_session_events: true,
             ..Default::default()
         },
-        // the launch claim, presented once; absent means no claim.
+        // MTY-1257: the launch claim, presented once; absent means no claim.
         launch_secret: client.launch_secret(),
     };
     let value = serde_json::to_value(&init)?;

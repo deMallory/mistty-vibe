@@ -21,7 +21,7 @@ use crate::core::wire::message::{Message, ToolOutcome};
 use crate::core::wire::tool::ToolCall;
 
 use super::program::{CheckpointProgramExecution, is_zero};
-use super::schema::{CheckpointExternalTool, CheckpointToolResult};
+use super::schema::{CheckpointContent, CheckpointExternalTool, CheckpointToolResult};
 use super::validate_derived_hook_action_id;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -77,7 +77,7 @@ enum CheckpointToolExecutionState {
         /// Set when a pre-tool hook asked for this approval. Earlier V1
         /// checkpoints do not record it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        hook_reason: Option<Vec<ContentBlock>>,
+        hook_reason: Option<CheckpointContent>,
     },
     DirectAwaitingPreHook {
         hook_binding_ids: Vec<String>,
@@ -135,7 +135,7 @@ impl CheckpointToolExecutionState {
                             model_call_id,
                             ToolOrigin::TopLevel,
                         )?,
-                        hook_reason: hook_reason.clone(),
+                        hook_reason: hook_reason.as_deref().map(CheckpointContent::capture),
                     })
                 }
                 ExternalCallStage::AwaitingPreHook {
@@ -236,7 +236,9 @@ impl CheckpointToolExecutionState {
                     restore_call(call),
                     GrantKey::try_from(grant_key)?,
                     ApprovalName::Direct,
-                    hook_reason,
+                    hook_reason
+                        .map(|reason| reason.restore("approval hook reason content"))
+                        .transpose()?,
                 ),
             )),
             Self::DirectAwaitingPreHook {
@@ -262,7 +264,7 @@ impl CheckpointToolExecutionState {
                 let stage = ExternalCallStage::AwaitingPostHook {
                     hook_action_id: hook_action_id(&call.action_id, HookPoint::PostToolCall),
                     hook_binding_ids,
-                    result: result.restore(),
+                    result: result.restore("post-tool hook result content")?,
                     duration_ms,
                 };
                 Ok(ToolExecutionState::Direct(PendingExternalCall {
@@ -282,7 +284,7 @@ impl CheckpointToolExecutionState {
                 Ok(ToolExecutionState::AwaitingLargeOutputWrite {
                     action_id: action_id::filesystem("write", origin, model_call_id),
                     source,
-                    pending: pending.restore(),
+                    pending: pending.restore()?,
                 })
             }
             Self::Completed { result } => Ok(ToolExecutionState::Completed {
@@ -357,18 +359,19 @@ impl CheckpointPendingLargeOutputWrite {
         })
     }
 
-    fn restore(self) -> PendingWrite {
-        PendingWrite::restore(
+    fn restore(self) -> Result<PendingWrite, String> {
+        Ok(PendingWrite::restore(
             self.relative_path,
             self.serialized,
-            self.original_result.restore(),
+            self.original_result
+                .restore("pending large-output write result content")?,
             self.tool_name,
             CharacterLimits {
                 max_output: self.max_output_characters,
                 model_visible_output: self.model_visible_output_characters,
             },
             self.type_definition,
-        )
+        ))
     }
 }
 

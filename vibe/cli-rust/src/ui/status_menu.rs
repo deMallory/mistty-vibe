@@ -1,5 +1,5 @@
 //! The statusline menu modal: a centered box of label/value rows and the
-//! key-hint footer over the base view.
+//! key-hint footer over the base view (MTY-1252).
 
 use ratatui::layout::Rect;
 use ratatui::Frame;
@@ -74,8 +74,7 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
     let hint_area = Rect {
         x: box_area.x + 2,
         y: box_area.bottom().saturating_sub(2),
-        width: crate::hints::width(&[status_menu::INFO_HINT])
-            .min(box_area.width.saturating_sub(4)),
+        width: crate::hints::width(&[status_menu::INFO_HINT]).min(box_area.width.saturating_sub(4)),
         height: 1,
     };
     crate::mouse::register_region(app, hint_area, MouseTarget::StatusMenuInfo);

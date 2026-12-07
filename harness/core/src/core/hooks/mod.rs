@@ -226,7 +226,9 @@ pub(crate) fn combine_pre_tool_call_outputs(
             PreToolCallOutput::Continue {
                 effective_arguments,
             },
-        ) => PreToolCallOutput::Continue { effective_arguments },
+        ) => PreToolCallOutput::Continue {
+            effective_arguments,
+        },
     }
 }
 

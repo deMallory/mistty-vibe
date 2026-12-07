@@ -15,7 +15,10 @@ impl GrantKey {
 
     /// A hook-forced ask derives its key the same way, with no policy when the
     /// call is not permission-checked at all.
-    pub(crate) fn derive_optional(policy: Option<&PermissionPolicy>, call: &ExternalToolCall) -> Self {
+    pub(crate) fn derive_optional(
+        policy: Option<&PermissionPolicy>,
+        call: &ExternalToolCall,
+    ) -> Self {
         let policy = match policy {
             Some(policy) => {
                 serde_json::to_vec(policy).expect("serializing a permission policy cannot fail")

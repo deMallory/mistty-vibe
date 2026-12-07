@@ -597,7 +597,7 @@ fn finish_agent_completion(
     result: Result<CompletionResult, ProtocolError>,
     determinism: DeterminismContext,
 ) -> Result<Outcome, CoreError> {
-    // the reasoning guard stops a call whose reasoning loops. The
+    // MTY-1217: the reasoning guard stops a call whose reasoning loops. The
     // first stop resends the call with a note to act; a second ends the turn.
     let result = match result {
         Ok(result) => {
@@ -625,7 +625,7 @@ fn finish_agent_completion(
             };
         }
         Err(error) => {
-            // on a retryable provider failure past the normal
+            // MTY-1217: on a retryable provider failure past the normal
             // retries, park the turn and let the Runtime probe with backoff;
             // the client sees a waiting status, not an error.
             if let Some(outcome) = park_on_provider_outage(state, &error, determinism)? {
@@ -830,6 +830,7 @@ fn apply_completion_event(
             &active.turn_id,
             state.context.message_count() + 1,
             state.config().settings.tools.permissions.as_ref(),
+            state.program_limit(active),
         );
         resolve_completion(
             CandidateContext::new(
@@ -1046,7 +1047,12 @@ fn apply_tool_batch_transition(
     let ToolBatchTransition {
         resolution,
         observations,
+        program_calls,
     } = transition;
+    state
+        .require_active_mut()?
+        .program_calls
+        .extend(program_calls);
     let mut outcome = Outcome::quiet();
     for observation in observations {
         outcome.observe(observation);
@@ -1057,11 +1063,16 @@ fn apply_tool_batch_transition(
             Outcome::actions(actions)
         }
         ToolBatchResolution::ContinueTurn { messages } => {
+            // MTY-1469: a tool boundary is exactly here, so the steer gate's
+            // step counter advances before the next model step is planned.
+            let active = state.require_active_mut()?;
+            active.step = active.step.saturating_add(1);
             state
                 .context
                 .extend_current_turn(messages.into_iter().map(StoredMessage::visible));
             state.mark_model_input_ready()?;
             let turn_settings = &state.config().settings.turn;
+            let program_calls = state.require_active()?.program_calls.as_slice();
             let max_iterations = turn_settings.max_iterations;
             // Pending steering or a notification can change the model's next call, so it
             // reaches the model before the turn stops.
@@ -1069,10 +1080,19 @@ fn apply_tool_batch_transition(
                 && turn_settings
                     .max_identical_tool_failures
                     .is_some_and(|limit| {
-                        repeated_tool_failure::limit_reached(&state.context, limit)
+                        repeated_tool_failure::limit_reached(&state.context, program_calls, limit)
                     });
             let iterations = state.require_active()?.iterations;
+            if !repeated_failure
+                && let Some(limit) = state.config().settings.turn.max_identical_tool_failures
+            {
+                let mut programs = std::mem::take(&mut state.require_active_mut()?.program_calls);
+                repeated_tool_failure::retain_counted(&state.context, &mut programs, limit);
+                state.require_active_mut()?.program_calls = programs;
+            }
             if repeated_failure {
+                // TODO: this stop does not say whether a program or a direct call reached the
+                // limit, so a host cannot count the two apart.
                 finish_completed_turn(
                     state,
                     vec![ContentBlock::text(repeated_tool_failure::STOP_MESSAGE)],
@@ -1425,6 +1445,7 @@ fn start_turn(
         )?;
         state.turn = TurnState::Active(ActiveTurn {
             turn_id: turn_id.clone(),
+            step: 0,
             iterations: 0,
             phase: ActivePhase::AwaitingHook { pending },
             pending_context: Vec::new(),
@@ -1438,6 +1459,7 @@ fn start_turn(
             input_reduced: false,
             hold_requested: false,
             in_talk: false,
+            program_calls: Vec::new(),
         });
         return Ok(Outcome::action(pending_single_action(state)?));
     }
@@ -1541,6 +1563,7 @@ fn commit_turn(
     let phase = next_completion(state)?;
     state.turn = TurnState::Active(ActiveTurn {
         turn_id,
+        step: 0,
         iterations: 0,
         phase,
         pending_context: Vec::new(),
@@ -1554,6 +1577,7 @@ fn commit_turn(
         input_reduced: false,
         hold_requested: false,
         in_talk: false,
+        program_calls: Vec::new(),
     });
     let action = pending_single_action(state)?;
     outcome.absorb(outcome_for_action(state, action)?);
@@ -1884,6 +1908,44 @@ mod tests {
         assert!(active.in_talk);
         assert!(!active.hold_requested);
         assert!(turn_outcome(&holding).is_none());
+    }
+
+    /// MTY-1469: a steer asked for while the direct tool ran joins at the next
+    /// boundary, counts that boundary, and never cancels the call.
+    #[test]
+    fn a_steer_waits_for_the_tool_call_and_counts_the_boundary() {
+        let running = advance_llm(
+            started(),
+            assistant_tool("read_file", json!({ "path": "a.txt" })),
+        );
+        let Some(Action::RuntimeBuiltinTool { effect_id, .. }) = running.effect else {
+            panic!("expected a direct tool action");
+        };
+        assert_eq!(running.state.active().unwrap().step, 0);
+
+        let requested = advance(
+            running.state,
+            HarnessCommand::TalkHoldRequested {
+                expected_turn_id: "turn-1".to_string(),
+            },
+        )
+        .unwrap()
+        .state;
+
+        // The request does not cancel the call: the tool still answers, and its
+        // result is the turn's last message.
+        let held = advance_tool(requested, effect_id, json!({ "content": "done" }), None).state;
+
+        let active = held.active().unwrap();
+        assert!(active.in_talk);
+        assert_eq!(active.step, 1);
+        assert!(
+            held.context
+                .messages()
+                .last()
+                .is_some_and(|message| message_role(&message.message) == Role::Tool
+                    && message_text(message).contains("done"))
+        );
     }
 
     #[test]

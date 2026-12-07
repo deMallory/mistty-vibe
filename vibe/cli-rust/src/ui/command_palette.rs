@@ -1,5 +1,5 @@
 //! The command palette modal: a centered box with the search row, the filtered
-//! command and skill rows and the key-hint footer.
+//! command and skill rows and the key-hint footer (MTY-1252).
 
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -69,11 +69,7 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
 fn draw_search(f: &mut Frame, area: Rect, search: &crate::search_field::Search) {
     let buf = f.buffer_mut();
     let muted = theme::muted_style().bg(theme::background());
-    let prompt = if search.focused {
-        SEARCH_PROMPT
-    } else {
-        "  "
-    };
+    let prompt = if search.focused { SEARCH_PROMPT } else { "  " };
     buf.set_stringn(area.x, area.y, prompt, area.width as usize, muted);
     let x = area.x + prompt.width() as u16;
     let room = area.width.saturating_sub(prompt.width() as u16);
@@ -111,7 +107,14 @@ fn draw_list(f: &mut Frame, area: Rect, app: &App) {
         let y = area.y + offset as u16;
         let highlighted = index == selected;
         if highlighted {
-            buf.set_style(Rect { y, height: 1, ..area }, list_cursor::style());
+            buf.set_style(
+                Rect {
+                    y,
+                    height: 1,
+                    ..area
+                },
+                list_cursor::style(),
+            );
         }
         let (text, dim) = list_cursor::styles(highlighted);
         match &items[index] {

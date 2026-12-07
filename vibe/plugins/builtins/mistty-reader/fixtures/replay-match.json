@@ -1,0 +1,60 @@
+{
+  "session": "s1",
+  "cwd": "/work/hub",
+  "now_ms": 1796000000000,
+  "config": {
+    "timeout_s": 5,
+    "max_tokens": 700,
+    "model": "mistral-medium-3.5"
+  },
+  "summary": {
+    "entry": {
+      "session": {
+        "id": "s1",
+        "title": "g7 reader build",
+        "status": { "type": "idle" },
+        "tokenUsage": { "totalTokens": 100 }
+      },
+      "metadata": {
+        "cwd": "/work/hub",
+        "completion_catalogue": "{\"context_window\": 200000}"
+      }
+    }
+  },
+  "history": [
+    ["id-a", "callback", {}, "turn-aa", 1795999400000, 1795999400000, "open"],
+    ["id-c", "message", {}, "turn-cc", 1795999970000, 1795999970000, "done"]
+  ],
+  "incidents": [
+    { "at": "2026-11-30T00:50:00.000Z", "condition": "dirty_turn_end", "episode": "dirty:t1" },
+    { "at": "2026-11-30T00:51:00.000Z", "condition": "wait_open", "episode": "wait:w1" }
+  ],
+  "reply": {
+    "schema_version": "1",
+    "risks": [
+      {
+        "text": "the turn ended with work still uncommitted",
+        "category": "Dirty Turn End",
+        "evidence": [
+          { "card_field": "mind", "source": "listing-summary.json status.type" }
+        ]
+      },
+      {
+        "text": "an ask is still open ten minutes in",
+        "category": "wait_open",
+        "evidence": [
+          { "card_field": "waits", "source": "history-index callback entries" }
+        ]
+      }
+    ],
+    "digest": "One open ask, one uncommitted turn.",
+    "draft_steer": null
+  },
+  "expect": {
+    "outcome": "ok",
+    "codes": ["dirty_turn_end", "wait_open"],
+    "baseline_matched": ["dirty_turn_end", "wait_open"],
+    "new": 0,
+    "digest": "One open ask, one uncommitted turn."
+  }
+}

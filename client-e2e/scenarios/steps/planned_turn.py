@@ -1,4 +1,4 @@
-"""A planned turn renders its plan, live step row, settle and recap."""
+"""A planned turn renders its plan, live step row, settle and recap (MTY-1250 slice 1)."""
 
 from __future__ import annotations
 

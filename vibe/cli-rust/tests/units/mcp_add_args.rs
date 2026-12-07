@@ -3,8 +3,8 @@ use vibe_rs::mcp::add_args::{parse_add_args, MCP_ADD_USAGE};
 
 #[test]
 fn defaults_to_streamable_http_oauth_with_login() {
-    let args = parse_add_args("https://mcp.linear.app/mcp").unwrap();
-    assert_eq!(args.url, "https://mcp.linear.app/mcp");
+    let args = parse_add_args("").unwrap();
+    assert_eq!(args.url, "");
     assert_eq!(args.name, None);
     assert!(args.scopes.is_empty());
     assert_eq!(args.transport, "streamable-http");
@@ -27,9 +27,9 @@ fn keeps_alias_repeated_scopes_transport_and_no_login() {
 
 #[test]
 fn allow_insecure_http_opts_a_lan_url_in() {
-    let args = parse_add_args("http://192.168.0.8:3002/mcp --transport http --allow-insecure-http")
+    let args = parse_add_args("http://192.0.2.x:3002/mcp --transport http --allow-insecure-http")
         .unwrap();
-    assert_eq!(args.url, "http://192.168.0.8:3002/mcp");
+    assert_eq!(args.url, "http://192.0.2.x:3002/mcp");
     assert!(args.allow_insecure_http);
 }
 

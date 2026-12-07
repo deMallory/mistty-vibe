@@ -9,8 +9,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -25,7 +26,7 @@
           "decision": "deny",
           "reason": "You said the tests pass, but no test command ran in this turn. Run them and report what they show, or say plainly that they were not run."
         },
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 1, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     }
   ]

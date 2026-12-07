@@ -1,0 +1,61 @@
+{
+  "session": "s2",
+  "cwd": "/work/hub",
+  "now_ms": 1796000000000,
+  "config": {
+    "timeout_s": 5,
+    "max_tokens": 700,
+    "model": "mistral-medium-3.5"
+  },
+  "summary": {
+    "entry": {
+      "session": {
+        "id": "s2",
+        "title": "a second session",
+        "status": { "type": "running" },
+        "tokenUsage": { "totalTokens": 4096 }
+      },
+      "metadata": {
+        "cwd": "/work/hub",
+        "completion_catalogue": "{\"context_window\": 200000}"
+      }
+    }
+  },
+  "history": [
+    ["id-b", "message", {}, "turn-bb", 1795999990000, 1795999990000, "done"]
+  ],
+  "incidents": [
+    { "at": "2026-11-30T00:50:00.000Z", "condition": "ledger_silent", "episode": "silent:2" }
+  ],
+  "reply": {
+    "schema_version": "1",
+    "risks": [
+      {
+        "text": "the run has no sleep between turns and no commit since it started",
+        "category": "no commit in ninety minutes",
+        "evidence": [
+          { "card_field": "last turn", "source": "history-index" }
+        ]
+      },
+      {
+        "text": "the context is filling up",
+        "category": "context pressure",
+        "evidence": [
+          { "card_field": "context", "source": "listing-summary.json tokenUsage" }
+        ]
+      }
+    ],
+    "digest": "Two risks the hooks did not raise.",
+    "draft_steer": {
+      "text": "Commit before the next slice.",
+      "reason": "no commit in ninety minutes"
+    }
+  },
+  "expect": {
+    "outcome": "ok",
+    "codes": ["no_commit_in_ninety_minutes", "context_pressure"],
+    "baseline_matched": [],
+    "new": 2,
+    "digest": "Two risks the hooks did not raise."
+  }
+}

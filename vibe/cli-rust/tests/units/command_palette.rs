@@ -1,5 +1,5 @@
 //! The Ctrl+P command palette: server-served rows, filtering, navigation and
-//! accept.
+//! accept (MTY-1252).
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 

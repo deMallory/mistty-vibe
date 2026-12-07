@@ -2,8 +2,8 @@
 
 The server rows spawn the server as Vibe would and speak JSON-RPC over its
 stdin/stdout. The last row records the server process's cwd (lsof) and env
-key names (the server's own startup write) into tmp/demo-1204-cwd-probe.log
-and tmp/demo-1204-env-probe.log: the in-repo half of the plan question 5
+key names (the server's own startup write) into tmp/mty-1204-cwd-probe.log
+and tmp/mty-1204-env-probe.log: the in-repo half of the plan question 5
 answer (whether the server inherits the session cwd).
 
 Run from the repo root: uv run --no-sync pytest vibe/plugins/builtins/mistty-workflows
@@ -278,7 +278,7 @@ class ServerProcessProbe(unittest.TestCase):
         spawn_cwd = home / "spawn-cwd"
         spawn_cwd.mkdir()
         plugin_data = home / "logs" / "data" / "s" / "mistty-workflows"
-        env_log = WORKTREE_ROOT / "tmp" / "demo-1204-env-probe.log"
+        env_log = WORKTREE_ROOT / "tmp" / "mty-1204-env-probe.log"
         env_log.parent.mkdir(parents=True, exist_ok=True)
         env_log.unlink(missing_ok=True)
         env = {
@@ -319,7 +319,7 @@ class ServerProcessProbe(unittest.TestCase):
         self.assertIn("PLUGIN_DATA", observed_keys)
         self.assertIn("MISTTY_WORKFLOWS_ENV_LOG", observed_keys)
         self.assertNotIn("VIBE_HOME", observed_keys)
-        log = WORKTREE_ROOT / "tmp" / "demo-1204-cwd-probe.log"
+        log = WORKTREE_ROOT / "tmp" / "mty-1204-cwd-probe.log"
         log.parent.mkdir(parents=True, exist_ok=True)
         log.write_text(
             "workflows MCP server process probe (pytest over real stdio)\n"

@@ -116,7 +116,12 @@ fn summary_with_tool_calls_after_the_fallback_fails_with_its_reason() {
     runtime.apply(
         summary_with_tool_call_completion(&retry, "do not accept this either"),
         failed(turn_id, error.clone())
-            .observe(context_compaction_failed(turn_id, &retry, error.clone(), None))
+            .observe(context_compaction_failed(
+                turn_id,
+                &retry,
+                error.clone(),
+                Some("tool_call"),
+            ))
             .observe(turn_failed(turn_id, error)),
     );
 }
@@ -154,7 +159,12 @@ fn malformed_summary_after_the_fallback_fails_with_its_reason() {
         runtime.apply(
             text_completion(&retry, malformed),
             failed(turn_id, error.clone())
-                .observe(context_compaction_failed(turn_id, &retry, error.clone(), None))
+                .observe(context_compaction_failed(
+                    turn_id,
+                    &retry,
+                    error.clone(),
+                    Some("empty_summary"),
+                ))
                 .observe(turn_failed(turn_id, error)),
         );
     }
@@ -335,7 +345,12 @@ fn a_failed_standalone_request_fails_the_compaction() {
     runtime.apply(
         completion_failed(&fallback, "model_stream_failed", "provider failed again"),
         failed(turn_id, error.clone())
-            .observe(context_compaction_failed(turn_id, &fallback, error.clone(), None))
+            .observe(context_compaction_failed(
+                turn_id,
+                &fallback,
+                error.clone(),
+                None,
+            ))
             .observe(turn_failed(turn_id, error)),
     );
 }

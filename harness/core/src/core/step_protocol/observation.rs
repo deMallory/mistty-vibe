@@ -151,7 +151,7 @@ pub(crate) enum WarningCode {
     /// input schema. The call fails without running.
     PreToolCallArgumentsInvalid,
     /// The turn is parked waiting out a model-provider outage; the Runtime
-    /// probes with backoff and resends the call.
+    /// probes with backoff and resends the call (MTY-1217).
     ProviderOutageWait,
 }
 
@@ -230,7 +230,7 @@ pub(crate) enum Observation {
         trigger: CompactionTrigger,
         error: ProtocolError,
         /// The summary-failure reason, when the failure was a rejected summary;
-        /// absent on an older Core.
+        /// absent on an older Core (MTY-1244).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<CompactionFailureReason>,
     },

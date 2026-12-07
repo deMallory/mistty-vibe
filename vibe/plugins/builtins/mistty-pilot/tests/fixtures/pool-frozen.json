@@ -1,0 +1,41 @@
+{
+  "format": "mistty/haa-g-pilot-pool/v1",
+  "pilot": "g8-fixture",
+  "frozen": true,
+  "frozen_at": "2026-11-30T00:53:20Z",
+  "approved_by": "fixture",
+  "task_count": 2,
+  "steer_sources": [
+    "wait_open",
+    "ask_unanswered",
+    "dirty_turn_end",
+    "ledger_silent"
+  ],
+  "steer_sources_dropped": {
+    "code:limit-reached": "No 3.x condition names an iteration limit end, so the source cannot fire",
+    "code:stall": "No 3.x condition measures turn silence, so the source cannot fire",
+    "code:spin": "As defined (MTY-588) it needs back-to-back reasoning entries with the same text; the lead's turns never produce them, so it cannot fire. Dropped for pilot two, not redefined."
+  },
+  "already_done_share_limit": 0.2,
+  "judging_floor": 5,
+  "max_retries": 1,
+  "tasks": [
+    {
+      "task_id": "TASK-1",
+      "run_order": 1,
+      "repo": "hub",
+      "worktree": "/pilot/one",
+      "domain": "core",
+      "baseline_failure_rate": null
+    },
+    {
+      "task_id": "TASK-2",
+      "run_order": 2,
+      "repo": "new",
+      "worktree": "/pilot/two",
+      "domain": "app-server",
+      "baseline_failure_rate": null
+    }
+  ],
+  "stamp": "sha256:e5073df0f5b0bb063d97c4f05b5a28e5fb5542fa87a7c6aa311d85cc533ae2c0"
+}

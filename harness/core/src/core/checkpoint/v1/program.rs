@@ -14,12 +14,11 @@ use crate::core::tools::execution::external_call::{
     ApprovalName, ExternalCallStage, PendingExternalCall,
 };
 use crate::core::tools::external::{ExternalToolCall, ToolOrigin};
-use crate::core::wire::content::ContentBlock;
 use crate::core::wire::tool::ToolCall;
 
 use super::schema::{
-    CheckpointExternalTool, CheckpointProgramFunction, CheckpointProgrammaticName,
-    CheckpointToolResult,
+    CheckpointContent, CheckpointExternalTool, CheckpointProgramFunction,
+    CheckpointProgrammaticName, CheckpointToolResult,
 };
 use super::tool::{
     capture_external_tool_call, restore_external_tool_call, validate_external_tool_identity,
@@ -179,7 +178,7 @@ impl CheckpointProgramOperation {
                 function: CheckpointProgramFunction::capture(function),
                 execution: CheckpointProgramExternalExecution::Resolved {
                     value: value.clone(),
-                    content: content.clone(),
+                    content: CheckpointContent::capture(content),
                 },
             },
             ProgramOperationRecord::ExternalRejected {
@@ -192,7 +191,7 @@ impl CheckpointProgramOperation {
                 function: CheckpointProgramFunction::capture(function),
                 execution: CheckpointProgramExternalExecution::Rejected {
                     error: error.clone(),
-                    content: content.clone(),
+                    content: CheckpointContent::capture(content),
                 },
             },
         })
@@ -239,7 +238,7 @@ enum CheckpointProgramExternalExecution {
         /// Set when a pre-tool hook asked for this approval. Earlier V1
         /// checkpoints do not record it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        hook_reason: Option<Vec<ContentBlock>>,
+        hook_reason: Option<CheckpointContent>,
     },
     Pending {
         call: CheckpointExternalTool,
@@ -261,11 +260,11 @@ enum CheckpointProgramExternalExecution {
     },
     Resolved {
         value: Value,
-        content: Vec<ContentBlock>,
+        content: CheckpointContent,
     },
     Rejected {
         error: Value,
-        content: Vec<ContentBlock>,
+        content: CheckpointContent,
     },
 }
 
@@ -297,7 +296,7 @@ impl CheckpointProgramExternalExecution {
                     grant_key: grant_key.as_str().to_owned(),
                     programmatic_name: CheckpointProgrammaticName::capture(programmatic_name),
                     call,
-                    hook_reason: hook_reason.clone(),
+                    hook_reason: hook_reason.as_deref().map(CheckpointContent::capture),
                 }
             }
             ExternalCallStage::Pending {
@@ -387,7 +386,9 @@ impl CheckpointProgramExternalExecution {
                     restore_call(call),
                     GrantKey::try_from(grant_key)?,
                     ApprovalName::Programmatic(programmatic_name.restore()),
-                    hook_reason,
+                    hook_reason
+                        .map(|reason| reason.restore("program approval hook reason content"))
+                        .transpose()?,
                 ),
                 None,
             ),
@@ -409,7 +410,7 @@ impl CheckpointProgramExternalExecution {
                 let stage = ExternalCallStage::AwaitingPostHook {
                     hook_action_id: hook_action_id(&call.action_id, HookPoint::PostToolCall),
                     hook_binding_ids,
-                    result: result.restore(),
+                    result: result.restore("program post-tool hook result content")?,
                     duration_ms,
                 };
                 (PendingExternalCall { call, stage }, None)
@@ -419,7 +420,7 @@ impl CheckpointProgramExternalExecution {
                     id,
                     function,
                     value,
-                    content,
+                    content: content.restore("resolved program call content")?,
                 });
             }
             Self::Rejected { error, content } => {
@@ -427,7 +428,7 @@ impl CheckpointProgramExternalExecution {
                     id,
                     function,
                     error,
-                    content,
+                    content: content.restore("rejected program call content")?,
                 });
             }
         };

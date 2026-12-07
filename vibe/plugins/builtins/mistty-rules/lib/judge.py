@@ -1,4 +1,4 @@
-"""Judge-marked corpus rules (, port of 2.x _judge.py).
+"""Judge-marked corpus rules (MTY-1208, port of 2.x _judge.py).
 
 A corpus rule carries judge fields when it is marked for model-based
 enforcement. This module selects and validates those marks. It never calls a

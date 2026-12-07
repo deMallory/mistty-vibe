@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Sequence
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -415,3 +417,98 @@ async def test_a_cleared_conversation_stays_when_the_next_left_the_project() -> 
     listed = await peers.list(SessionPeerListParams(limit=10))
 
     assert [s.session_id for s in listed.sessions] == ["a"]
+
+
+class _SteeredTarget(_HeldElsewhereStore):
+    """The target, held here, running ``turn-1`` at ``step`` (MTY-1469).
+
+    An open records the request; the hold reaches the turn at its next tool
+    boundary, which the read after the open reports.
+    """
+
+    def __init__(self, *, step: int) -> None:
+        super().__init__()
+        self.step = step
+        self.hold_requested = False
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    async def held(
+        self, session_id: str, method: str, params: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        self.calls.append((method, params))
+        if method == "session/read":
+            turn: dict[str, Any] = {
+                "id": "turn-1",
+                "sessionId": session_id,
+                "status": "in_progress",
+                "startedAt": 1,
+                "step": self.step,
+            }
+            if self.hold_requested:
+                turn["held"] = True
+            return {
+                "state": {
+                    "eventId": 1,
+                    "session": {
+                        "id": session_id,
+                        "status": {"type": "running", "activeTurnId": "turn-1"},
+                        "createdAt": 1,
+                        "updatedAt": 1,
+                    },
+                    "turns": [turn],
+                }
+            }
+        if method == "turn/talk/open":
+            self.hold_requested = True
+        return {"accepted": True, "lastEventId": 0}
+
+    async def stored(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        return await self.held(_TARGET, method, params) or {}
+
+
+def _steer_send() -> SessionPeerSendParams:
+    return SessionPeerSendParams(
+        target_session_id=_TARGET,
+        text="the hold is on turn-b, not turn-a",
+        idempotency_key="k-1",
+        sender=SessionMessageSender(session_id="caller"),
+        steer=True,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_steer_marked_send_takes_the_talk_hold_not_the_queue() -> None:
+    routing = _SteeredTarget(step=2)
+
+    answer = await ServedSessionPeers(routing).send(_steer_send())
+
+    methods = [method for method, _ in routing.calls]
+    assert methods == [
+        "session/read",
+        "turn/talk/open",
+        "session/read",
+        "turn/talk/message",
+        "turn/talk/resume",
+    ]
+    assert "session/turn/enqueue" not in methods
+    assert answer.queued is False
+
+
+@pytest.mark.asyncio
+async def test_a_steer_before_step_two_is_refused_and_one_line_is_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VIBE_HOME", str(tmp_path))
+    routing = _SteeredTarget(step=1)
+
+    with pytest.raises(SessionPeerError):
+        await ServedSessionPeers(routing).send(_steer_send())
+
+    methods = [method for method, _ in routing.calls]
+    assert "turn/talk/open" not in methods
+    record = tmp_path / "mistty-hub" / "mistty-steer" / "steers.jsonl"
+    lines = [json.loads(line) for line in record.read_text().splitlines()]
+    assert [(line["outcome"], line["step"]) for line in lines] == [
+        ("refused_before_step_2", 1)
+    ]
+    assert lines[0]["target_session_id"] == _TARGET

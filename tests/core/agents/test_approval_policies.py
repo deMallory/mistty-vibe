@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 
 from tests.conftest import ConfigBuilder, OrchestratorLoader
+from vibe.agents import AgentSafety
 from vibe.core.agents.manager import AgentManager
 from vibe.core.agents.models import (
     BUILTIN_AGENTS,
@@ -13,7 +14,7 @@ from vibe.core.agents.models import (
     ApprovalPolicyName,
     BuiltinAgentName,
 )
-from vibe.core.config import VibeConfigSchema
+from vibe.core.config import ModelConfig, VibeConfigSchema
 from vibe.core.config.harness_files import HarnessFilesManager
 from vibe.core.config.layers.admin import AdminConfigLayer
 from vibe.core.config.layers.growthbook import GrowthbookLayer
@@ -65,7 +66,7 @@ def test_the_builtin_policies_are_the_four_permission_modes() -> None:
         "smart-approve",
         "auto-approve",
     }
-    assert set(BUILTIN_AGENTS) == {"default", "explore", "lean"}
+    assert set(BUILTIN_AGENTS) == {"default", "explore"}
 
 
 class TestStart:
@@ -163,13 +164,13 @@ class TestStart:
         build_config: ConfigBuilder,
         load_orchestrator: OrchestratorLoader[VibeConfigSchema],
     ) -> None:
-        config = build_config(
-            installed_agents=["lean"], default_approval_policy="auto-approve"
+        config = build_config(default_approval_policy="auto-approve")
+
+        agents = AgentManager(
+            load_orchestrator(config), initial_agent=BuiltinAgentName.DEFAULT
         )
 
-        agents = AgentManager(load_orchestrator(config), initial_agent="lean")
-
-        assert agents.active_agent.name == BuiltinAgentName.LEAN
+        assert agents.active_agent.name == BuiltinAgentName.DEFAULT
         assert agents.active_policy.name == ApprovalPolicyName.AUTO_APPROVE
 
     def test_an_agents_bypass_is_ignored(
@@ -268,6 +269,98 @@ class TestAgentSettings:
         assert agents.config.tools["bash"]["allowlist"] == ["git"]
         (reviewer,) = agents.get_subagents()[-1:]
         assert reviewer.overrides["tools"]["bash"]["allowlist"] == ["git"]
+
+    def test_a_safety_at_the_agents_default_asks_for_nothing(
+        self,
+        tmp_path: Path,
+        build_config: ConfigBuilder,
+        load_orchestrator: OrchestratorLoader[VibeConfigSchema],
+    ) -> None:
+        directory = _agents_dir(
+            tmp_path, plain='safety = "neutral"\n', shouted='safety = "NEUTRAL"\n'
+        )
+        config = build_config(agent_paths=[directory], default_approval_policy="ask")
+
+        agents = AgentManager(load_orchestrator(config))
+
+        assert agents.agent_file_issues == ()
+        assert agents.get_agent("plain").safety is AgentSafety.NEUTRAL
+        assert agents.get_agent("shouted").safety is AgentSafety.NEUTRAL
+
+    def test_a_name_matching_the_file_is_not_a_setting(
+        self,
+        tmp_path: Path,
+        build_config: ConfigBuilder,
+        load_orchestrator: OrchestratorLoader[VibeConfigSchema],
+    ) -> None:
+        directory = _agents_dir(
+            tmp_path, glm53_rust='name = "glm53-rust"\n', renamed='name = "other"\n'
+        )
+        config = build_config(agent_paths=[directory], default_approval_policy="ask")
+
+        agents = AgentManager(load_orchestrator(config))
+
+        assert "name" not in agents.get_agent("glm53-rust").overrides
+        assert agents.get_agent("renamed").overrides["name"] == "other"
+
+    def test_a_safety_above_the_agents_default_is_still_reported(
+        self,
+        tmp_path: Path,
+        build_config: ConfigBuilder,
+        load_orchestrator: OrchestratorLoader[VibeConfigSchema],
+    ) -> None:
+        directory = _agents_dir(tmp_path, reckless='safety = "yolo"\n')
+        config = build_config(agent_paths=[directory], default_approval_policy="ask")
+
+        agents = AgentManager(load_orchestrator(config))
+
+        assert [
+            (issue.code, issue.name, issue.key) for issue in agents.agent_file_issues
+        ] == [("agent.setting_ignored", "reckless", "safety")]
+
+    def test_a_legacy_overrides_table_sets_the_agents_model_and_thinking(
+        self,
+        tmp_path: Path,
+        build_config: ConfigBuilder,
+        load_orchestrator: OrchestratorLoader[VibeConfigSchema],
+    ) -> None:
+        directory = _agents_dir(
+            tmp_path,
+            legacy=(
+                'safety = "NEUTRAL"\n[overrides]\nmodel = "custom"\nthinking = "max"\n'
+            ),
+        )
+        config = build_config(
+            agent_paths=[directory],
+            models=[
+                ModelConfig(name="custom-model", provider="mistral", alias="custom")
+            ],
+        )
+
+        agents = AgentManager(load_orchestrator(config), initial_agent="legacy")
+
+        assert agents.agent_file_issues == ()
+        assert agents.active_agent.overrides == {
+            "active_model": "custom",
+            "models": {"custom": {"thinking": "max"}},
+        }
+        assert agents.config.active_model == "custom"
+        assert agents.config.get_active_model().thinking == "max"
+
+    def test_a_legacy_override_without_a_model_cannot_map(
+        self,
+        tmp_path: Path,
+        build_config: ConfigBuilder,
+        load_orchestrator: OrchestratorLoader[VibeConfigSchema],
+    ) -> None:
+        directory = _agents_dir(tmp_path, legacy='[overrides]\nthinking = "max"\n')
+        config = build_config(agent_paths=[directory])
+
+        agents = AgentManager(load_orchestrator(config), initial_agent="legacy")
+
+        # No alias to hang the level on, so the key stays where a typo would and
+        # the config names it when the agent is used.
+        assert agents.active_agent.overrides == {"thinking": "max"}
 
 
 class TestPolicyOverrideScope:

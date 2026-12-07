@@ -94,12 +94,12 @@ async def test_build_proxy_aware_transport_respects_system_trust_store(
 
     monkeypatch.setattr(
         "vibe.utils.http.getproxies",
-        lambda: {"https": "https://secure-proxy.local:8443", "no": "10.0.0.0/8"},
+        lambda: {"https": "https://secure-proxy.local:8443", "no": "192.0.2.x/8"},
     )
     transport = build_proxy_aware_transport(verify=ctx)
     assert isinstance(transport, _EnvProxyTransport)
     try:
-        assert transport._no_proxy == ("10.0.0.0/8",)
+        assert transport._no_proxy == ("192.0.2.x/8",)
         assert transport._direct._pool._ssl_context is ctx
         https_pool = transport._proxies["https"]._pool
         assert isinstance(https_pool, httpcore2.AsyncHTTPProxy)

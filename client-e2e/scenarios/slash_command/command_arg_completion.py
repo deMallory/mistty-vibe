@@ -1,4 +1,4 @@
-"""`/mcp ` completes its subcommands from the server's value lists."""
+"""`/mcp ` completes its subcommands from the server's value lists (MTY-1245)."""
 
 from __future__ import annotations
 

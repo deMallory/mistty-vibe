@@ -23,7 +23,7 @@ fn a_tmux_session_over_ssh_reports_the_outer_terminal() {
         ("TERM", "tmux-256color"),
         ("COLORTERM", "truecolor"),
         ("TMUX", "/tmp/tmux-501/default,1,0"),
-        ("SSH_CONNECTION", "10.0.0.1 5000 10.0.0.2 22"),
+        ("SSH_CONNECTION", "192.0.2.x 5000 192.0.2.x 22"),
         ("SHELL", "/usr/bin/zsh"),
         ("LANG", "en_US.UTF-8"),
     ]);

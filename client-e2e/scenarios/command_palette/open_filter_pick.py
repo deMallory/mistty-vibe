@@ -1,4 +1,4 @@
-"""Ctrl+P opens the palette over the server-served commands; Enter loads the pick."""
+"""Ctrl+P opens the palette over the server-served commands; Enter loads the pick (MTY-1252)."""
 
 from __future__ import annotations
 

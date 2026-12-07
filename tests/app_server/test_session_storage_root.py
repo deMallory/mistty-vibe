@@ -17,6 +17,7 @@ import pytest
 from vibe.app_server._host import HostRequestHandler
 from vibe.app_server._process_services import ProcessServices
 from vibe.app_server._session_backend_port import SessionBackend, SessionBackendHost
+from vibe.app_server._session_hosts import NO_SESSION_HOSTS
 from vibe.app_server._unified_scheduled_loops import unified_session_dir
 from vibe.app_server.server import AppServer
 from vibe.app_server.transport import memory_transport_pair
@@ -65,9 +66,11 @@ def _server(process_services: ProcessServices, host: Any) -> AppServer:
             worktrees=process_services.worktrees,
             experiments=process_services.experiments,
             model_catalog=process_services.model_catalog,
+            session_configs=process_services.session_configs,
         ),
         oidc_tenants=process_services.oidc_tenants,
         platform_credential_lenders=process_services.platform_credential_lenders,
+        session_hosts=NO_SESSION_HOSTS,
     )
     server._connection_attached = True
     return server

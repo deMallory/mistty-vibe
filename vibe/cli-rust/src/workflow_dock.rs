@@ -1,7 +1,7 @@
 //! The workflow dock: the rail's Workflows item and its window. The app
 //! server's `workflows/runs/updated` pushes fill the run list; the window's
 //! keys answer `workflows/control` (a gate answer is a `resume`) through the
-//! session's MCP client.
+//! session's MCP client (MTY-1232).
 
 use std::sync::Arc;
 

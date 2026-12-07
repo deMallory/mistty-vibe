@@ -1,0 +1,16 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mistty-steer",
+  "version": "0.1.0",
+  "description": "A revocable per-session grant for a steer: a send without one is recorded and refused, a send with one is recorded and delivered.",
+  "author": {
+    "name": "deMallory"
+  },
+  "extensions": {
+    "ai.mistral.vibe": {
+      "schemaVersion": 1,
+      "displayName": "MISTTy Steer",
+      "toolNamespace": "mistty_steer"
+    }
+  }
+}

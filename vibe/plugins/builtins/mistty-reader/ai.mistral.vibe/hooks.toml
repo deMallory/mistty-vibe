@@ -1,0 +1,12 @@
+# One script, one point of the turn: it reads hook_event_name from stdin.
+# post_agent is the turn end, so the binding is one reader call per turn end.
+# The hook spawns a detached worker and returns at once: nothing waits on the
+# call, and with no url configured the reader stays off and spawns nothing.
+# Main agent only, so a subagent's turn end fires no call.
+
+[[hooks]]
+name = "reader-turn"
+type = "post_agent"
+match = "main"
+timeout = 10
+command = "python3 \"${PLUGIN_ROOT}/hooks/reader.py\""

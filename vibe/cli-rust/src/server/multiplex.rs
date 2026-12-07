@@ -8,13 +8,14 @@ use std::time::Duration;
 
 use anyhow::Result;
 use serde_json::Value;
-use tokio::sync::mpsc;
+use tokio::process::{ChildStdin, ChildStdout};
+use tokio::sync::{mpsc, watch};
 
 use self::input::{channel_of, ChannelInput, MAX_LINE};
 use self::slots::Slots;
 use super::lines::{Line, LineReader};
 use super::process::write_lines;
-use super::{ChildHandle, Client, Connected, Connection, Launch};
+use super::{ChildHandle, Client, Connected, Connection, Launch, Notification};
 
 /// How long a closed channel waits for the app-server's acknowledgement.
 pub const CLOSE_ACK_TIMEOUT: Duration = Duration::from_secs(15);
@@ -24,7 +25,7 @@ pub struct MuxClient {
     slots: Arc<Slots>,
     child: Mutex<Option<ChildHandle>>,
     /// The per-launch secret (base64) delivered on this process's fd 3
-    ///. Per process, so only one channel of the multiplex can ever
+    /// (MTY-1257). Per process, so only one channel of the multiplex can ever
     /// present it at initialize.
     launch_secret: Option<String>,
 }
@@ -51,7 +52,7 @@ impl MuxClient {
         })
     }
 
-    /// The per-launch secret (base64) of this multiplexed process.
+    /// The per-launch secret (base64) of this multiplexed process (MTY-1257).
     pub fn launch_secret(&self) -> Option<String> {
         self.launch_secret.clone()
     }
@@ -62,22 +63,35 @@ impl MuxClient {
     pub fn open_channel(&self, open: &Value) -> Connected {
         let (lines_tx, lines_rx) = mpsc::unbounded_channel();
         let id = self.slots.register(lines_tx);
-        self.wire(id, lines_rx, open)
+        self.wire(id, lines_rx, Some(open))
+    }
+
+    /// A client for an interactive session, served by a channel opened without
+    /// run options, as a standalone app-server would serve it.
+    pub fn open_session_channel(&self) -> Connected {
+        let (lines_tx, lines_rx) = mpsc::unbounded_channel();
+        let id = self.slots.register(lines_tx);
+        self.wire(id, lines_rx, None)
     }
 
     /// As `open_channel`, or None once the app-server takes no new run.
     pub fn try_open_channel(&self, open: &Value) -> Option<Connected> {
         let (lines_tx, lines_rx) = mpsc::unbounded_channel();
         let id = self.slots.try_register(lines_tx)?;
-        Some(self.wire(id, lines_rx, open))
+        Some(self.wire(id, lines_rx, Some(open)))
     }
 
-    fn wire(&self, id: u64, lines_rx: mpsc::UnboundedReceiver<Vec<u8>>, open: &Value) -> Connected {
+    fn wire(
+        &self,
+        id: u64,
+        lines_rx: mpsc::UnboundedReceiver<Vec<u8>>,
+        open: Option<&Value>,
+    ) -> Connected {
         let (to_writer, from_client) = mpsc::unbounded_channel();
         crate::work::spawn_daemon(slots::forward(
             self.slots.clone(),
             id,
-            open.to_string(),
+            open.map(Value::to_string),
             from_client,
         ));
         let (client, notifications, _crash) = Client::wire(ChannelInput::new(lines_rx), to_writer);
@@ -169,8 +183,28 @@ impl Drop for ChannelGuard {
     }
 }
 
+/// A client alone on a multiplexed app-server's one channel, so its sessions
+/// reach other processes' (MTY-1219). Closing the channel ends the process.
+pub(super) fn wire_alone(
+    stdin: ChildStdin,
+    stdout: ChildStdout,
+) -> (Client, mpsc::Receiver<Notification>, watch::Receiver<bool>) {
+    let (to_child, from_slots) = mpsc::unbounded_channel();
+    write_lines(stdin, from_slots);
+    let slots = Arc::new(Slots::new(to_child));
+    crate::work::spawn_daemon(demux(stdout, slots.clone()));
+    let (lines_tx, lines_rx) = mpsc::unbounded_channel();
+    let id = slots.register(lines_tx);
+    let (to_writer, from_client) = mpsc::unbounded_channel();
+    crate::work::spawn_daemon(async move {
+        slots::forward(slots.clone(), id, None, from_client).await;
+        slots.close_child();
+    });
+    Client::wire(ChannelInput::new(lines_rx), to_writer)
+}
+
 /// Route each child line to its channel; the child's end ends every channel.
-async fn demux(stdout: tokio::process::ChildStdout, slots: Arc<Slots>) {
+async fn demux(stdout: ChildStdout, slots: Arc<Slots>) {
     let mut lines = LineReader::new(stdout, MAX_LINE);
     while let Some(line) = lines.next().await {
         match line {

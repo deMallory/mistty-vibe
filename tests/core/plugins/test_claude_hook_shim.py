@@ -13,7 +13,13 @@ import sys
 from vibe.core.hooks.models import HookType
 from vibe.core.plugins._claude import _adapt_claude_hook_action
 
-SHIM = Path(__file__).resolve().parents[3] / "vibe" / "core" / "plugins" / "_claude_hook_shim.py"
+SHIM = (
+    Path(__file__).resolve().parents[3]
+    / "vibe"
+    / "core"
+    / "plugins"
+    / "_claude_hook_shim.py"
+)
 
 
 def run_shim(command: str, stdin: str = "") -> subprocess.CompletedProcess:
@@ -43,7 +49,9 @@ def adapt_command(hook_type: HookType, command: str) -> str:
 
 
 def test_hook_exiting_two_stays_denied() -> None:
-    result = run_shim("echo denied-by-hook >&2; exit 2", stdin='{"hook_event_name":"pre_tool"}')
+    result = run_shim(
+        "echo denied-by-hook >&2; exit 2", stdin='{"hook_event_name":"pre_tool"}'
+    )
     assert result.returncode == 2
     assert result.stdout == ""
     assert "denied-by-hook" in result.stderr

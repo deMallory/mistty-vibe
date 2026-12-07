@@ -16,19 +16,26 @@ import functools
 import time
 from typing import Literal
 
+from vibe.app_server import _left_turns
 from vibe.app_server._background_worker import BackgroundWorker
 from vibe.app_server._config_changes import ConfigChanges
 from vibe.app_server._experiments_service import ExperimentsService
 from vibe.app_server._governance_feed import GovernanceReports
+from vibe.app_server._http_pool import SharedHttpTransportPool
 from vibe.app_server._keep_awake import KeepAwake
-from vibe.app_server._left_turns import LeftTurns
+from vibe.app_server._left_turns import LeftTurns, ResumeSlots
 from vibe.app_server._listed_rows import ListedRows
+from vibe.app_server._mcp_auth import MCPAuthenticationService
 from vibe.app_server._mcp_discovery_service import MCPDiscoveryService
+from vibe.app_server._mcp_stdio_pool_service import MCPStdioPoolService
 from vibe.app_server._missing_model_warnings import MissingModelWarnings
 from vibe.app_server._model_catalog_service import ModelCatalogService
 from vibe.app_server._open_sessions import OpenSessions
 from vibe.app_server._org_config_service import OrgConfigService
 from vibe.app_server._platform_credential_lenders import PlatformCredentialLenders
+from vibe.app_server._remote_value_service import AccountKey
+from vibe.app_server._scheduled_loop_registry import ScheduledLoopRegistry
+from vibe.app_server._session_config_cache import SessionConfigCache
 from vibe.app_server._session_hosts import SessionHosts
 from vibe.app_server._session_lease_poll import SharedSessionLeases
 from vibe.app_server._session_states import SessionStatesWatch
@@ -36,6 +43,8 @@ from vibe.app_server._skill_shadows import ShadowWarnings
 from vibe.app_server._skill_store_cleanup import SkillStoreCleanup
 from vibe.app_server._skill_watch import SharedSkillWatch
 from vibe.app_server._storage_usage import StorageUsageService
+from vibe.app_server._subscription_index_rebuild import SubscriptionIndexRebuild
+from vibe.app_server._target_runtime import TargetRuntimeHosts
 from vibe.app_server._turns_in_flight import answer_for_process, holding_owners
 from vibe.app_server._turns_in_flight_peers import APP_SERVERS, TurnsInFlightPeers
 from vibe.app_server._uncommitted_turn import UncommittedTurns
@@ -44,6 +53,7 @@ from vibe.app_server._vibe_bot import (
     VibeBotLocalSessions,
     vibe_bot_session_hosts,
 )
+from vibe.app_server._workspace_assets import PluginPackageStores, WorkspaceAssetsCache
 from vibe.app_server._worktree_housekeeping import WorktreeHousekeeping
 from vibe.app_server.connector_catalog import SharedConnectorCatalog
 from vibe.core.identity_cache import IdentityCache
@@ -86,10 +96,13 @@ class ProcessServices:
     worktrees: WorktreeHousekeeping
     experiments: ExperimentsService
     mcp_discovery: MCPDiscoveryService
+    mcp_stdio_pool: MCPStdioPoolService
+    mcp_authentication: MCPAuthenticationService
     skill_shadows: ShadowWarnings
     skill_watch: SharedSkillWatch
     missing_models: MissingModelWarnings
     skill_store: SkillStoreCleanup
+    subscription_index_rebuild: SubscriptionIndexRebuild
     # Every channel's open sessions, so one channel archives another's.
     open_sessions: OpenSessions
     storage_usage: StorageUsageService
@@ -110,6 +123,12 @@ class ProcessServices:
     platform_credential_lenders: PlatformCredentialLenders
     # Turns an earlier process left mid-flight, resumed once per owner.
     left_turns: LeftTurns
+    # The host hooks' governance reports, process-wide: any connection's
+    # governance feed reads them (MTY-1234).
+    governance_reports: GovernanceReports
+    # The uncommitted-turn flags, process-wide: any connection's session rows
+    # read them (MTY-1249).
+    uncommitted_turns: UncommittedTurns
     # The one lease poll every channel's session/lease subscription reads.
     session_leases: SharedSessionLeases
     # Session list rows, so each channel's listing reuses what another read.
@@ -122,20 +141,42 @@ class ProcessServices:
     # How the other multiplexed processes reach this one's turns; started by
     # the multiplexed entry point.
     turns_in_flight_peers: TurnsInFlightPeers
-    # The host hooks' governance reports, process-wide: any connection's
-    # governance feed reads them.
-    governance_reports: GovernanceReports
-    # The uncommitted-turn flags, process-wide: any connection's session rows
-    # read them.
-    uncommitted_turns: UncommittedTurns
     startup_timing: StartupTiming | None = None
     # The state changes of this process's sessions, told to the connections
     # that listen for them.
     session_states: SessionStatesWatch = field(default_factory=SessionStatesWatch)
+    scheduled_loops: ScheduledLoopRegistry = field(
+        default_factory=ScheduledLoopRegistry
+    )
+    target_runtimes: TargetRuntimeHosts = field(default_factory=TargetRuntimeHosts)
+    session_configs: SessionConfigCache = field(default_factory=SessionConfigCache)
+    resume_slots: ResumeSlots | None = None
+    http_pool: SharedHttpTransportPool = field(default_factory=SharedHttpTransportPool)
+    workspace_assets: WorkspaceAssetsCache = field(default_factory=WorkspaceAssetsCache)
+    plugin_stores: PluginPackageStores = field(default_factory=PluginPackageStores)
+
+    def invalidate_account(
+        self, principal: str | None, *, account: AccountKey | None = None
+    ) -> None:
+        target = (
+            principal
+            if principal is not None
+            else (account.principal if account is not None else None)
+        )
+        self.org_config.invalidate_principal(target)
+        self.model_catalog.invalidate_principal(target)
+        self.experiments.invalidate_principal(target)
+        self.connector_catalog.invalidate_principal(target)
+        self.account_reads.invalidate_principal(target)
+        self.identity.invalidate_principal(target)
+        self.skill_catalog.invalidate_principal(target)
+        self.session_configs.invalidate_principal(target)
+        self.mcp_authentication.invalidate_principal(target)
 
     def __post_init__(self) -> None:
         self.org_config.on_changed(lambda _key: self.config_changes.publish())
         self.model_catalog.on_changed(lambda _key: self.config_changes.publish())
+        self.skill_watch.on_change(self.workspace_assets.invalidate_path)
         self.session_states.relay_to(self.turns_in_flight_peers.tell_states_changed)
         self.session_states.on_listening_changed(
             self.turns_in_flight_peers.set_listening_states
@@ -143,31 +184,47 @@ class ProcessServices:
         self.session_states.owned_by(
             functools.partial(holding_owners, self.open_sessions)
         )
+        self.left_turns.on_settled(self.session_states.tell_here)
+        if self.target_runtimes._http_pool is None:
+            self.target_runtimes._http_pool = self.http_pool
 
     @classmethod
     def create(cls, *, startup_timing: StartupTiming | None = None) -> ProcessServices:
         """The production services; an entry point calls this once."""
         background = BackgroundWorker()
         identity = IdentityCache()
+        account_reads = SharedAccountGateway(HttpAccountGateway())
         vibe_bot_sessions = VibeBotLocalSessions(
             client_id_file=VIBE_HOME.path / VIBE_BOT_CLIENT_ID_FILE
         )
         open_sessions = OpenSessions()
-        left_turns = LeftTurns()
+        slots = ResumeSlots(
+            _left_turns._CONCURRENCY, lambda: _left_turns.LAUNCH_STAGGER_S
+        )
+        left_turns = LeftTurns(slots=slots)
+        scheduled_loops = ScheduledLoopRegistry(slots=slots, left_turns=left_turns)
         session_states = SessionStatesWatch()
         session_hosts = vibe_bot_session_hosts(vibe_bot_sessions)
+        http_pool = SharedHttpTransportPool()
         return cls(
             org_config=OrgConfigService(),
-            connector_catalog=SharedConnectorCatalog(identity=identity),
+            connector_catalog=SharedConnectorCatalog(
+                identity=identity, account_reads=account_reads
+            ),
             oidc_tenants=OidcTenantResolver(),
             background=background,
             worktrees=WorktreeHousekeeping(background),
-            experiments=ExperimentsService(),
+            experiments=ExperimentsService(
+                identity=identity, account_reads=account_reads
+            ),
             mcp_discovery=MCPDiscoveryService(),
+            mcp_stdio_pool=MCPStdioPoolService(),
+            mcp_authentication=MCPAuthenticationService(),
             skill_shadows=ShadowWarnings(),
             skill_watch=SharedSkillWatch(),
             missing_models=MissingModelWarnings(),
             skill_store=SkillStoreCleanup(background),
+            subscription_index_rebuild=SubscriptionIndexRebuild(background),
             open_sessions=open_sessions,
             storage_usage=StorageUsageService(background),
             model_catalog=ModelCatalogService(),
@@ -177,6 +234,12 @@ class ProcessServices:
             session_hosts=session_hosts,
             platform_credential_lenders=PlatformCredentialLenders(),
             left_turns=left_turns,
+            governance_reports=GovernanceReports(),
+            uncommitted_turns=UncommittedTurns(),
+            scheduled_loops=scheduled_loops,
+            target_runtimes=TargetRuntimeHosts(http_pool=http_pool),
+            session_configs=SessionConfigCache(),
+            resume_slots=slots,
             session_states=session_states,
             turns_in_flight_peers=TurnsInFlightPeers(
                 answer_for_process(
@@ -188,11 +251,10 @@ class ProcessServices:
             startup_timing=startup_timing,
             session_leases=SharedSessionLeases(),
             listed_rows=ListedRows(),
-            account_reads=SharedAccountGateway(HttpAccountGateway()),
+            account_reads=account_reads,
             identity=identity,
             skill_catalog=SharedSkillCatalog(),
-            governance_reports=GovernanceReports(),
-            uncommitted_turns=UncommittedTurns(),
+            http_pool=http_pool,
         )
 
     async def close(self) -> None:
@@ -200,16 +262,25 @@ class ProcessServices:
         await asyncio.to_thread(self.keep_awake.close)
         try:
             await self.turns_in_flight_peers.close()
+            if self.resume_slots is not None:
+                self.resume_slots.close()
+            await self.scheduled_loops.close()
             await self.left_turns.close()
+            await self.target_runtimes.close()
             await self.worktrees.close()
             await self.skill_watch.close()
             await self.org_config.close()
             await self.connector_catalog.close()
             await self.experiments.close()
             await self.mcp_discovery.close()
+            await self.mcp_stdio_pool.close()
             await self.storage_usage.close()
             await self.model_catalog.close()
             await self.session_leases.close()
+            await self.session_configs.close()
+            await self.http_pool.close()
+            self.workspace_assets.clear()
+            self.plugin_stores.clear()
         finally:
             await self.background.close()
 

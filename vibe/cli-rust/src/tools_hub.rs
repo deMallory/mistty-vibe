@@ -1,5 +1,5 @@
 //! `/tools` hub: the app server's internal tool modules as a list and one
-//! scrollable text, plus the local component pantry panel.
+//! scrollable text, plus the local component pantry panel (MTY-1253).
 //!
 //! The hub tolerates a server without `internal_tools/read` (ADR 0014): the
 //! read fails, the answer row says so, and the local pantry module still
@@ -87,7 +87,10 @@ fn read(app: &mut App, client: &Arc<Client>) {
     app.tools_hub.loading = true;
     spawn_session(app, client, |client, session_id| async move {
         let outcome = client
-            .request(method::INTERNAL_TOOLS_READ, json!({ "sessionId": session_id }))
+            .request(
+                method::INTERNAL_TOOLS_READ,
+                json!({ "sessionId": session_id }),
+            )
             .await
             .map_err(|error| error.to_string())
             .and_then(|result| parse(&result));

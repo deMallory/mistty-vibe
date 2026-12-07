@@ -35,6 +35,7 @@ from mistralai_vibe_local_harness.session_api.app_server.session.models import (
     HistoryEntry,
     MessageHistoryEntry,
 )
+from vibe.app_server._input_origin import InputOrigin
 from vibe.app_server.models import PublicMessageSource
 
 
@@ -83,14 +84,19 @@ def is_user_message(entry: HistoryEntry) -> bool:
 
 
 def message_source(
-    entry: HistoryEntry, opener: TurnOpener | None
+    entry: HistoryEntry, opener: TurnOpener | None, origin: InputOrigin | None = None
 ) -> PublicMessageSource | None:
     """The source of a message entry, given the input that started its Turn.
 
-    ``opener`` is None for a message outside any Turn.
+    ``opener`` is None for a message outside any Turn. ``origin`` is the input
+    origin the caller knows the entry by, and a runtime's word answers
+    ``governor`` before the steer fallthrough reads it as a later user message
+    of the Turn.
     """
     if not is_user_message(entry):
         return "harness"
+    if origin is not None and origin.is_governor:
+        return "governor"
     if opener is None:
         return None
     if opener.is_start_message and opener.entry_id == entry.id:

@@ -10,5 +10,5 @@ request_methods = frozenset({"mcp_catalog/add"})
 screen_contains = (f"Error: {MESSAGE}",)
 screen_excludes = ("mcp_catalog/add failed", "Added OAuth MCP server")
 timeline: Timeline = [
-    "/mcp add https://mcp.linear.app/mcp --name lin2 --scope read --no-login\r"
+    "/mcp add  --name lin2 --scope read --no-login\r"
 ]

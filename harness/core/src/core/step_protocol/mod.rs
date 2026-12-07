@@ -25,8 +25,14 @@ use crate::core::features::compaction::CompactionTrigger;
 use crate::core::features::notifications::Notification;
 use crate::core::features::permissions::{ApprovalFailureReason, ApprovalOutcome};
 use crate::core::features::usage::CommittedTokenUsage;
-use crate::core::hooks::{HookPoint, HookResult};
-use crate::core::wire::completion::CompletionResult;
+use crate::core::helpers::AgentMessageContext;
+use crate::core::hooks::{
+    CompletionHookOutput, HookPoint, HookResult, PreAgentTurnOutput, PreLlmCallOutput,
+    PreToolCallOutput,
+};
+use crate::core::wire::completion::{
+    AgentCompletionAcceptance, CompletionResult, CompletionResultPart,
+};
 use crate::core::wire::content::ContentBlock;
 use crate::core::wire::tool::{ProtocolError, ToolResult};
 use crate::core::wire::user_message::{OutputType, UserMessageMode};
@@ -327,6 +333,49 @@ impl HarnessCommand {
         }
     }
 
+    /// Every content block the command gives Core, in order.
+    pub(crate) fn content_blocks(&self) -> Vec<&ContentBlock> {
+        match self {
+            Self::UserMessage { content, .. }
+            | Self::ContextMessage { content }
+            | Self::ContextInput { content, .. }
+            | Self::TalkMessage { content, .. } => content.iter().collect(),
+            Self::AgentMessage { message, .. } => match message {
+                AgentMessageContext::Task { content, .. }
+                | AgentMessageContext::Message { content, .. } => content.iter().collect(),
+                AgentMessageContext::Result { .. } => Vec::new(),
+            },
+            Self::Notification { notification } => notification.content.iter().collect(),
+            Self::CompletionSucceeded { result, .. } => result
+                .parts
+                .iter()
+                .filter_map(|part| match part {
+                    CompletionResultPart::Content(block) => Some(block),
+                    CompletionResultPart::Semantic(_) => None,
+                })
+                .collect(),
+            Self::HookCompleted { result, .. } => hook_result_content(result),
+            Self::ToolSucceeded { result, .. } | Self::ToolFailed { result, .. } => {
+                result.content().iter().collect()
+            }
+            Self::ApprovalCompleted { .. }
+            | Self::ApprovalFailed { .. }
+            | Self::InstructionsUpsert { .. }
+            | Self::InstructionsDelete { .. }
+            | Self::Compact { .. }
+            | Self::Reconfigure { .. }
+            | Self::CompletionModelInputResyncRequested { .. }
+            | Self::CompletionFailed { .. }
+            | Self::HookFailed { .. }
+            | Self::FilesystemSucceeded { .. }
+            | Self::FilesystemFailed { .. }
+            | Self::FailTurn { .. }
+            | Self::Interrupt { .. }
+            | Self::TalkHoldRequested { .. }
+            | Self::TalkResume { .. } => Vec::new(),
+        }
+    }
+
     pub(crate) fn correlated_action_id(&self) -> Option<&str> {
         match self {
             Self::ApprovalCompleted { action_id, .. }
@@ -356,6 +405,46 @@ impl HarnessCommand {
             | Self::TalkResume { .. } => None,
         }
     }
+}
+
+fn hook_result_content(result: &HookResult) -> Vec<&ContentBlock> {
+    let content = match result {
+        HookResult::PreAgentTurn(
+            PreAgentTurnOutput::Continue {
+                user_content: content,
+            }
+            | PreAgentTurnOutput::Skip { reason: content },
+        )
+        | HookResult::PreLlmCall(PreLlmCallOutput::Skip { reason: content })
+        | HookResult::PostLlmCall(
+            CompletionHookOutput::Retry { feedback: content }
+            | CompletionHookOutput::Reject { reason: content }
+            | CompletionHookOutput::Accept {
+                acceptance: AgentCompletionAcceptance::ReplaceAssistantContent { content },
+            },
+        )
+        | HookResult::PostAgentTurn(
+            CompletionHookOutput::Retry { feedback: content }
+            | CompletionHookOutput::Reject { reason: content }
+            | CompletionHookOutput::Accept {
+                acceptance: AgentCompletionAcceptance::ReplaceAssistantContent { content },
+            },
+        )
+        | HookResult::PreToolCall(
+            PreToolCallOutput::Skip { reason: content }
+            | PreToolCallOutput::Ask { reason: content },
+        ) => content,
+        HookResult::PostToolCall { tool_result } => tool_result.content(),
+        HookResult::PreLlmCall(PreLlmCallOutput::Continue)
+        | HookResult::PostLlmCall(CompletionHookOutput::Accept {
+            acceptance: AgentCompletionAcceptance::Candidate,
+        })
+        | HookResult::PostAgentTurn(CompletionHookOutput::Accept {
+            acceptance: AgentCompletionAcceptance::Candidate,
+        })
+        | HookResult::PreToolCall(PreToolCallOutput::Continue { .. }) => return Vec::new(),
+    };
+    content.iter().collect()
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -421,6 +510,10 @@ pub(crate) enum PendingFilesystemOperationInspection {
     Write { workspace_path: String },
 }
 
+fn is_zero(value: &u32) -> bool {
+    *value == 0
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub(crate) enum Turn {
@@ -436,6 +529,11 @@ pub(crate) enum Turn {
         /// readers see the old shape.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         held: bool,
+        /// MTY-1469: the tool boundaries this turn has reached, so a steer can
+        /// tell where it would land (C-66). Absent while zero, so a journal
+        /// written before the counter reads as the old shape.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        step: u32,
     },
     Completed {
         turn_id: String,

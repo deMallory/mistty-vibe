@@ -1,4 +1,4 @@
-"""`/tools` beside a running turn: no pause and no interrupt, and the turn ends."""
+"""`/tools` beside a running turn: no pause and no interrupt, and the turn ends (MTY-1253)."""
 
 from __future__ import annotations
 

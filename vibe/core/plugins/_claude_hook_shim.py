@@ -23,11 +23,7 @@ def main() -> int:
         sys.stderr.write("usage: python3 _claude_hook_shim.py -- <command>\n")
         return 2
     completed = subprocess.run(
-        sys.argv[2],
-        shell=True,
-        stdin=sys.stdin,
-        stdout=subprocess.PIPE,
-        text=True,
+        sys.argv[2], shell=True, stdin=sys.stdin, stdout=subprocess.PIPE, text=True
     )
     raw = completed.stdout
     out = _translate(raw) if completed.returncode == 0 else raw

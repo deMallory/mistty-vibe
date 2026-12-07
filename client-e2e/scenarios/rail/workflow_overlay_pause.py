@@ -32,6 +32,8 @@ timeline: Timeline = [
     "p",
     # The paused snapshot pins the overlay with the "paused ship it" notice.
     take_snapshot("paused"),
+    # Esc closes the overlay, then the dock back to navigation mode, then returns to the prompt.
+    _fixtures.ESCAPE,
     _fixtures.ESCAPE,
     _fixtures.ESCAPE,
     # A second queued prompt releases the batch the poller's push rides on.

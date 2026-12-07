@@ -1,5 +1,5 @@
 //! The info modal: opened from the statusline menu's `i`, key ownership while
-//! open, and its rows.
+//! open, and its rows (MTY-1252).
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 

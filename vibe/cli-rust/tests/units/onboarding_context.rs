@@ -14,6 +14,15 @@ fn an_unchanged_context_matches_the_launch_snapshot() {
 }
 
 #[test]
+fn a_snapshot_with_sign_in_urls_derived_from_the_console_never_matches() {
+    let snapshot = OnboardingContext {
+        sign_in_urls_derived: true,
+        ..OnboardingContext::default()
+    };
+    assert!(!matches_launch_snapshot(&snapshot.clone(), &snapshot));
+}
+
+#[test]
 fn a_custom_domain_or_url_change_leaves_the_launch_snapshot() {
     let snapshot = OnboardingContext::default();
 
@@ -142,7 +151,7 @@ fn custom_domain_validation_accepts_valid_urls() {
         "http://localhost:8080",
         "localhost",
         "my-company.internal",
-        "192.168.1.10",
+        "192.0.2.x",
         "http://[::1]:8080",
     ] {
         assert!(is_valid_custom_domain(value), "{value}");

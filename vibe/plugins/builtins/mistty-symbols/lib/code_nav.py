@@ -648,7 +648,7 @@ def _dial(path: Path) -> socket.socket | None:
 def host_binary() -> Path | None:
     """The prebuilt host binary a daemon spawn would use, when it exists.
 
-    The pinned prebuilt binary is never compiled here: a missing
+    The pinned prebuilt binary (MTY-1193) is never compiled here: a missing
     one is the ``not_built`` refusal, and callers answer it before any
     indexing starts.
     """

@@ -169,7 +169,7 @@ fn draw_box(app: &App, f: &mut Frame, area: Rect, title: Line<'static>) -> Optio
             };
             let row_hint = hint
                 .as_ref()
-                .filter(|_| row.end() == body.len())
+                .filter(|_| row.index + 1 == usize::from(layout.height()))
                 .map(|(text, style)| (text.as_str(), *style));
             render_body_line(gutter, row, line_sel, caret_col, &styles, row_hint)
         })
@@ -214,7 +214,7 @@ fn caret_position(
     Some(Position::new(x.saturating_add(column as u16), y))
 }
 
-fn composer_layout(app: &App, width: u16) -> ComposerLayout<'_> {
+pub(crate) fn composer_layout(app: &App, width: u16) -> ComposerLayout<'_> {
     let cursor = crate::vim::caret(app);
     ComposerLayout::new(
         &app.chat_input.input,
@@ -240,10 +240,23 @@ pub fn page_cursor(app: &App, down: bool) -> usize {
     layout.page_cursor(rows, down)
 }
 
-/// Move vertically through visual rows, returning the input offset and whether
-/// another row existed in that direction.
+/// Move vertically through visual rows, returning `(target, column, moved)`.
+/// Normal mode passes over caret-only rows.
+pub fn vertical_move(app: &App, down: bool) -> (usize, usize, bool) {
+    let layout = composer_layout(app, app.view.input_area.width);
+    let chat = &app.chat_input;
+    let column = chat
+        .vertical_column
+        .filter(|kept| kept.cursor == chat.cursor && kept.input_len == chat.input.len())
+        .map_or_else(|| layout.column(), |kept| kept.column);
+    let (target, moved) = layout.vertical_move(down, Some(column), crate::vim::normal_caret(app));
+    (target, column, moved)
+}
+
+/// Move vertically through visual rows, returning the input offset and whether another row existed.
 pub fn vertical_cursor(app: &App, down: bool) -> (usize, bool) {
-    composer_layout(app, app.view.input_area.width).vertical_offset(down)
+    let (target, _, moved) = vertical_move(app, down);
+    (target, moved)
 }
 
 /// Base text styles for one row: plain input, and accepted mentions as row-local byte ranges.

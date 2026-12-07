@@ -1,4 +1,4 @@
-"""The decision log feed over the mistty-decisions plugin store."""
+"""The decision log feed over the mistty-decisions plugin store (MTY-1255)."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from vibe.app_server._host import HostRequestHandler
 from vibe.app_server._model import validate_wire
 from vibe.app_server._process_services import ProcessServices
 from vibe.app_server._session_backend_port import SessionBackend, SessionBackendHost
+from vibe.app_server._session_hosts import NO_SESSION_HOSTS
 from vibe.app_server.protocol import (
     EXPERIMENTAL_SERVER_METHODS,
     SERVER_METHODS,
@@ -404,9 +405,11 @@ def _attached_server(
             worktrees=process_services.worktrees,
             experiments=process_services.experiments,
             model_catalog=process_services.model_catalog,
+            session_configs=process_services.session_configs,
         ),
         oidc_tenants=process_services.oidc_tenants,
         platform_credential_lenders=process_services.platform_credential_lenders,
+        session_hosts=NO_SESSION_HOSTS,
     )
     server._connection_attached = True
     return server, client_transport.messages()

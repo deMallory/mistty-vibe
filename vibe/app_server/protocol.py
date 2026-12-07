@@ -47,6 +47,9 @@ from vibe.app_server._connection_protocol import (
     ServerInfo as ServerInfo,
     TransportKind as TransportKind,
 )
+from vibe.app_server._loop_schedule import (
+    ScheduledLoopSchedule as ScheduledLoopSchedule,
+)
 from vibe.app_server._model import ProtocolModel
 from vibe.app_server.config import ConfigView, ProxySettingsView
 from vibe.app_server.models import (
@@ -59,6 +62,7 @@ from vibe.app_server.models import (
     ConnectorCounts,
     ContentBlock,
     DebugLogPage,
+    GrantScope,
     IdentityView,
     ImportHarness,
     ImportHarnessDiscovery,
@@ -121,9 +125,7 @@ from vibe.utils.mcp import MCPAddTransport
 
 SERVER_METHODS: tuple[str, ...] = (
     "account/read",
-    "agents/install",
     "agents/list",
-    "agents/uninstall",
     "artifacts/list",
     "artifacts/markViewed",
     "artifacts/subscribe",
@@ -163,6 +165,7 @@ SERVER_METHODS: tuple[str, ...] = (
     "imports/start",
     "input/resources/read",
     "input/suggestions/watch",
+    "internal_tools/read",
     "goal/clear",
     "goal/get",
     "goal/set",
@@ -174,6 +177,7 @@ SERVER_METHODS: tuple[str, ...] = (
     "loops/delete",
     "loops/list",
     "loops/run",
+    "loops/preview",
     "loops/update",
     "mcp/add",
     "mcp/login",
@@ -250,6 +254,8 @@ SERVER_METHODS: tuple[str, ...] = (
     "session/ready/read",
     "session/ready/wait",
     "session/relocate",
+    "session/rememberedApprovals/list",
+    "session/rememberedApprovals/revoke",
     "session/rename",
     "session/resume",
     "session/rewind",
@@ -274,6 +280,7 @@ SERVER_METHODS: tuple[str, ...] = (
     "setup/oidc-cancel",
     "setup/oidc-probe",
     "setup/oidc-clear",
+    "setup/load-credential",
     "setup/status",
     "setup/store-credential",
     "setup/submit-choices",
@@ -298,6 +305,8 @@ SERVER_METHODS: tuple[str, ...] = (
     "skills/setVersion",
     "skills/updates",
     "skills/versions",
+    "subscriptions/list",
+    "subscriptions/set",
     "storage/leftovers/clean",
     "storage/sessions/delete",
     "storage/usage/read",
@@ -647,13 +656,13 @@ class SessionLeaseEnded(ProtocolModel):
 
 
 class GovernanceStatusWatchParams(ProtocolModel):
-    """the client asks to watch one session's governance status."""
+    """MTY-1234: the client asks to watch one session's governance status."""
 
     session_id: str
 
 
 class GovernanceApproveParams(ProtocolModel):
-    """the launch-owning connection opens one session's governance
+    """MTY-1257: the launch-owning connection opens one session's governance
     gate. All fields beyond ``session_id`` are defaulted for version skew
     (ADR 0014).
     """
@@ -1009,9 +1018,11 @@ SESSION_STATES_CHANGED_METHOD: Final = "session/states/changed"
 class SessionStatesChangedParams(ProtocolModel):
     """Sent to a client that declared ``sessionStates``: the status or the
     open callbacks of one of its owner's root sessions changed, in this
-    process or another multiplexed one. It carries nothing; the client reads
-    again what it shows of them.
+    process or another multiplexed one. ``session_id`` names the root session
+    whose state changed; the client reads again what it shows of it.
     """
+
+    session_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class SessionStatesSubscribeParams(ProtocolModel):
@@ -1172,6 +1183,9 @@ class SessionListParams(ProtocolModel):
     # stamped with the listing connection's owner: the server reopens them
     # after a restart so their loops go on.
     scheduled_loops: bool = Field(default=False, exclude_if=lambda value: not value)
+    include_started_sessions: bool = Field(
+        default=False, exclude_if=lambda value: not value
+    )
 
 
 # Newest first by: ``updated`` the last change; ``bumped`` the last user turn,
@@ -1257,7 +1271,7 @@ PEER_SEND_NOT_DELIVERED_IN_TIME: Final = "not_delivered_in_time"
 PEER_SESSION_BUSY: Final = "session_busy"
 
 # `details.reason` of a peer's `callback/result` refusal: no grant over the
-# target at all, or a grant without the power the callback kind needs.
+# target at all, or a grant without the power the callback kind needs (MTY-1243).
 type PeerAnswerRefusal = Literal["not_granted", "missing_power"]
 PEER_ANSWER_NOT_GRANTED: Final = "not_granted"
 PEER_ANSWER_MISSING_POWER: Final = "missing_power"
@@ -1633,13 +1647,18 @@ class StorageLeftoverFolder(ProtocolModel):
 
 class StorageLeftoverCleanup(ProtocolModel):
     """What ``storage/leftovers/clean`` would remove: worktrees no session
-    claims, and folders of a worktree bucket with no claim and no ``.git``.
-    The server checks each again when asked to remove it.
+    claims (managed or unmanaged linked worktrees in Vibe's buckets), broken
+    managed checkouts (deleted without a Git snapshot, offered unselected and
+    left out of ``reclaimable_bytes``), and folders of a worktree bucket with
+    no claim and no ``.git``. The server checks each again when asked to remove
+    it.
     """
 
     worktree_ids: list[str] = Field(default_factory=list)
+    unverified_worktree_ids: list[str] = Field(default_factory=list)
+    broken_worktree_ids: list[str] = Field(default_factory=list)
     unknown_folders: list[StorageLeftoverFolder] = Field(default_factory=list)
-    # The measured worktrees' sizes and the folders' sizes.
+    # The measured healthy worktrees' sizes and the checked folders' sizes.
     reclaimable_bytes: int = 0
 
 
@@ -1680,6 +1699,7 @@ class StorageUsageReadResponse(ProtocolModel):
 
 class StorageLeftoversCleanParams(ProtocolModel):
     worktree_ids: list[str] = Field(default_factory=list)
+    broken_worktree_ids: list[str] = Field(default_factory=list)
     folder_ids: list[str] = Field(default_factory=list)
 
 
@@ -2578,11 +2598,6 @@ class ConfigReadResponse(ProtocolModel):
     mcp_servers_enabled: int = 0
 
 
-class AgentInstallParams(ProtocolModel):
-    session_id: str
-    agent_name: str
-
-
 class SkillsListParams(ProtocolModel):
     """Without a session, lists what a session opened in ``cwd`` would offer."""
 
@@ -2612,7 +2627,7 @@ class InputCommandArgument(ProtocolModel):
 
 
 class InputCommandSpec(ProtocolModel):
-    """A slash command the server serves; ``description`` defaults so an older client still parses."""
+    """A slash command the server serves; ``description`` defaults so an older client still parses (MTY-1252)."""
 
     aliases: list[str] = Field(default_factory=list)
     arguments: list[InputCommandArgument] = Field(default_factory=list)
@@ -2629,7 +2644,7 @@ class InputResourcesReadResponse(ProtocolModel):
     Completion provider data is owned by the app server and served through this
     read; per-keystroke scoring and popups stay in each client. ``commands``
     and ``valueLists`` serve the slash-command registry (aliases, help text)
-    and its fixed argument value sets; both default so an
+    and its fixed argument value sets (MTY-1245, MTY-1252); both default so an
     older client still parses the read.
     """
 
@@ -2639,6 +2654,23 @@ class InputResourcesReadResponse(ProtocolModel):
     tools: list[InputResourceItem] = Field(default_factory=list)
     commands: list[InputCommandSpec] = Field(default_factory=list)
     value_lists: dict[str, list[str]] = Field(default_factory=dict)
+
+
+class InternalToolsReadParams(ProtocolModel):
+    session_id: str
+
+
+class InternalToolModule(ProtocolModel):
+    """One module of the ``/tools`` hub: the 2.x field names, kept on the wire."""
+
+    id: str
+    title: str
+    summary: str
+    body: str
+
+
+class InternalToolsReadResponse(ProtocolModel):
+    modules: list[InternalToolModule] = Field(default_factory=list)
 
 
 class SkillsLocalListParams(ProtocolModel):
@@ -3114,9 +3146,9 @@ class DiagnosticsMemorySnapshotResponse(ProtocolModel):
     tracemalloc_running: bool
     tracemalloc_top: list[TracemallocSite]
     session_history_entries: int = 0
-    """History entries the session's in-memory state holds."""
+    """History entries the session's in-memory state holds (MTY-1251)."""
     session_retained_output_chars: int = 0
-    """Output chars those entries retain after the retention cap."""
+    """Output chars those entries retain after the retention cap (MTY-1251)."""
 
 
 class ConnectorCatalogToolView(ProtocolModel):
@@ -3476,7 +3508,7 @@ class WorkspaceGitBranchChanges(ProtocolModel):
 
 
 class GitStatusWatchParams(ProtocolModel):
-    """the client asks to watch the attached session's git status."""
+    """MTY-1255: the client asks to watch the attached session's git status."""
 
     session_id: str
 
@@ -3496,7 +3528,7 @@ class GitStatusView(ProtocolModel):
 
 
 class GitStatusUpdatedParams(ProtocolModel):
-    """pushed once at watch, then only when the view changes.
+    """MTY-1255: pushed once at watch, then only when the view changes.
 
     `git` is null when the session has no cwd or the cwd is not a repository.
     """
@@ -3852,9 +3884,18 @@ class SetupStatusResponse(ProtocolModel):
     # The administrator-pinned console URL (`VIBE_CUSTOM_CONSOLE_URL`), when
     # set: the wizard locks its sign-in domain to it.
     pinned_console_url: str | None = None
+    # The provider's sign-in URLs come from console_base_url, not from the
+    # config: the wizard resolves the tenant even when it keeps them.
+    sign_in_urls_derived: bool = Field(
+        default=False, exclude_if=lambda value: not value
+    )
     # The Mistral provider `--setup` also offers when the seeded provider has
     # no browser sign-in (a litellm or local model is active).
     mistral_provider: SetupProviderView | None = None
+    # ``sign_in_urls_derived`` for ``mistral_provider``.
+    mistral_sign_in_urls_derived: bool = Field(
+        default=False, exclude_if=lambda value: not value
+    )
     # The provider's credential source in use, as ``/status`` reports it
     # (``providerAuth/read``); ``process_env`` means a key setup saves is shadowed.
     active_credential_source: ProviderCredentialSourceKind | None = None
@@ -3869,6 +3910,23 @@ class SetupStoreCredentialParams(ProtocolModel):
     provider: str
     api_key: str
     custom_domain: bool = False
+    # A session's directory: the provider is then resolved against the config
+    # that session sees (organization config, project config), so a key can be
+    # stored for a provider only those define. None resolves it against the
+    # user's own config, as the onboarding wizard does.
+    cwd: str | None = None
+
+
+class SetupLoadCredentialParams(ProtocolModel):
+    """A key another app-server process already stored with
+    ``setup/store-credential``: this process only takes it into its own
+    environment, so the keyring is not written again. Answered with a
+    ``SetupStoreCredentialResponse``.
+    """
+
+    provider: str
+    api_key: str
+    cwd: str | None = None
 
 
 class SetupStoreCredentialResponse(ProtocolModel):
@@ -4090,6 +4148,63 @@ class GoalClearResponse(ProtocolModel):
     cleared: bool
 
 
+class RememberedApprovalLifetime(StrEnum):
+    SESSION = auto()
+    PERMANENT = auto()
+
+
+class RememberedApproval(ProtocolModel):
+    id: str
+    lifetime: RememberedApprovalLifetime
+    scopes: list[GrantScope]
+    tool_name: str
+    config_file: str | None = None
+    granted_at: int | None = None
+
+
+class RememberedApprovalsListParams(ProtocolModel):
+    session_id: str
+
+
+class RememberedApprovalsListResponse(ProtocolModel):
+    approvals: list[RememberedApproval]
+
+
+class RememberedApprovalsRevokeParams(ProtocolModel):
+    session_id: str
+    ids: list[str] | None = Field(default=None, min_length=1)
+    lifetime: Literal[RememberedApprovalLifetime.SESSION] | None = None
+
+    @model_validator(mode="after")
+    def validate_target(self) -> RememberedApprovalsRevokeParams:
+        if (self.ids is None) == (self.lifetime is None):
+            raise ValueError("Exactly one of ids or lifetime is required.")
+        return self
+
+
+class RevokeFailureReason(StrEnum):
+    CONFIG_WRITE_FAILED = auto()
+
+
+class RememberedApprovalRevokeFailure(ProtocolModel):
+    id: str
+    reason: RevokeFailureReason
+
+
+class RememberedApprovalsRevokeResponse(ProtocolModel):
+    revoked: list[str]
+    failed: list[RememberedApprovalRevokeFailure]
+    approvals: list[RememberedApproval]
+
+
+class LoopsPreviewParams(ProtocolModel):
+    schedule: ScheduledLoopSchedule
+
+
+class LoopsPreviewResponse(ProtocolModel):
+    next_fire_at: float = Field(allow_inf_nan=False)
+
+
 class LoopsListParams(ProtocolModel):
     session_id: str
 
@@ -4099,15 +4214,27 @@ class LoopsListResponse(ProtocolModel):
 
 
 class LoopsCreateParams(ProtocolModel):
+    """Create a loop on the session.
+
+    Clients send `schedule`. Older clients send exactly one of `interval`
+    (`30s`, `10m`, `2h`, `1d`) or a five-field `cron` expression in the
+    machine's local timezone instead.
+    """
+
     session_id: str
-    # Exactly one of `interval` (`30s`, `10m`, `2h`, `1d`) or a five-field
-    # `cron` expression in the machine's local timezone.
+    schedule: ScheduledLoopSchedule | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     interval: str | None = None
     cron: str | None = Field(default=None, exclude_if=lambda value: value is None)
     prompt: str
 
     @model_validator(mode="after")
     def validate_schedule(self) -> LoopsCreateParams:
+        if self.schedule is not None:
+            if self.interval is not None or self.cron is not None:
+                raise ValueError("Send schedule, or interval or cron, not both.")
+            return self
         if (self.interval is None) == (self.cron is None):
             raise ValueError("Exactly one of interval or cron is required.")
         return self
@@ -4117,10 +4244,46 @@ class LoopsCreateResponse(ProtocolModel):
     loop: ScheduledLoop
 
 
-class LoopsUpdateParams(LoopsCreateParams):
-    # Replaces the loop's schedule and prompt; an unchanged schedule keeps its
-    # next run.
+class LoopsUpdateParams(ProtocolModel):
+    """Replace a loop's prompt and schedule, keeping its id.
+
+    Clients send `schedule` with the loop as they opened it (`expected_prompt`,
+    `expected_schedule`); a loop changed since is a conflict. Older clients send
+    `interval` or `cron` strings instead, with no base.
+    """
+
+    session_id: str
     loop_id: str
+    prompt: str
+    schedule: ScheduledLoopSchedule | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    expected_prompt: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    expected_schedule: ScheduledLoopSchedule | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    interval: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    cron: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode="after")
+    def validate_schedule(self) -> LoopsUpdateParams:
+        if self.interval is not None or self.cron is not None:
+            if self.schedule is not None:
+                raise ValueError("Send schedule, or interval or cron, not both.")
+            if self.interval is not None and self.cron is not None:
+                raise ValueError("At most one of interval or cron is allowed.")
+            return self
+        if (
+            self.schedule is None
+            or self.expected_prompt is None
+            or self.expected_schedule is None
+        ):
+            raise ValueError(
+                "schedule, expectedPrompt and expectedSchedule are required."
+            )
+        return self
 
 
 class LoopsUpdateResponse(ProtocolModel):
@@ -4153,6 +4316,38 @@ class LoopsClearParams(ProtocolModel):
 
 class LoopsClearResponse(ProtocolModel):
     count: int
+
+
+class PublicSubscription(ProtocolModel):
+    """What a client may know of a session's subscription: never its ledger."""
+
+    external_key: str
+    enabled: bool
+    state: Literal["active", "paused", "ended"]
+    pause_reason: str | None = None
+
+
+class SubscriptionsListParams(ProtocolModel):
+    session_id: str
+
+
+class SubscriptionsListResponse(ProtocolModel):
+    # Whether this session can auto-fix its PRs at all: the flags are on and
+    # it runs locally.
+    available: bool
+    subscriptions: list[PublicSubscription]
+    # The session's PRs auto-fix can be turned on for.
+    auto_fixable: list[str] = Field(default_factory=list)
+
+
+class SubscriptionsSetParams(ProtocolModel):
+    session_id: str
+    external_key: str
+    enabled: bool
+
+
+class SubscriptionsSetResponse(ProtocolModel):
+    subscription: PublicSubscription
 
 
 class TelemetryRecordParams(ProtocolModel):
@@ -4550,7 +4745,7 @@ class CallbackCallResponse(ProtocolModel):
 
 
 class CallbackWaitedParams(ProtocolModel):
-    """One open approval or question waited ten minutes."""
+    """One open approval or question waited ten minutes (MTY-531)."""
 
     session_id: str
     callback_id: str
@@ -4560,7 +4755,7 @@ class CallbackWaitedParams(ProtocolModel):
 
 
 class OpenAskWatchParams(ProtocolModel):
-    """the client asks for the open asks of its attached session.
+    """MTY-1255: the client asks for the open asks of its attached session.
 
     Takes no session id: the feed covers the connection's attached root only,
     and its children if read_open_callbacks returns them.
@@ -4596,7 +4791,7 @@ class OpenAskList(ProtocolModel):
 
 
 class DecisionsWatchParams(ProtocolModel):
-    """the client asks to watch one session's decision log.
+    """MTY-1255: the client asks to watch one session's decision log.
 
     The session must be the connection's attached root; any other id is
     NOT_FOUND.
@@ -4606,7 +4801,7 @@ class DecisionsWatchParams(ProtocolModel):
 
 
 class PublicDecisionLine(ProtocolModel):
-    """One line of the root's decision log, as a client renders it.
+    """One line of the root's decision log, as a client renders it (MTY-1255).
 
     The store behind it is the mistty-decisions plugin's on-disk log, which
     keeps no hit count, so `hits` stays at its 2.x default of 1.
@@ -4637,7 +4832,7 @@ class DecisionsUpdatedParams(ProtocolModel):
 
 
 class InputSuggestionsWatchParams(ProtocolModel):
-    """the client asks to watch one session's next-step suggestions.
+    """MTY-1255: the client asks to watch one session's next-step suggestions.
 
     The session must be the connection's attached root; any other id is
     NOT_FOUND. A suggestion only fills the input; nothing auto-submits.
@@ -4876,6 +5071,10 @@ class SessionPeerSendParams(ProtocolModel):
     # A message to the session that started this one, outside a turn it is
     # owed: the turn it starts there owes no reply back.
     report: bool = Field(default=False, exclude_if=lambda value: not value)
+    # MTY-1469: a governor steer. The served send routes it to the target's
+    # running turn over the talk hold (ADR 0033) instead of enqueueing it, and
+    # refuses it below that turn's second step. Absent on an ordinary send.
+    steer: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class SessionPeerSendResponse(ProtocolModel):
@@ -5033,7 +5232,7 @@ class CallbackResultParams(ProtocolModel):
     # No author field on purpose: a peer's identity comes from the
     # connection handshake (``InitializeParams.peer_author_session_id``),
     # never from a field on the request, so a peer cannot name another
-    # session to borrow its grant.
+    # session to borrow its grant (MTY-1243).
     session_id: str
     result: CallbackResult
 
@@ -5044,6 +5243,8 @@ class CallbackResultParams(ProtocolModel):
 
 class CallbackResultResponse(EventWatermarkResponse):
     accepted: Literal[True] = True
+    # What the answer remembered, as the remembered-approvals list shows it.
+    remembered: RememberedApproval | None = None
 
 
 class SessionHistoryClearParams(ProtocolModel):
@@ -5132,6 +5333,18 @@ class ArtifactCreatedParams(EventNotificationParams):
 
 class ArtifactUpdatedParams(EventNotificationParams):
     artifact: PublicSessionArtifact
+
+
+class SubscriptionsUpdatedParams(EventNotificationParams):
+    available: bool
+    subscriptions: list[PublicSubscription]
+    auto_fixable: list[str] = Field(default_factory=list)
+
+
+class SubscriptionsAttentionParams(EventNotificationParams):
+    """A session that is not loaded has subscription events to handle: the
+    client should open it so it can deliver them.
+    """
 
 
 class Notification(ProtocolModel):

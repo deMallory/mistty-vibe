@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "variant": "yellow",
+  "pixels": [
+    "....................",
+    "....................",
+    "......FFFFFFFF......",
+    "......FFFFFFFF......",
+    "....FFFFFFFFFFFF....",
+    "....FFFFFFFFFFFF....",
+    "....FFFFFFFFFFFF....",
+    "....FFFFFFFFFFFF....",
+    "....FFFFFFFFFFFF....",
+    "....FFFFFFFFFFFF....",
+    "......FFFFFFFF......",
+    "......FFFFFFFF......",
+    "........FFFF........",
+    "........FFFF........",
+    "......OOOOOOOO......",
+    "......OOOOOOOO......",
+    "......OOOOOOOO......",
+    "......OOOOOOOO......",
+    "....................",
+    "...................."
+  ]
+}

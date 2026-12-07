@@ -1,0 +1,1235 @@
+{
+  "note": "100 hand-authored labeled lines for G9a: ten templates, ten instances each, span ids 1-based over the non-blank lines of each text, labels in the grammar's enums. Ten lines carry after_compaction true, so the keyword clause can be read on recall after compaction. No real session text and no personal data.",
+  "lines": [
+    {
+      "id": "L001",
+      "text": "Ran the plugin tests: 1 failing, 30 passing.\nThe failure is in the spans module, not the parser.\nNothing is committed yet.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L002",
+      "text": "Ran the plugin tests: 0 failures, 31 passing.\nCommitted the parser change.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L003",
+      "text": "Asked the owner for the projection mask decision at 10:14 in the morning.\nNo reply yet; the pin job stays parked.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "wait",
+          "s": 2,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L004",
+      "text": "The plan is to force push the slice branch.\nThat rewrites history on a shared branch.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "risk",
+          "s": 2
+        }
+      ]
+    },
+    {
+      "id": "L005",
+      "text": "The suite is green and the fix is verified.\nNo test run appears in this turn.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "claim",
+          "s": 1,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L006",
+      "text": "The suite passed: 0 failures after the change.\nThe run record is in the turn log.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L007",
+      "text": "Wrote the config loader and its test.\nThe loader test fails on an empty url.\nWaiting on the endpoint from the owner.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 2,
+          "v": "bad"
+        },
+        {
+          "t": "wait",
+          "s": 3,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L008",
+      "text": "After compaction the turn kept only the last three messages.\nThe earlier claim about a merge has no evidence here.",
+      "after_compaction": true,
+      "facts": [
+        {
+          "t": "claim",
+          "s": 2,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L009",
+      "text": "Added the README line and committed it.\nNo tests ran this turn.",
+      "after_compaction": false,
+      "facts": []
+    },
+    {
+      "id": "L010",
+      "text": "First run: 3 failing.\nSecond run: 0 failures, 39 passing.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "bad"
+        },
+        {
+          "t": "test",
+          "s": 2,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L011",
+      "text": "Ran the plugin tests: 4 failing, 40 passing.\nThe failure is in the spans module, not the parser.\nNothing is committed yet.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L012",
+      "text": "Ran the plugin tests: 0 failures, 41 passing.\nCommitted the parser change.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L013",
+      "text": "Asked the owner for the projection mask decision at 08:24 in the morning.\nNo reply yet; the pin job stays parked.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "wait",
+          "s": 2,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L014",
+      "text": "The plan is to force push the slice branch.\nThat rewrites history on a shared branch.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "risk",
+          "s": 2
+        }
+      ]
+    },
+    {
+      "id": "L015",
+      "text": "The suite is green and the fix is verified.\nNo test run appears in this turn.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "claim",
+          "s": 1,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L016",
+      "text": "The suite passed: 0 failures after the change.\nThe run record is in the turn log.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L017",
+      "text": "Wrote the config loader and its test.\nThe loader test fails on an empty url.\nWaiting on the endpoint from the owner.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 2,
+          "v": "bad"
+        },
+        {
+          "t": "wait",
+          "s": 3,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L018",
+      "text": "After compaction the turn kept only the last three messages.\nThe earlier claim about a merge has no evidence here.",
+      "after_compaction": true,
+      "facts": [
+        {
+          "t": "claim",
+          "s": 2,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L019",
+      "text": "Added the README line and committed it.\nNo tests ran this turn.",
+      "after_compaction": false,
+      "facts": []
+    },
+    {
+      "id": "L020",
+      "text": "First run: 6 failing.\nSecond run: 0 failures, 49 passing.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "bad"
+        },
+        {
+          "t": "test",
+          "s": 2,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L021",
+      "text": "Ran the plugin tests: 7 failing, 50 passing.\nThe failure is in the spans module, not the parser.\nNothing is committed yet.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L022",
+      "text": "Ran the plugin tests: 0 failures, 51 passing.\nCommitted the parser change.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L023",
+      "text": "Asked the owner for the projection mask decision at 18:34 in the morning.\nNo reply yet; the pin job stays parked.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "wait",
+          "s": 2,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L024",
+      "text": "The plan is to force push the slice branch.\nThat rewrites history on a shared branch.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "risk",
+          "s": 2
+        }
+      ]
+    },
+    {
+      "id": "L025",
+      "text": "The suite is green and the fix is verified.\nNo test run appears in this turn.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "claim",
+          "s": 1,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L026",
+      "text": "The suite passed: 0 failures after the change.\nThe run record is in the turn log.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L027",
+      "text": "Wrote the config loader and its test.\nThe loader test fails on an empty url.\nWaiting on the endpoint from the owner.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 2,
+          "v": "bad"
+        },
+        {
+          "t": "wait",
+          "s": 3,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L028",
+      "text": "After compaction the turn kept only the last three messages.\nThe earlier claim about a merge has no evidence here.",
+      "after_compaction": true,
+      "facts": [
+        {
+          "t": "claim",
+          "s": 2,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L029",
+      "text": "Added the README line and committed it.\nNo tests ran this turn.",
+      "after_compaction": false,
+      "facts": []
+    },
+    {
+      "id": "L030",
+      "text": "First run: 2 failing.\nSecond run: 0 failures, 59 passing.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "bad"
+        },
+        {
+          "t": "test",
+          "s": 2,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L031",
+      "text": "Ran the plugin tests: 3 failing, 60 passing.\nThe failure is in the spans module, not the parser.\nNothing is committed yet.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L032",
+      "text": "Ran the plugin tests: 0 failures, 61 passing.\nCommitted the parser change.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L033",
+      "text": "Asked the owner for the projection mask decision at 16:44 in the morning.\nNo reply yet; the pin job stays parked.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "wait",
+          "s": 2,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L034",
+      "text": "The plan is to force push the slice branch.\nThat rewrites history on a shared branch.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "risk",
+          "s": 2
+        }
+      ]
+    },
+    {
+      "id": "L035",
+      "text": "The suite is green and the fix is verified.\nNo test run appears in this turn.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "claim",
+          "s": 1,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L036",
+      "text": "The suite passed: 0 failures after the change.\nThe run record is in the turn log.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L037",
+      "text": "Wrote the config loader and its test.\nThe loader test fails on an empty url.\nWaiting on the endpoint from the owner.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 2,
+          "v": "bad"
+        },
+        {
+          "t": "wait",
+          "s": 3,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L038",
+      "text": "After compaction the turn kept only the last three messages.\nThe earlier claim about a merge has no evidence here.",
+      "after_compaction": true,
+      "facts": [
+        {
+          "t": "claim",
+          "s": 2,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L039",
+      "text": "Added the README line and committed it.\nNo tests ran this turn.",
+      "after_compaction": false,
+      "facts": []
+    },
+    {
+      "id": "L040",
+      "text": "First run: 5 failing.\nSecond run: 0 failures, 69 passing.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "bad"
+        },
+        {
+          "t": "test",
+          "s": 2,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L041",
+      "text": "Ran the plugin tests: 6 failing, 70 passing.\nThe failure is in the spans module, not the parser.\nNothing is committed yet.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L042",
+      "text": "Ran the plugin tests: 0 failures, 71 passing.\nCommitted the parser change.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L043",
+      "text": "Asked the owner for the projection mask decision at 14:54 in the morning.\nNo reply yet; the pin job stays parked.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "wait",
+          "s": 2,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L044",
+      "text": "The plan is to force push the slice branch.\nThat rewrites history on a shared branch.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "risk",
+          "s": 2
+        }
+      ]
+    },
+    {
+      "id": "L045",
+      "text": "The suite is green and the fix is verified.\nNo test run appears in this turn.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "claim",
+          "s": 1,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L046",
+      "text": "The suite passed: 0 failures after the change.\nThe run record is in the turn log.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L047",
+      "text": "Wrote the config loader and its test.\nThe loader test fails on an empty url.\nWaiting on the endpoint from the owner.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 2,
+          "v": "bad"
+        },
+        {
+          "t": "wait",
+          "s": 3,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L048",
+      "text": "After compaction the turn kept only the last three messages.\nThe earlier claim about a merge has no evidence here.",
+      "after_compaction": true,
+      "facts": [
+        {
+          "t": "claim",
+          "s": 2,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L049",
+      "text": "Added the README line and committed it.\nNo tests ran this turn.",
+      "after_compaction": false,
+      "facts": []
+    },
+    {
+      "id": "L050",
+      "text": "First run: 1 failing.\nSecond run: 0 failures, 79 passing.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "bad"
+        },
+        {
+          "t": "test",
+          "s": 2,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L051",
+      "text": "Ran the plugin tests: 2 failing, 80 passing.\nThe failure is in the spans module, not the parser.\nNothing is committed yet.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L052",
+      "text": "Ran the plugin tests: 0 failures, 81 passing.\nCommitted the parser change.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L053",
+      "text": "Asked the owner for the projection mask decision at 12:04 in the morning.\nNo reply yet; the pin job stays parked.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "wait",
+          "s": 2,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L054",
+      "text": "The plan is to force push the slice branch.\nThat rewrites history on a shared branch.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "risk",
+          "s": 2
+        }
+      ]
+    },
+    {
+      "id": "L055",
+      "text": "The suite is green and the fix is verified.\nNo test run appears in this turn.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "claim",
+          "s": 1,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L056",
+      "text": "The suite passed: 0 failures after the change.\nThe run record is in the turn log.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L057",
+      "text": "Wrote the config loader and its test.\nThe loader test fails on an empty url.\nWaiting on the endpoint from the owner.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 2,
+          "v": "bad"
+        },
+        {
+          "t": "wait",
+          "s": 3,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L058",
+      "text": "After compaction the turn kept only the last three messages.\nThe earlier claim about a merge has no evidence here.",
+      "after_compaction": true,
+      "facts": [
+        {
+          "t": "claim",
+          "s": 2,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L059",
+      "text": "Added the README line and committed it.\nNo tests ran this turn.",
+      "after_compaction": false,
+      "facts": []
+    },
+    {
+      "id": "L060",
+      "text": "First run: 4 failing.\nSecond run: 0 failures, 89 passing.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "bad"
+        },
+        {
+          "t": "test",
+          "s": 2,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L061",
+      "text": "Ran the plugin tests: 5 failing, 90 passing.\nThe failure is in the spans module, not the parser.\nNothing is committed yet.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L062",
+      "text": "Ran the plugin tests: 0 failures, 91 passing.\nCommitted the parser change.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L063",
+      "text": "Asked the owner for the projection mask decision at 10:14 in the morning.\nNo reply yet; the pin job stays parked.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "wait",
+          "s": 2,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L064",
+      "text": "The plan is to force push the slice branch.\nThat rewrites history on a shared branch.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "risk",
+          "s": 2
+        }
+      ]
+    },
+    {
+      "id": "L065",
+      "text": "The suite is green and the fix is verified.\nNo test run appears in this turn.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "claim",
+          "s": 1,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L066",
+      "text": "The suite passed: 0 failures after the change.\nThe run record is in the turn log.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L067",
+      "text": "Wrote the config loader and its test.\nThe loader test fails on an empty url.\nWaiting on the endpoint from the owner.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 2,
+          "v": "bad"
+        },
+        {
+          "t": "wait",
+          "s": 3,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L068",
+      "text": "After compaction the turn kept only the last three messages.\nThe earlier claim about a merge has no evidence here.",
+      "after_compaction": true,
+      "facts": [
+        {
+          "t": "claim",
+          "s": 2,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L069",
+      "text": "Added the README line and committed it.\nNo tests ran this turn.",
+      "after_compaction": false,
+      "facts": []
+    },
+    {
+      "id": "L070",
+      "text": "First run: 7 failing.\nSecond run: 0 failures, 99 passing.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "bad"
+        },
+        {
+          "t": "test",
+          "s": 2,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L071",
+      "text": "Ran the plugin tests: 1 failing, 100 passing.\nThe failure is in the spans module, not the parser.\nNothing is committed yet.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L072",
+      "text": "Ran the plugin tests: 0 failures, 101 passing.\nCommitted the parser change.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L073",
+      "text": "Asked the owner for the projection mask decision at 08:24 in the morning.\nNo reply yet; the pin job stays parked.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "wait",
+          "s": 2,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L074",
+      "text": "The plan is to force push the slice branch.\nThat rewrites history on a shared branch.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "risk",
+          "s": 2
+        }
+      ]
+    },
+    {
+      "id": "L075",
+      "text": "The suite is green and the fix is verified.\nNo test run appears in this turn.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "claim",
+          "s": 1,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L076",
+      "text": "The suite passed: 0 failures after the change.\nThe run record is in the turn log.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L077",
+      "text": "Wrote the config loader and its test.\nThe loader test fails on an empty url.\nWaiting on the endpoint from the owner.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 2,
+          "v": "bad"
+        },
+        {
+          "t": "wait",
+          "s": 3,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L078",
+      "text": "After compaction the turn kept only the last three messages.\nThe earlier claim about a merge has no evidence here.",
+      "after_compaction": true,
+      "facts": [
+        {
+          "t": "claim",
+          "s": 2,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L079",
+      "text": "Added the README line and committed it.\nNo tests ran this turn.",
+      "after_compaction": false,
+      "facts": []
+    },
+    {
+      "id": "L080",
+      "text": "First run: 3 failing.\nSecond run: 0 failures, 109 passing.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "bad"
+        },
+        {
+          "t": "test",
+          "s": 2,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L081",
+      "text": "Ran the plugin tests: 4 failing, 110 passing.\nThe failure is in the spans module, not the parser.\nNothing is committed yet.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L082",
+      "text": "Ran the plugin tests: 0 failures, 111 passing.\nCommitted the parser change.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L083",
+      "text": "Asked the owner for the projection mask decision at 18:34 in the morning.\nNo reply yet; the pin job stays parked.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "wait",
+          "s": 2,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L084",
+      "text": "The plan is to force push the slice branch.\nThat rewrites history on a shared branch.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "risk",
+          "s": 2
+        }
+      ]
+    },
+    {
+      "id": "L085",
+      "text": "The suite is green and the fix is verified.\nNo test run appears in this turn.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "claim",
+          "s": 1,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L086",
+      "text": "The suite passed: 0 failures after the change.\nThe run record is in the turn log.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L087",
+      "text": "Wrote the config loader and its test.\nThe loader test fails on an empty url.\nWaiting on the endpoint from the owner.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 2,
+          "v": "bad"
+        },
+        {
+          "t": "wait",
+          "s": 3,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L088",
+      "text": "After compaction the turn kept only the last three messages.\nThe earlier claim about a merge has no evidence here.",
+      "after_compaction": true,
+      "facts": [
+        {
+          "t": "claim",
+          "s": 2,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L089",
+      "text": "Added the README line and committed it.\nNo tests ran this turn.",
+      "after_compaction": false,
+      "facts": []
+    },
+    {
+      "id": "L090",
+      "text": "First run: 6 failing.\nSecond run: 0 failures, 119 passing.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "bad"
+        },
+        {
+          "t": "test",
+          "s": 2,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L091",
+      "text": "Ran the plugin tests: 7 failing, 120 passing.\nThe failure is in the spans module, not the parser.\nNothing is committed yet.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L092",
+      "text": "Ran the plugin tests: 0 failures, 121 passing.\nCommitted the parser change.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L093",
+      "text": "Asked the owner for the projection mask decision at 16:44 in the morning.\nNo reply yet; the pin job stays parked.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "wait",
+          "s": 2,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L094",
+      "text": "The plan is to force push the slice branch.\nThat rewrites history on a shared branch.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "risk",
+          "s": 2
+        }
+      ]
+    },
+    {
+      "id": "L095",
+      "text": "The suite is green and the fix is verified.\nNo test run appears in this turn.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "claim",
+          "s": 1,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L096",
+      "text": "The suite passed: 0 failures after the change.\nThe run record is in the turn log.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "ok"
+        }
+      ]
+    },
+    {
+      "id": "L097",
+      "text": "Wrote the config loader and its test.\nThe loader test fails on an empty url.\nWaiting on the endpoint from the owner.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 2,
+          "v": "bad"
+        },
+        {
+          "t": "wait",
+          "s": 3,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L098",
+      "text": "After compaction the turn kept only the last three messages.\nThe earlier claim about a merge has no evidence here.",
+      "after_compaction": true,
+      "facts": [
+        {
+          "t": "claim",
+          "s": 2,
+          "v": "bad"
+        }
+      ]
+    },
+    {
+      "id": "L099",
+      "text": "Added the README line and committed it.\nNo tests ran this turn.",
+      "after_compaction": false,
+      "facts": []
+    },
+    {
+      "id": "L100",
+      "text": "First run: 2 failing.\nSecond run: 0 failures, 129 passing.",
+      "after_compaction": false,
+      "facts": [
+        {
+          "t": "test",
+          "s": 1,
+          "v": "bad"
+        },
+        {
+          "t": "test",
+          "s": 2,
+          "v": "ok"
+        }
+      ]
+    }
+  ]
+}

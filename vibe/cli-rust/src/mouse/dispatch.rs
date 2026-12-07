@@ -26,7 +26,7 @@ pub(super) fn dispatch(
 ) {
     match target {
         // A right click on a transcript row asks the server to explain that
-        // tool call; the fold toggle keeps the left click.
+        // tool call; the fold toggle keeps the left click (MTY-1252).
         MouseTarget::Transcript
             if matches!(event.kind, MouseEventKind::Down(MouseButton::Right)) =>
         {
@@ -37,7 +37,7 @@ pub(super) fn dispatch(
         }
         MouseTarget::BottomBar => bottom_bar_event(app, client, event),
         // The statusline menu's `i open` hint: a click closes the menu and
-        // opens the info modal.
+        // opens the info modal (MTY-1252).
         MouseTarget::StatusMenuInfo => {
             if matches!(event.kind, MouseEventKind::Down(MouseButton::Left)) {
                 crate::status_menu::close(app);
@@ -311,7 +311,11 @@ fn subagent_list_event(app: &mut App, event: MouseEvent) {
 }
 
 /// Selecting an owned region copies its text; it has no click action.
-fn owned_region_event(app: &mut App, event: MouseEvent, press: fn(&mut App, (u16, u16))) {
+pub(crate) fn owned_region_event(
+    app: &mut App,
+    event: MouseEvent,
+    press: fn(&mut App, (u16, u16)),
+) {
     let at = (event.column, event.row);
     match event.kind {
         MouseEventKind::Down(MouseButton::Left) => press(app, at),
@@ -388,7 +392,7 @@ fn bottom_bar_event(app: &mut App, client: &Arc<Client>, event: MouseEvent) {
                 }
             }
             // A bare click on the bar toggles the statusline menu, open or
-            // closed; a drag still selects text, and the links and
+            // closed (MTY-1252); a drag still selects text, and the links and
             // gauge keep their clicks.
             if matches!(release, Release::Nothing)
                 && !dragged
@@ -532,20 +536,25 @@ pub fn toggle_effect_at(app: &mut App, row: u16) {
         let Some(next) = child.transcript.cycle_fold(expanded, &id, peek_cut) else {
             return;
         };
-        child.transcript_cache.invalidate_layouts();
+        child.transcript_cache.invalidate_layout();
         next
     } else {
         let peek_cut = app.view.transcript.body_outgrows_preview(&id);
         let Some(next) = app.view.transcript.cycle_fold(expanded, &id, peek_cut) else {
             return;
         };
-        app.view.transcript_cache.invalidate_layouts();
+        app.view.transcript_cache.invalidate_layout();
         next
     };
     app.view.fold_target = Some(id.clone());
     // A cycling click ends the chain, so the next click cycles again instead of selecting a word.
     app.selection.chain = Default::default();
-    anchor_toggle(app, row, id, next != crate::transcript::fold::Disclosure::Collapsed);
+    anchor_toggle(
+        app,
+        row,
+        id,
+        next != crate::transcript::fold::Disclosure::Collapsed,
+    );
 }
 
 /// Clamp a screen cell into the modal's painted text area.

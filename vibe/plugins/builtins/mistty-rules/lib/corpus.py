@@ -1,4 +1,4 @@
-"""Parse the rule corpus shipped inside the plugin (, port of 2.x _corpus.py).
+"""Parse the rule corpus shipped inside the plugin (MTY-1208, port of 2.x _corpus.py).
 
 The corpus is the set of files under ``corpus/`` ported from the 2.x
 ``vibe/core/governance/corpus`` export: the writ-native nodes of the user's

@@ -120,13 +120,18 @@ _FORMER_TOOL_DEFAULTS: Mapping[str, Mapping[str, Any]] = {
 # Settings dropped along with the feature they toggled: no value left in a file
 # asks for anything Vibe still does, so none is reported. Each maps to the JSON
 # type it had, for the editor schema.
-_RETIRED_WITHOUT_NOTICE: Mapping[str, str] = {"show_greeting": "boolean"}
+_RETIRED_WITHOUT_NOTICE: Mapping[str, str] = {
+    "installed_agents": "array",
+    "show_greeting": "boolean",
+}
 
 # Keys a model's ``mode="before"`` validator reads and rewrites, so they are
 # not fields but are still used.
 _LEGACY_INPUT_KEYS: Mapping[str, frozenset[str]] = {
     "MCPHttp": frozenset(_LEGACY_STATIC_AUTH_KEYS),
     "MCPStreamableHttp": frozenset(_LEGACY_STATIC_AUTH_KEYS),
+    # `context_window` on a model entry is an alias of `max_context_length`.
+    "ModelConfig": frozenset({"context_window"}),
 }
 
 
@@ -222,6 +227,7 @@ def find_unused_keys(
     """Every key in a checked layer that the schema does not use, in layer order."""
     layers = list(layers)
     mcp_prefixes = _mcp_tool_prefixes(layers)
+    owned_paths = _plugin_owned_paths()
     issues: list[KeyIssue] = []
     for layer, data in layers:
         if layer in _FILTER_LAYERS:
@@ -245,7 +251,30 @@ def find_unused_keys(
                 issues.extend(_tool_issues(layer, value))
             else:
                 issues.extend(_nested_issues(layer, key, field.annotation, value))
-    return issues
+    return [issue for issue in issues if not _owned_by_plugin(issue.path, owned_paths)]
+
+
+def _plugin_owned_paths() -> frozenset[str]:
+    # The manifest scan is lazy: importing it eagerly would put file scanning
+    # on every module import.
+    from vibe.core.config._plugin_tables import plugin_owned_paths
+
+    return plugin_owned_paths()
+
+
+def _owned_by_plugin(path: str, owned_paths: frozenset[str]) -> bool:
+    """Whether an issue's path falls under a config path a plugin owns.
+
+    An owned top-level table also owns every key inside it, including the
+    entries of an array of tables; an owned dotted sub-key owns that one
+    nested report only.
+    """
+    return any(
+        path == owned
+        or path.startswith(f"{owned}.")
+        or ("." not in owned and path.startswith(f"{owned}["))
+        for owned in owned_paths
+    )
 
 
 # Keys one notice names before it only counts the rest.

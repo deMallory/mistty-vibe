@@ -1,4 +1,4 @@
-"""Harness Python tests for the compaction failure reason.
+"""Harness Python tests for the compaction failure reason (MTY-1244).
 
 The tracked harness modules are loaded by path with importlib: a plain
 pytest run imports the gitignored root copy, which lacks these edits, and
@@ -57,11 +57,27 @@ def _install_package() -> None:
     pkg.HarnessSession = type("HarnessSession", (), {})  # type: ignore[attr-defined]
 
 
+def _harness_modules() -> dict[str, types.ModuleType]:
+    return {
+        name: module
+        for name, module in sys.modules.items()
+        if name.split(".")[0] == "mistralai_vibe_local_harness"
+    }
+
+
+def _restore_package(saved: dict[str, types.ModuleType]) -> None:
+    for name in _harness_modules():
+        del sys.modules[name]
+    sys.modules.update(saved)
+
+
+_saved_package = _harness_modules()
 _install_package()
 protocol = _load("mistralai_vibe_local_harness.protocol", PKG_DIR / "protocol.py")
 projection = _load(
     "mistralai_vibe_local_harness.vibe._projection", PKG_DIR / "vibe" / "_projection.py"
 )
+_restore_package(_saved_package)
 
 
 def _observation(reason: str | None) -> object:

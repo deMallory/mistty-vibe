@@ -1,4 +1,4 @@
-"""Harness Python tests for the pre_tool "ask" outcome.
+"""Harness Python tests for the pre_tool "ask" outcome (MTY-1216).
 
 The tracked harness modules are loaded by path with importlib: a plain
 pytest run imports the gitignored root copy, which lacks these edits, and
@@ -17,7 +17,9 @@ import types
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
-PKG_DIR = REPO / "harness" / "runtimes" / "python" / "python" / "mistralai_vibe_local_harness"
+PKG_DIR = (
+    REPO / "harness" / "runtimes" / "python" / "python" / "mistralai_vibe_local_harness"
+)
 
 
 def _load(name: str, path: Path):
@@ -39,6 +41,7 @@ def _install_package() -> None:
     vibe_pkg = types.ModuleType("mistralai_vibe_local_harness.vibe")
     vibe_pkg.__path__ = [str(PKG_DIR / "vibe")]
     sys.modules["mistralai_vibe_local_harness.vibe"] = vibe_pkg
+
     # The native extension is a build artifact the tracked tree does not
     # carry; the pure-Python paths under test never call it.
     class _NativeStub(types.ModuleType):
@@ -56,14 +59,32 @@ def _install_package() -> None:
     pkg.HarnessSession = type("HarnessSession", (), {})  # type: ignore[attr-defined]
 
 
+def _harness_modules() -> dict[str, types.ModuleType]:
+    return {
+        name: module
+        for name, module in sys.modules.items()
+        if name.split(".")[0] == "mistralai_vibe_local_harness"
+    }
+
+
+def _restore_package(saved: dict[str, types.ModuleType]) -> None:
+    for name in _harness_modules():
+        del sys.modules[name]
+    sys.modules.update(saved)
+
+
+_saved_package = _harness_modules()
 _install_package()
 protocol = _load("mistralai_vibe_local_harness.protocol", PKG_DIR / "protocol.py")
 foreign_hooks = _load(
-    "mistralai_vibe_local_harness.vibe._foreign_hooks", PKG_DIR / "vibe" / "_foreign_hooks.py"
+    "mistralai_vibe_local_harness.vibe._foreign_hooks",
+    PKG_DIR / "vibe" / "_foreign_hooks.py",
 )
 local_actions = _load(
-    "mistralai_vibe_local_harness.vibe._local_actions", PKG_DIR / "vibe" / "_local_actions.py"
+    "mistralai_vibe_local_harness.vibe._local_actions",
+    PKG_DIR / "vibe" / "_local_actions.py",
 )
+_restore_package(_saved_package)
 
 
 def test_foreign_hooks_parses_decision_ask() -> None:
@@ -104,7 +125,9 @@ def _ask() -> protocol.RustPreToolCallAsk:
 
 
 def _deny() -> protocol.RustHookSkip:
-    return protocol.RustHookSkip(reason=[protocol.RustTextContentBlock(text="deny-reason")])
+    return protocol.RustHookSkip(
+        reason=[protocol.RustTextContentBlock(text="deny-reason")]
+    )
 
 
 def _allow() -> protocol.RustPreToolCallContinue:

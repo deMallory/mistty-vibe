@@ -1,4 +1,4 @@
-//! The client half of `capabilities.sessionPeers` (, slice 1).
+//! The client half of `capabilities.sessionPeers` (MTY-1219, slice 1).
 //!
 //! The TUI advertises the capability only when the user turned it on: the
 //! `[session_peers] enabled` key in `$VIBE_HOME/config.toml` defaults off
@@ -147,12 +147,9 @@ pub fn list(home: &Path, params: &ListParams, caller: Option<&str>) -> Value {
         }
     }
     rows.retain(|(_, row)| {
-        params
-            .statuses
-            .as_ref()
-            .map_or(true, |statuses| {
-                statuses.iter().any(|status| row["status"] == *status)
-            })
+        params.statuses.as_ref().map_or(true, |statuses| {
+            statuses.iter().any(|status| row["status"] == *status)
+        })
     });
     rows.sort_by(|(a, _), (b, _)| b.cmp(a));
     let total = rows.len();
@@ -268,9 +265,7 @@ pub fn read(home: &Path, params: &ReadParams) -> Value {
     }
     let mut messages = transcript(&unified_dir(home, &params.target_session_id));
     if !params.include_tool_calls {
-        messages.retain(|entry| {
-            matches!(entry["role"].as_str(), Some("user") | Some("assistant"))
-        });
+        messages.retain(|entry| matches!(entry["role"].as_str(), Some("user") | Some("assistant")));
     }
     // The latest page unless `cursor` asks for the one before an earlier page.
     let end = params
@@ -320,8 +315,7 @@ fn transcript(dir: &Path) -> Vec<Value> {
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for chunk in chunks {
         let Some(name) = chunk.as_str() else { continue };
-        let Ok(text) =
-            std::fs::read_to_string(dir.join("chunks").join(format!("{name}.json")))
+        let Ok(text) = std::fs::read_to_string(dir.join("chunks").join(format!("{name}.json")))
         else {
             continue;
         };

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use crate::common::self_exec::{self_launch, send};
 use serde_json::{json, Value};
 use vibe_rs::server::multiplex::CLOSE_ACK_TIMEOUT;
-use vibe_rs::server::{notification, Connected, MuxClient};
+use vibe_rs::server::{notification, Client, Connected, MuxClient};
 
 /// Answers `test/*` methods per channel; never acknowledges closing a channel opened as `silent`.
 #[test]
@@ -24,7 +24,10 @@ fn fake_mux_server() {
         }
         let message = &frame["message"];
         if message.is_null() {
-            if opens[&channel]["runId"] != "silent" {
+            if !opens
+                .get(&channel)
+                .is_some_and(|open| open["runId"] == "silent")
+            {
                 send(json!({"channelId": channel, "message": null}));
             }
             continue;
@@ -54,11 +57,34 @@ fn fake_mux_server() {
     }
 }
 
-fn spawn_mux() -> MuxClient {
+fn mux_launch() -> vibe_rs::server::Launch {
     let mut launch = self_launch(&test_name!("fake_mux_server"));
     // `--` makes the app-server's `--multiplex` one more test name filter.
     launch.args.push("--".into());
-    MuxClient::spawn(&launch).unwrap()
+    launch
+}
+
+fn spawn_mux() -> MuxClient {
+    MuxClient::spawn(&mux_launch()).unwrap()
+}
+
+#[tokio::test]
+async fn a_session_peers_client_owns_a_multiplexed_app_server_that_ends_with_it() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.path().join("config.toml"),
+        "[session_peers]\nenabled = true\n",
+    )
+    .unwrap();
+    std::env::set_var("VIBE_HOME", home.path());
+    let (client, child, mut notifications, _crash) = Client::spawn(mux_launch()).await.unwrap();
+
+    client.request("test/notify", json!({})).await.unwrap();
+    assert_eq!(notifications.recv().await.unwrap().params["channel"], "1");
+
+    client.close_stdin().await;
+    let status = child.wait_with_grace().await;
+    assert!(status.is_some_and(|status| status.success()), "{status:?}");
 }
 
 fn open(mux: &MuxClient, run_id: &str) -> Connected {

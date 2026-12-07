@@ -1,4 +1,4 @@
-//! The paint pass (slice 3, docs/design/html-to-tui-pipeline.md 7.4).
+//! The paint pass (MTY-715 slice 3, docs/design/html-to-tui-pipeline.md 7.4).
 //!
 //! Every node paints into its laid-out rectangle: a styled box fills its
 //! cells with the token's ground, a text leaf renders its glyphs with the

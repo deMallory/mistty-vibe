@@ -33,16 +33,15 @@ pub(super) struct Painted<'a> {
 pub(crate) fn selection_slice(app: &App) -> Option<SelectionSlice> {
     let selection = app.selection.region.as_ref()?;
     let view = &app.view;
-    let width = view.selection_region.content().width;
-    if width == 0 {
-        return None;
-    }
-
     // The child view's selection must extract the child's document: the
     // render swap is over by the time the overlay runs.
     let (transcript, cache) = crate::subagents::active_transcript(app);
+    let width = cache.width();
+    if width == 0 {
+        return None;
+    }
     let banner = super::banner(app, width, transcript.is_empty());
-    let layout = cache.layout(transcript.revision(), width)?;
+    let layout = cache.layout(transcript.revision())?;
     let spacer = view.queue_spacer;
     let total = document_height(banner.lines(), layout, width).saturating_add(spacer.height);
     let start = selection.anchor.1.min(selection.head.1).max(0) as u16;
@@ -105,9 +104,8 @@ pub(crate) fn selection_slice(app: &App) -> Option<SelectionSlice> {
         let details = layout.details_of(positioned.index);
         let expansion = entry::ExpansionView::of(&view.expanded, &value, details, view.raw);
         let railed = expansion.details.is_some_and(|step| step.expanded);
-        let own =
-            (expansion.content_visible(&value))
-                .then(|| entry::chrome(&value, expansion.entry || expansion.preview));
+        let own = (expansion.content_visible(&value))
+            .then(|| entry::chrome(&value, expansion.entry || expansion.preview));
         // The `Worked for` header, then a tool group's, each paint a gap and a header row first.
         let opens = |shown: bool| 2 * i32::from(shown);
         let rail = i32::from(y) + opens(details.is_some_and(|d| d.first == value.index));

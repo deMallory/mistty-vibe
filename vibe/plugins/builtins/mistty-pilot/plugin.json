@@ -1,0 +1,16 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mistty-pilot",
+  "version": "0.1.0",
+  "description": "Freezes a steering pilot pool behind a sha256 stamp and writes one outcome record per task, refusing an id outside the pool.",
+  "author": {
+    "name": "deMallory"
+  },
+  "extensions": {
+    "ai.mistral.vibe": {
+      "schemaVersion": 1,
+      "displayName": "MISTTy Pilot",
+      "toolNamespace": "mistty_pilot"
+    }
+  }
+}

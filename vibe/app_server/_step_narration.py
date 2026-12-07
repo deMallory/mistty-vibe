@@ -1,4 +1,4 @@
-"""slice 1: derive a planned turn's step rows and its recap.
+"""MTY-1250 slice 1: derive a planned turn's step rows and its recap.
 
 The app server owns the narration (ADR 0002, ADR 0016): ``StepNarrator`` is a
 pure function of the todo writes the runtime projects, so replay and live
@@ -35,7 +35,7 @@ MAX_LINE_CHARS: Final = 200
 def progress_entry(
     session_id: str, turn_id: str, index: int, text: str
 ) -> PublicMessageEntry:
-    """One periodic progress row : live-only, completed."""
+    """One periodic progress row (MTY-1250 slice 2): live-only, completed."""
     timestamp = now_ms()
     return PublicMessageEntry(
         id=f"step:{turn_id}:progress:{index}",

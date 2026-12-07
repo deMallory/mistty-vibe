@@ -92,7 +92,9 @@ fn pay_as_you_go_reads_by_the_gauge_and_a_spent_allowance_reads_full() {
     let mut nearly = app(json!({ "usagePercentage": 99.7, "paygEnabled": false }));
     let usage = |app: &mut App| {
         let row = bottom_bar_last_row(app, 120);
-        row[row.find("usage").expect("usage")..].trim_end().to_owned()
+        row[row.find("usage").expect("usage")..]
+            .trim_end()
+            .to_owned()
     };
 
     assert_eq!(usage(&mut payg), "usage ██▍    40% · PAYG");
@@ -108,7 +110,11 @@ fn narrowing_turns_bars_into_levels_then_drops_their_numbers() {
     let mut row = |width| bottom_bar_last_row(&mut app, width).trim_end().to_owned();
 
     // The context gauge is the row's left side, the usage gauge its right.
-    assert!(row(120).starts_with("ctx ▎      23k/600k"), "{:?}", row(120));
+    assert!(
+        row(120).starts_with("ctx ▎      23k/600k"),
+        "{:?}",
+        row(120)
+    );
     assert!(row(120).ends_with("usage ██▍    40%"), "{:?}", row(120));
     // Narrowing drops the context gauge's numbers first, then the usage's, then the context.
     assert!(row(50).starts_with("ctx ▎      23k/600k"), "{:?}", row(50));
@@ -162,4 +168,3 @@ fn the_fills_paint_on_their_track_and_the_labels_stay_muted() {
     assert_eq!(at("usage"), at("ctx"));
     assert_eq!(at("95%"), at("ctx"));
 }
-

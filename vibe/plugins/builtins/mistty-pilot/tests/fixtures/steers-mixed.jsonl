@@ -1,0 +1,7 @@
+{"ts": "2026-12-06T09:30:00Z", "kind": "steer", "holder_session_id": "peer-2", "target_session_id": "sess-a", "grant_id": null, "granted": false, "step": 2, "outcome": "recorded_only", "turn_id": "turn-1"}
+{"ts": "2026-12-06T09:31:00Z", "kind": "grant", "action": "granted", "target_session_id": "sess-a", "grant_id": "gggggggggggggggg", "expires_ms": 1797000000000}
+{"ts": "2026-12-06T10:00:00Z", "kind": "steer", "holder_session_id": "gov-1", "target_session_id": "sess-a", "grant_id": "gggggggggggggggg", "granted": true, "step": 2, "outcome": "joined", "turn_id": "turn-1"}
+{"ts": "2026-12-06T10:05:00Z", "kind": "steer", "holder_session_id": "gov-1", "target_session_id": "sess-a", "grant_id": "gggggggggggggggg", "granted": true, "step": 3, "outcome": "recorded_only", "turn_id": "turn-1"}
+{"ts": "2026-12-06T10:10:00Z", "kind": "steer", "holder_session_id": "gov-1", "target_session_id": "sess-a", "grant_id": "gggggggggggggggg", "granted": true, "step": 4, "outcome": "joined", "turn_id": "turn-1"}
+{"ts": "2026-12-06T10:12:00Z", "kind": "steer", "holder_session_id": "gov-1", "target_session_id": "sess-b", "grant_id": "gggggggggggggggg", "granted": true, "step": 2, "outcome": "queued_only", "turn_id": "turn-9"}
+{"ts": "2026-12-06T10:15:00Z", "kind": "steer", "holder_session_id": "gov-1", "target_session_id": "sess-a", "grant_id": "gggggggggggggggg", "granted": true, "step": 5, "outcome": "bogus", "turn_id": "turn-1"}

@@ -2,13 +2,12 @@
 
 use anyhow::Result;
 
-use crate::app::Status;
 use crate::{completion_manager, event_handler, turn_summary, ui};
 
 use super::deadlines::{approval_pause_deadline, next_loop_deadline, typing_pause_deadline};
 use super::external_editor::open_external_editor;
 use super::handoff::TerminalHandoff;
-use super::helpers::{apply_command, frame_settled, redraw_frame};
+use super::helpers::{apply_command, banner_animating, frame_settled, redraw_frame, spinning};
 use super::keys::{handle_input_batch, next_input, LoopState};
 use super::notifications::{absorb_notification, surface_server_close};
 use super::suspend::suspend_once;
@@ -32,6 +31,7 @@ impl EventLoop {
         let mut redraw_tick = clock::interval_real(REDRAW_INTERVAL);
         let mut state = LoopState::new();
         let mut deferred_notification = None;
+        let mut cat_resting = true;
 
         loop {
             if self.app.suspend_requested {
@@ -74,6 +74,10 @@ impl EventLoop {
                     }
                     state.redraw_pending = true;
                 }
+            }
+            // A round starts one frame after the click, not on a tick due while the cat rested.
+            if std::mem::replace(&mut cat_resting, !banner_animating(&self.app)) && !cat_resting {
+                frame.reset();
             }
             tokio::select! {
                 biased;
@@ -122,26 +126,21 @@ impl EventLoop {
                 _ = crate::work::finished(), if replaying => {
                     state.redraw_pending = true;
                 }
-                _ = frame.tick() => {
+                // Every change to either condition passes through this loop, so an idle TUI need not poll them.
+                _ = frame.tick(), if banner_animating(&self.app) || self.app.terminal_notifier.presentation_changed() => {
                     if self.app.terminal_notifier.presentation_changed() {
                         crate::terminal_notifier::flush(&mut self.app);
                     }
-                    let changed = !self.app.session.startup_config.disable_welcome_banner_animation
-                        && self.app.view.banner.tick();
+                    let changed = banner_animating(&self.app) && self.app.view.banner.tick();
                     state.redraw_pending |= changed;
                 }
-                _ = spin.tick() => {
-                    let subagent_loading = self
-                        .app
-                        .subagents
-                        .viewed_child()
-                        .is_some_and(|child| crate::subagents::is_active(child.status));
-                    let active = self.app.view.command_loading
-                        || crate::sessions_page::loading_shown(&self.app)
-                        || self.app.compacting
-                        || subagent_loading
-                        || crate::commands::stress::running(&self.app)
-                        || matches!(self.app.session.status, Status::Starting | Status::Generating { .. });
+                _ = spin.tick(), if replaying
+                    || spinning(&self.app)
+                    || self.app.agents.switching_indicator
+                    || completion_manager::is_open(&self.app)
+                    || self.app.completion.files.has_update() =>
+                {
+                    let active = spinning(&self.app);
                     if active {
                         self.app.view.pulse_frame = self.app.view.pulse_frame.wrapping_add(1);
                         self.app.view.loading.tick();
@@ -158,15 +157,13 @@ impl EventLoop {
                     }
                     state.redraw_pending |= active || switching;
                 }
-                _ = blink.tick(), if self.app.view.app_focus => {
+                _ = blink.tick(), if self.app.view.app_focus && self.app.session.startup_config.cursor_blink => {
                     self.app.view.cursor_on = !self.app.view.cursor_on;
                     state.redraw_pending = true;
                 }
-                _ = voice_tick.tick() => {
-                    if self.app.recording_active() {
-                        self.app.voice.frame = self.app.voice.frame.wrapping_add(1);
-                        state.redraw_pending = true;
-                    }
+                _ = voice_tick.tick(), if self.app.recording_active() => {
+                    self.app.voice.frame = self.app.voice.frame.wrapping_add(1);
+                    state.redraw_pending = true;
                 }
                 _ = copy_light.tick(), if self.app.view.copy_light.active() => {
                     self.app.view.copy_light.step();
@@ -262,6 +259,10 @@ impl EventLoop {
                 }
                 _ = clock::sleep_until(self.app.feedback.hide_at) => {
                     crate::feedback::hide_expired(&mut self.app);
+                    state.redraw_pending = true;
+                }
+                _ = clock::sleep_until(self.app.user_hints.working_deadline()) => {
+                    self.app.on_working_hint_due();
                     state.redraw_pending = true;
                 }
                 _ = clock::sleep_until_real(self.app.subagents.refresh_at) => {

@@ -1,4 +1,4 @@
-"""Process memory census served by ``diagnostics/memory/snapshot``."""
+"""Process memory census served by ``diagnostics/memory/snapshot`` (MTY-1251)."""
 
 from __future__ import annotations
 

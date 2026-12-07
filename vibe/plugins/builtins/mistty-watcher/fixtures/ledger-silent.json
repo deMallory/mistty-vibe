@@ -1,0 +1,127 @@
+{
+  "summary": {
+    "session": {
+      "id": "s1",
+      "title": "raise a watcher",
+      "status": {
+        "type": "idle"
+      },
+      "createdAt": 1795990000000,
+      "updatedAt": 1795995000000,
+      "tokenUsage": {
+        "totalTokens": 1200
+      }
+    },
+    "metadata": {
+      "cwd": "<repo>",
+      "completion_catalogue": "{\"context_window\": 128000}"
+    }
+  },
+  "git": {
+    "files": {
+      "README.md": "watcher\n"
+    },
+    "branch": "haag/g3-raise-watcher"
+  },
+  "history": [
+    [
+      "assistant-1",
+      "message",
+      null,
+      "turn-aa",
+      1795999880000,
+      1795999880000,
+      "completed"
+    ]
+  ],
+  "ledger": {
+    "active": true,
+    "off_noticed": false,
+    "entries": [
+      {
+        "index": 1,
+        "turn_id": "turn-aa",
+        "summary": "Wrote the card module.",
+        "file_paths": [],
+        "tool_names": [],
+        "tokens": 10
+      },
+      {
+        "index": 2,
+        "turn_id": "turn-bb",
+        "summary": "Added the notice detectors.",
+        "file_paths": [],
+        "tool_names": [],
+        "tokens": 12
+      }
+    ]
+  },
+  "steps": [
+    {
+      "now_ms": 1796000000000,
+      "event": {
+        "hook_event_name": "post_agent",
+        "session_id": "s1",
+        "parent_session_id": null,
+        "cwd": "<repo>",
+        "agent_name": "default",
+        "turn_id": "turn-cc"
+      },
+      "expect": {
+        "exit_code": 0,
+        "stdout": "",
+        "state_text": "{\n  \"card_version\": 1,\n  \"mind\": \"idle\",\n  \"mind_since\": 1796000000000,\n  \"raised\": {},\n  \"first_seen\": {},\n  \"ledger_count\": 2,\n  \"ledger_silence\": 0,\n  \"phone\": []\n}",
+        "incidents": [],
+        "phone": []
+      }
+    },
+    {
+      "now_ms": 1796000001000,
+      "event": {
+        "hook_event_name": "post_agent",
+        "session_id": "s1",
+        "parent_session_id": null,
+        "cwd": "<repo>",
+        "agent_name": "default",
+        "turn_id": "turn-dd"
+      },
+      "expect": {
+        "exit_code": 0,
+        "stdout": "",
+        "state_text": "{\n  \"card_version\": 2,\n  \"mind\": \"idle\",\n  \"mind_since\": 1796000000000,\n  \"raised\": {},\n  \"first_seen\": {},\n  \"ledger_count\": 2,\n  \"ledger_silence\": 1,\n  \"phone\": []\n}",
+        "incidents": [],
+        "phone": []
+      }
+    },
+    {
+      "now_ms": 1796000002000,
+      "event": {
+        "hook_event_name": "post_agent",
+        "session_id": "s1",
+        "parent_session_id": null,
+        "cwd": "<repo>",
+        "agent_name": "default",
+        "turn_id": "turn-ee"
+      },
+      "expect": {
+        "exit_code": 0,
+        "stdout": "{\"system_message\": \"watcher: ledger active, no new entry for 2 turns (2 entries)\"}",
+        "state_text": "{\n  \"card_version\": 3,\n  \"mind\": \"idle\",\n  \"mind_since\": 1796000000000,\n  \"raised\": {\n    \"ledger_silent:2\": \"1796000002000\"\n  },\n  \"first_seen\": {},\n  \"ledger_count\": 2,\n  \"ledger_silence\": 2,\n  \"phone\": []\n}",
+        "incidents": [
+          {
+            "at": "2026-11-30T00:53:22.000Z",
+            "session": "s1",
+            "condition": "ledger_silent",
+            "episode": "ledger_silent:2",
+            "evidence": {
+              "entries": 2,
+              "turns": 2
+            },
+            "phone": "off"
+          }
+        ],
+        "phone": []
+      }
+    }
+  ]
+}

@@ -6,13 +6,13 @@ import asyncio
 import base64
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import logging
 from pathlib import Path
 import secrets
 import time
-from typing import Any, Literal, Never, cast
+from typing import TYPE_CHECKING, Any, Literal, Never, cast
 from urllib.parse import urlparse
 
 from pydantic import JsonValue, ValidationError
@@ -31,6 +31,7 @@ from mistralai_vibe_local_harness.protocol import (
     RustHookSkip,
     RustHookToolCall,
     RustImageContentBlock,
+    RustMessage,
     RustPluginContextDefinition,
     RustProtocolError,
     RustProvidedToolCall,
@@ -42,6 +43,7 @@ from mistralai_vibe_local_harness.protocol import (
     RustTalkResumeEvent,
     RustTextContentBlock,
     RustTextResourceContents,
+    RustToolFailedEvent,
     RustToolGroupDefinition,
     RustToolKeysHookSelector,
     RustToolSucceededEvent,
@@ -112,8 +114,11 @@ from mistralai_vibe_local_harness.vibe._declared_tools import (
     DECLARED_TOOLS_LEFT_OUT,
     ClientToolsRejectedError,
     SessionClientTools,
+    _no_names,
+    client_tool_callback_id,
     plugin_clash_message,
     plugin_clashes,
+    user_question_callback_id,
 )
 from mistralai_vibe_local_harness.vibe._deferred_turn import (
     DeferredTurnPreparation,
@@ -157,6 +162,7 @@ from mistralai_vibe_local_harness.vibe._history import (
 from mistralai_vibe_local_harness.vibe._local_actions import (
     ApprovalAnswer,
     ApprovalDenial,
+    ApprovalGate,
     ApprovalGrant,
     HookHandlers,
     _LocalActionState,
@@ -176,13 +182,22 @@ from mistralai_vibe_local_harness.vibe._mcp_models import (
 from mistralai_vibe_local_harness.vibe._mcp_runtime import MCPRuntime
 from mistralai_vibe_local_harness.vibe._paths import file_uri_to_path
 from mistralai_vibe_local_harness.vibe._projection import (
+    LOOP_INSTRUCTIONS_META_KEY,
+    OMIT_FROM_CUT_META_KEY,
     content_is_injected,
     effect_entry_id,
     first_user_message_preview,
+    is_loop_command,
+    is_loop_instructions,
+    public_context_input_entry,
     public_message_entry,
     published_state,
     renamed_session_state,
     state_updated_event,
+)
+from mistralai_vibe_local_harness.vibe._request_origin import (
+    INPUT_ID_META_KEY,
+    RequestInForce,
 )
 from mistralai_vibe_local_harness.vibe._runtime import (
     ContextCompactionFailure,
@@ -202,6 +217,7 @@ from mistralai_vibe_local_harness.vibe._session_events import SessionEventSubscr
 from mistralai_vibe_local_harness.vibe._storage import (
     HeldGeneration,
     PluginLockV1,
+    RuntimeCallbackV1,
     RuntimeStateV3,
     SessionLease,
     SessionMetadataV1,
@@ -235,6 +251,11 @@ from mistralai_vibe_local_harness.vibe.plugins import (
     SessionPluginProvider,
     empty_plugin_binding,
 )
+
+if TYPE_CHECKING:
+    from mistralai_vibe_local_harness.session_api.app_server.session.models import (
+        CallbackResult,
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -359,6 +380,7 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
             )
             self._action_adapter.configure(adapter_config)
             self._action_adapter.bind_before_model_step(self._settle_workspace_move)
+            self._action_adapter.bind_pending_model_input(self._pending_model_input)
         # Kept apart from the merged set inside ``action_adapter``: a child Session
         # inherits this Session's ``hook_bindings``, so it has to re-merge the same
         # foreign handlers against the Host's own builtins (see
@@ -503,6 +525,10 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
         self._open_callbacks: dict[str, JsonObject] = {}
         self._callback_results: dict[str, JsonValue] = {}
         self._closed_callback_ids: set[str] = set()
+        # The questions to the user asked as ``client_tool`` callbacks whose
+        # journal registration no answer or close has settled yet: the
+        # ``client_tool`` callback ID to the journal callback ID (MTY-1243 G4).
+        self._client_questions: dict[str, str] = {}
         # The last Turn whose approvals were closed by an interrupt. A call of
         # that Turn still waiting to ask is refused instead of opening a prompt
         # nothing would close. Turn IDs are unique, so one slot is enough.
@@ -511,6 +537,20 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
         self._event_observers: dict[str, Callable[[JsonObject], None]] = {}
         # Observers that leave held notices for a reader that can place them.
         self._notice_blind_observers: set[str] = set()
+        self._execution_metadata: dict[
+            str, tuple[str | None, int | None, int | None]
+        ] = {}
+        if isinstance(runtime, DurableSessionRuntime):
+            self._execution_metadata = runtime._execution_metadata
+            runtime._execution_capture_enabled = (
+                adapter_config is not None
+                and adapter_config.session_api
+                and isinstance(runtime.identity, SubagentSessionIdentity)
+            )
+            if self._action_adapter is not None and runtime._execution_capture_enabled:
+                self._action_adapter._model_execution_sink = (
+                    runtime._capture_execution_model
+                )
         if runtime is not None:
             runtime.configure_work_state_callback(self._notify_work_state_changed)
             runtime.configure_idle_turn_starter(self._schedule_idle_turn)
@@ -1410,7 +1450,7 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
         if reconfigure_subagents:
             await self.reconfigure_subagents(local_config)
 
-    async def relocate(
+    async def relocate(  # noqa: PLR0913 - a move replaces every configuration part
         self,
         config: SessionConfig,
         checkpoint: JsonObject,
@@ -1420,10 +1460,21 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
         plugin_provider: SessionPluginProvider | None,
         release_plugins: Callable[[], Awaitable[None]] | None,
         read_plugin_info: Callable[[], Awaitable[PluginInfo]] | None,
+        unpromoted_core: RustHarnessConfig,
+        hook_bindings: Sequence[RustHarnessHookBinding],
         hook_handlers: HookHandlers | None = None,
         foreign_hook_handlers: HookHandlers | None = None,
     ) -> SessionSnapshot:
-        """Move an idle Session and persist the cwd with its public checkpoint."""
+        """Move an idle Session and persist the cwd with its public checkpoint.
+
+        ``config.core`` is the complete Core configuration a promoted Session
+        runs at the destination. A Session not promoted yet holds
+        ``unpromoted_core`` instead, with ``hook_bindings`` in its metadata:
+        promotion composes the Session's hook bindings and integration tool
+        groups on top of that configuration, so it must carry neither. Either
+        way, the move replaces the Session's Core configuration with the one
+        derived for the destination.
+        """
         await self._wait_for_ended_turns()
         async with self._lifecycle_lock:
             self._reject_compaction()
@@ -1436,7 +1487,13 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
             runtime = self._runtime
             if runtime is None:
                 self._relocate_ephemeral_locked(
-                    config, checkpoint, plugins, hook_handlers, foreign_hook_handlers
+                    config,
+                    checkpoint,
+                    plugins,
+                    unpromoted_core,
+                    hook_bindings,
+                    hook_handlers,
+                    foreign_hook_handlers,
                 )
             else:
                 await self._relocate_durable_locked(
@@ -1444,6 +1501,7 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
                     config,
                     checkpoint,
                     plugins,
+                    hook_bindings,
                     hook_handlers,
                     foreign_hook_handlers,
                 )
@@ -1458,6 +1516,8 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
         config: SessionConfig,
         checkpoint: JsonObject,
         plugins: SessionPluginBinding,
+        unpromoted_core: RustHarnessConfig,
+        hook_bindings: Sequence[RustHarnessHookBinding],
         hook_handlers: HookHandlers | None,
         foreign_hook_handlers: HookHandlers | None,
     ) -> None:
@@ -1467,11 +1527,13 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
         previous_workspace = self._workspace
         previous_foreign_hook_handlers = self._foreign_hook_handlers
         previous_hook_configuration = self._hook_configuration()
-        self._pending_core_config = config.core
+        self._pending_core_config = unpromoted_core
         self._pending_plugin_binding = plugins
         self._workspace = config.local.workspace
         try:
             self.apply_adapter_config(config.local)
+            # No Runtime yet, so this installs only the hook handlers: promotion
+            # composes the bindings from ``unpromoted_core`` and ``hook_bindings``.
             self._configure_relocated_hooks(
                 config.core.capabilities, hook_handlers, foreign_hook_handlers
             )
@@ -1499,9 +1561,7 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
         relocated = self._session_metadata.relocated_to(str(config.local.workspace.cwd))
         self._session_metadata.cwd = relocated.cwd
         self._session_metadata.origin_cwd = relocated.origin_cwd
-        self._session_metadata.hook_bindings = list(
-            config.core.capabilities.hook_bindings
-        )
+        self._session_metadata.hook_bindings = list(hook_bindings)
         now = _now_milliseconds()
         self._state = self._state.model_copy(
             update={
@@ -1524,6 +1584,7 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
         config: SessionConfig,
         checkpoint: JsonObject,
         plugins: SessionPluginBinding,
+        hook_bindings: Sequence[RustHarnessHookBinding],
         hook_handlers: HookHandlers | None,
         foreign_hook_handlers: HookHandlers | None,
     ) -> None:
@@ -1549,6 +1610,7 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
                 str(config.local.workspace.cwd),
                 checkpoint,
                 plugin_lock=plugins.lock,
+                hook_bindings=hook_bindings,
                 model=model if model != self._active_model else None,
             )
         except BaseException as exc:
@@ -2200,9 +2262,12 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
     async def reload_config(self, params: object) -> Never:
         self._raise_not_implemented("reload_config")
 
-    async def start_turn(self, params: object) -> object:
+    async def start_turn(
+        self, params: object, *, content_meta: JsonObject | None = None
+    ) -> object:
+        """Start a turn; ``content_meta`` lands on its first content block."""
         async with self._locked_turn_start():
-            return await self._start_turn(params)
+            return await self._start_turn(params, content_meta=content_meta)
 
     async def start_deferred_turn(
         self, params: DeferredTurnStartParams
@@ -2286,12 +2351,21 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
                 on_response_abandoned=on_response_abandoned,
             )
 
-    async def start_scheduled_turn(self, params: object, loop_id: str) -> object:
+    async def start_scheduled_turn(
+        self, params: object, loop_id: str, *, content_meta: JsonObject | None = None
+    ) -> object:
+        """Start a loop's turn; ``content_meta`` lands on its first block."""
         async with self._locked_turn_start():
-            return await self._start_turn(params, scheduled_loop_id=loop_id)
+            return await self._start_turn(
+                params, scheduled_loop_id=loop_id, content_meta=content_meta
+            )
 
     async def _start_turn(
-        self, params: object, *, scheduled_loop_id: str | None = None
+        self,
+        params: object,
+        *,
+        scheduled_loop_id: str | None = None,
+        content_meta: JsonObject | None = None,
     ) -> object:
         self._reject_compaction()
         self._reject_active_turn()
@@ -2300,6 +2374,10 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
         payload = _turn_start_payload(
             params, image_source_roots=self._image_source_roots
         )
+        if content_meta:
+            payload = replace(
+                payload, content=_with_content_meta(payload.content, content_meta)
+            )
         # A paused queue waits for the user, who may still re-run the turn that
         # paused it: a host-injected turn starts ahead of it, and the queue
         # resumes once that turn completes.
@@ -2318,22 +2396,30 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
         self._reserved_turn_started_at = started_at
         if resumes_queue:
             self._queue_resuming_turn_ids.add(payload.turn_id)
-        scheduled_notice = (
-            _scheduled_loop_notice(self._session_id, payload.turn_id, scheduled_loop_id)
-            if scheduled_loop_id is not None
-            else None
-        )
+        accepted_entries: tuple[JsonObject, ...] = ()
+        if scheduled_loop_id is not None:
+            accepted_entries = (
+                _scheduled_loop_notice(
+                    self._session_id, payload.turn_id, scheduled_loop_id
+                ),
+            )
+        elif payload.as_context and _has_user_display_content(payload.content):
+            accepted_entries = (
+                public_context_input_entry(
+                    self._session_id,
+                    payload.turn_id,
+                    f"context-{payload.turn_id}",
+                    payload.content,
+                    started_at,
+                ),
+            )
 
         def after_response() -> None:
             if self._reserved_turn_id != payload.turn_id:
                 return
             self._reserved_turn_started_at = None
             self._schedule_turn(
-                runtime,
-                payload,
-                accepted_public_history_entries=(
-                    (scheduled_notice,) if scheduled_notice is not None else ()
-                ),
+                runtime, payload, accepted_public_history_entries=accepted_entries
             )
 
         def on_response_abandoned() -> None:
@@ -2733,7 +2819,7 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
             if runtime is None:
                 self._raise_not_implemented("steer_queued_turn")
             record = self._turn_queue.require_steerable_record(params.queue_item_id)
-            content = _queued_steer_content(record)
+            content = self._with_input_id(_queued_steer_content(record), command_id)
             command = RustUserMessageEvent(
                 turn_id=params.expected_turn_id, content=content, mode="steer"
             )
@@ -2846,7 +2932,10 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
         self._discard_on_shutdown = None
         return runtime
 
-    async def steer_turn(self, params: object) -> object:
+    async def steer_turn(
+        self, params: object, *, content_meta: JsonObject | None = None
+    ) -> object:
+        """Steer the turn; ``content_meta`` lands on the input's first block."""
         raw = cast(Any, params)
         _required_str(raw, "session_id")
         expected_turn_id = _required_str(raw, "expected_turn_id")
@@ -2879,22 +2968,27 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
                     )
                 },
             )
+        if content_meta:
+            content = _with_content_meta(content, content_meta)
         if not content:
             raise ValueError(
                 "Unified Harness turn/steer currently supports text input only"
             )
+        idempotency_key = getattr(raw, "idempotency_key", None)
+        client_command_id = idempotency_key or f"steer-{secrets.token_hex(16)}"
         command = RustUserMessageEvent(
-            turn_id=expected_turn_id, content=content, mode="steer"
+            turn_id=expected_turn_id,
+            content=self._with_input_id(content, client_command_id),
+            mode="steer",
         )
         dumped = raw.model_dump(mode="json", by_alias=True, exclude_none=True)
-        idempotency_key = getattr(raw, "idempotency_key", None)
         # The Core refuses a steer while the turn's pre_agent hooks run: hold it
         # until they are done, then steer the turn, or report the turn gone.
         await runtime.wait_for_pre_agent_hooks(expected_turn_id)
         if self.active_turn_id != expected_turn_id:
             raise HarnessStaleTurnError(self.active_turn_id)
         result = await runtime.command_without_driving_actions(
-            client_command_id=idempotency_key or f"steer-{secrets.token_hex(16)}",
+            client_command_id=client_command_id,
             method="turn/steer",
             params=cast(dict[str, JsonValue], dumped),
             command=command,
@@ -2934,11 +3028,12 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
         if not extends_turn:
             self._reject_compaction()
         idempotency_key = getattr(raw, "idempotency_key", None)
+        client_command_id = idempotency_key or f"steer-{secrets.token_hex(16)}"
         if not await runtime.steer_with_context(
             expected_turn_id,
-            content,
+            self._with_input_id(content, client_command_id),
             extends_turn=extends_turn,
-            client_command_id=idempotency_key or f"steer-{secrets.token_hex(16)}",
+            client_command_id=client_command_id,
             params=cast(
                 dict[str, JsonValue],
                 raw.model_dump(mode="json", by_alias=True, exclude_none=True),
@@ -3252,9 +3347,12 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
                 return
             await asyncio.sleep(0.01)
 
-    async def inject_context(self, params: object) -> object:
+    async def inject_context(
+        self, params: object, *, content_meta: JsonObject | None = None
+    ) -> object:
+        """``content_meta`` lands on the input's first block."""
         async with self._lifecycle_lock:
-            return await self._inject_context(params)
+            return await self._inject_context(params, content_meta=content_meta)
 
     async def promote(self) -> bool:
         """Make an ephemeral Session durable without adding to its history.
@@ -3300,7 +3398,9 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
                 response={"accepted": True, "last_event_id": self._current_event_id()}
             )
 
-    async def _inject_context(self, params: object) -> object:
+    async def _inject_context(
+        self, params: object, *, content_meta: JsonObject | None = None
+    ) -> object:
         self._reject_compaction()
         self._reject_active_turn()
         raw = cast(Any, params)
@@ -3320,17 +3420,22 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
                     )
                 },
             )
+        if content_meta:
+            content = _with_content_meta(content, content_meta)
         if not content:
             raise ValueError("Unified Harness context injection requires content")
         runtime = await self._runtime_for_turn_locked(
             promotion_conflict_id="context-injection", operation="inject_context"
         )
         dumped = raw.model_dump(mode="json", by_alias=True, exclude_none=True)
+        client_command_id = f"context-{secrets.token_hex(16)}"
         await runtime.command_without_driving_actions(
-            client_command_id=f"context-{secrets.token_hex(16)}",
+            client_command_id=client_command_id,
             method="session/context/inject",
             params=cast(dict[str, JsonValue], dumped),
-            command=RustContextMessageEvent(content=content),
+            command=RustContextMessageEvent(
+                content=self._with_input_id(content, client_command_id)
+            ),
             response_factory=lambda _transition: {},
             abandon_on_restart=True,
         )
@@ -3541,6 +3646,11 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
             return None
         return runtime.held_generation()
 
+    def _take_execution_metadata(
+        self, entry_id: str
+    ) -> tuple[str | None, int | None, int | None] | None:
+        return self._execution_metadata.pop(entry_id, None)
+
     def _runtime_for_host(self) -> DurableSessionRuntime:
         runtime = self._runtime
         if runtime is None:
@@ -3626,7 +3736,9 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
         await self._take_inherited_client_tools()
         command = RustUserMessageEvent(
             turn_id=target.command.turn_id,
-            content=[RustTextContentBlock(text=message)],
+            content=self._with_input_id(
+                [RustTextContentBlock(text=message)], target.child_command_id
+            ),
             mode="queue",
         )
         result = await runtime.command_without_driving_actions(
@@ -3674,7 +3786,9 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
                 command=known_generation, child_command_id=f"{operation_key}:steer"
             )
             command = RustUserMessageEvent(
-                turn_id=known_generation.turn_id, content=content, mode="steer"
+                turn_id=known_generation.turn_id,
+                content=self._with_input_id(content, target.child_command_id),
+                mode="steer",
             )
             method = "parent/turn/steer"
         else:
@@ -3687,7 +3801,9 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
                 command=command_ref, child_command_id=f"{operation_key}:start"
             )
             command = RustUserMessageEvent(
-                turn_id=command_ref.turn_id, content=content, mode="queue"
+                turn_id=command_ref.turn_id,
+                content=self._with_input_id(content, target.child_command_id),
+                mode="queue",
             )
             method = "parent/turn/start"
         result = await runtime.command_without_driving_actions(
@@ -3765,6 +3881,30 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
                 runtime.start_idle_turn(turn_id=turn_id, on_admitted=admit),
                 admitted=admitted,
             )
+
+    def _with_input_id(
+        self, content: list[RustContentBlock], client_command_id: str
+    ) -> list[RustContentBlock]:
+        """``content`` with the id Core keeps it by, which a loop the agent
+        creates under it names as its request (see ``judged_request``). Made
+        from the command's id, so a retry of the same command keeps it.
+        """
+        if not content or INPUT_ID_META_KEY in (content[0].meta or {}):
+            return content
+        return _with_content_meta(
+            content, {INPUT_ID_META_KEY: f"{self._session_id}/{client_command_id}"}
+        )
+
+    def _pending_model_input(self) -> Sequence[RustMessage]:
+        """What Core admitted to the running Turn that the model has not seen."""
+        runtime = self._runtime
+        return () if runtime is None else runtime.pending_model_input()
+
+    def request_in_force(self) -> RequestInForce | None:
+        """What smart approve judges this session's calls against now."""
+        if self._action_adapter is None:
+            return None
+        return self._action_adapter.request_in_force()
 
     async def _wait_until_takes_messages(self) -> None:
         """Wait for restore recovery, then for the active Turn's pre_agent hooks."""
@@ -4012,6 +4152,7 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
                 # this session. Keep it attached until then so the final public
                 # snapshot records completed, stopped, or orphaned processes.
                 self._runtime = None
+                self._action_adapter = None
         mcp_runtime = self._mcp_runtime
         self._mcp_runtime = None
         if mcp_runtime is not None:
@@ -4026,6 +4167,8 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
                 await connector_runtime.aclose()
             except BaseException as exc:
                 errors.append(exc)
+        self._client_tools.own_tool_groups = None
+        self._client_tools.integration_group_names = _no_names
         release_plugins = self._release_plugins
         self._release_plugins = None
         if release_plugins is not None:
@@ -4124,13 +4267,20 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
             if not admitted.done():
                 admitted.set_result(None)
 
+        content = self._with_input_id(list(payload.content), payload.client_command_id)
+
         async def run() -> None:
             for index, entry in enumerate(context_entries):
+                context_command_id = f"{payload.client_command_id}:context:{index}"
                 await runtime.command_without_driving_actions(
-                    client_command_id=f"{payload.client_command_id}:context:{index}",
+                    client_command_id=context_command_id,
                     method="turn/context",
                     params=payload.params,
-                    command=RustContextMessageEvent(content=list(entry.content)),
+                    command=RustContextMessageEvent(
+                        content=self._with_input_id(
+                            list(entry.content), context_command_id
+                        )
+                    ),
                     response_factory=lambda _transition: {},
                     abandon_on_restart=payload.abandon_on_restart,
                 )
@@ -4142,11 +4292,11 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
                 params=payload.params,
                 command=(
                     RustContextInputEvent(
-                        turn_id=payload.turn_id, content=payload.content, mode="queue"
+                        turn_id=payload.turn_id, content=content, mode="queue"
                     )
                     if payload.as_context
                     else RustUserMessageEvent(
-                        turn_id=payload.turn_id, content=payload.content, mode="queue"
+                        turn_id=payload.turn_id, content=content, mode="queue"
                     )
                 ),
                 response_factory=turn_start_response,
@@ -4427,6 +4577,9 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
         action: RustRuntimeBuiltinToolCallAction | RustProvidedToolCallAction,
         reason: str | None = None,
         required_permissions: tuple[JsonObject, ...] = (),
+        *,
+        can_remember: bool = True,
+        gate: ApprovalGate = "ask",
     ) -> ApprovalAnswer:
         # Checked and its waiter registered with no await in between, so an
         # interrupt either releases the waiter or refuses the call here.
@@ -4450,6 +4603,8 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
             input_entry_id=_turn_input_entry_id(state.latest_turn, action.turn_id),
             reason=reason,
             required_permissions=required_permissions,
+            can_remember=can_remember,
+            gate=gate,
             related_entry_id=effect_entry_id(
                 state.history.entries, action.action_id, action.turn_id
             ),
@@ -4532,7 +4687,147 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
                 "message": "Question asked again through the Session API",
             },
             failed=True,
+            answered_by="harness",
         )
+
+    async def _close_stored_client_question(
+        self, action: RustProvidedToolCallAction
+    ) -> None:
+        """Close the question ``action`` asked through the Session API, which a
+        stopped Turn left pending, when it is asked again without it.
+
+        The question is asked again as a ``user_input`` callback under another
+        ID, so the stored one would stay pending and keep the Session from
+        going quiescent (MTY-1243 G4).
+        """
+        question_id = user_question_callback_id(action.turn_id, action.call_id)
+        stored = self._stored_callback(question_id)
+        if stored is not None and stored.state == "pending":
+            await self._resolve_client_question(
+                question_id, "Question asked again without the Session API"
+            )
+
+    async def _ask_client_question(
+        self, action: RustProvidedToolCallAction
+    ) -> RustToolSucceededEvent | RustToolFailedEvent:
+        """Ask the user ``action``'s question as a ``client_tool`` callback, journalled.
+
+        The question is registered as a ``user_input`` callback under the ID
+        clients know it by, so its answer journals who gave it, as on the
+        direct path (MTY-1243 G4). A question a stopped process left pending
+        keeps its registration and is asked again under it. An answer settles
+        it with its author (``answer_client_tool``), an interrupt closes it as
+        ``"harness"``, and a stopping Session leaves it pending. A question the
+        direct path stored for the call is closed first.
+        """
+        await self._close_stored_user_input(action)
+        client_tool_id = client_tool_callback_id(action.action_id)
+        question_id = await self._register_client_question(action, client_tool_id)
+        try:
+            return await self._client_tools.call(action)
+        except Exception:
+            # Failed without an answer, as when the callback could not be
+            # published: nothing else settles the registration. Under the lock,
+            # so an answer being journalled stands.
+            async with self._callback_lock:
+                if self._client_questions.pop(client_tool_id, None) is not None:
+                    await self._resolve_client_question(question_id, "Question failed")
+            raise
+        finally:
+            self._client_questions.pop(client_tool_id, None)
+
+    async def _register_client_question(
+        self, action: RustProvidedToolCallAction, client_tool_id: str
+    ) -> str:
+        """Store ``action``'s question before its callback is shown.
+
+        A pending registration a stopped process left is kept. One already
+        settled, as for a call ID the provider reused within the Turn, is not
+        registered twice: the store refuses a second registration of an ID.
+        """
+        question_id = user_question_callback_id(action.turn_id, action.call_id)
+        runtime = self._runtime
+        register_callback = getattr(runtime, "register_callback_durable", None)
+        if register_callback is None:
+            return question_id
+        async with self._callback_lock:
+            stored = self._stored_callback(question_id)
+            if stored is not None and stored.state != "pending":
+                return question_id
+            if stored is None:
+                write = asyncio.create_task(
+                    register_callback(
+                        question_id,
+                        "user_input",
+                        {
+                            "callbackId": question_id,
+                            "turnId": action.turn_id,
+                            "toolCallId": action.call_id,
+                            "clientToolCallbackId": client_tool_id,
+                        },
+                    )
+                )
+                try:
+                    await asyncio.shield(write)
+                except asyncio.CancelledError:
+                    await write
+                    raise
+            self._client_questions[client_tool_id] = question_id
+        return question_id
+
+    async def answer_client_tool(
+        self, result: CallbackResult, *, answered_by: str | None
+    ) -> bool:
+        """Settle an open ``client_tool`` call with the client's answer.
+
+        See ``SessionClientTools.answer``. The answer to a question to the user
+        is journalled with ``answered_by``, as stamped by the app server, under
+        the lock an interrupt closes questions under, so exactly one of the two
+        settles it (MTY-1243 G4).
+        """
+        if result.callback_id not in self._client_questions:
+            return self._client_tools.answer(result)
+        async with self._callback_lock:
+            if not self._client_tools.answer(result):
+                return False
+            question_id = self._client_questions.pop(result.callback_id, None)
+            resolve_callback = getattr(self._runtime, "resolve_callback_durable", None)
+            if question_id is not None and resolve_callback is not None:
+                await resolve_callback(
+                    question_id,
+                    cast(
+                        JsonValue,
+                        result.model_dump(
+                            mode="json", by_alias=True, exclude_none=True
+                        ),
+                    ),
+                    failed=result.error is not None,
+                    answered_by=answered_by or "unclaimed",
+                )
+            return True
+
+    def _stored_callback(self, callback_id: str) -> RuntimeCallbackV1 | None:
+        runtime_state = getattr(self._runtime, "runtime_state", None)
+        if runtime_state is None:
+            return None
+        return next(
+            (
+                callback
+                for callback in cast(RuntimeStateV3, runtime_state).callbacks
+                if callback.callback_id == callback_id
+            ),
+            None,
+        )
+
+    async def _resolve_client_question(self, question_id: str, reason: str) -> None:
+        resolve_callback = getattr(self._runtime, "resolve_callback_durable", None)
+        if resolve_callback is not None:
+            await resolve_callback(
+                question_id,
+                {"code": "callback_closed", "message": reason},
+                failed=True,
+                answered_by="harness",
+            )
 
     async def _request_user_input(
         self, action: RustProvidedToolCallAction
@@ -4692,6 +4987,12 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
                     failed=True,
                     answered_by="harness",
                 )
+        # Questions asked as ``client_tool`` callbacks: their calls close with
+        # the Turn's task, the journal records the close here (MTY-1243 G4).
+        questions = {} if keep_open else dict(self._client_questions)
+        for client_tool_id, question_id in questions.items():
+            self._client_questions.pop(client_tool_id, None)
+            await self._resolve_client_question(question_id, reason)
         for callback_id in callbacks:
             self._open_callbacks.pop(callback_id, None)
         self._closed_callback_ids.update(callbacks)
@@ -5453,6 +5754,8 @@ def _deferred_turn_start_payload(
         # Host-injected turns stay model-visible but must not surface as
         # public user history, so the projection can recognize them.
         content = _with_content_meta(content, {"vibe.injected": True})
+    if request.content_meta:
+        content = _with_content_meta(content, request.content_meta)
     if not content:
         raise ValueError("Unified Harness turn/start currently requires user content")
     turn_id = f"turn-{secrets.token_hex(16)}"
@@ -5546,13 +5849,51 @@ def _queued_steer_content(record: QueuedTurnRecord) -> list[RustContentBlock]:
     return list(user_entry.content)
 
 
+def _text_block(text: str, meta: JsonObject | None) -> RustTextContentBlock:
+    return RustTextContentBlock.model_validate({
+        "type": "text",
+        "text": text,
+        **({"_meta": meta} if meta is not None else {}),
+    })
+
+
+def _with_loop_instructions_marked(
+    blocks: list[RustContentBlock],
+) -> list[RustContentBlock]:
+    """The input with Vibe's `/loop` instructions marked, in the shape the app
+    server sends them: a later text block that is a whole `<loop_instructions>`
+    element, after a first text block that is a `/loop` command. A user's own
+    block of that text, in any other message, stays the user's.
+    """
+    texts = [
+        index
+        for index, block in enumerate(blocks)
+        if isinstance(block, RustTextContentBlock)
+    ]
+    if not texts or not is_loop_command(
+        cast(RustTextContentBlock, blocks[texts[0]]).text
+    ):
+        return blocks
+    marked = list(blocks)
+    for index in texts[1:]:
+        block = cast(RustTextContentBlock, marked[index])
+        if is_loop_instructions(block.text):
+            meta = {
+                **(block.meta or {}),
+                LOOP_INSTRUCTIONS_META_KEY: True,
+                OMIT_FROM_CUT_META_KEY: True,
+            }
+            marked[index] = block.model_copy(update={"meta": meta})
+    return marked
+
+
 def _rust_session_content_blocks(
     content: list[SessionContentBlock], *, image_source_roots: tuple[Path, ...]
 ) -> list[RustContentBlock]:
     blocks: list[RustContentBlock] = []
     for block in content:
         if isinstance(block, SessionTextContentBlock):
-            blocks.append(RustTextContentBlock(text=block.text))
+            blocks.append(_text_block(block.text, None))
             continue
         if isinstance(block, SessionImageContentBlock):
             blocks.append(
@@ -5588,7 +5929,7 @@ def _rust_session_content_blocks(
             blocks.append(RustEmbeddedResourceContentBlock(resource=resource))
             continue
         raise TypeError(f"Unsupported queued Turn content block: {block!r}")
-    return blocks
+    return _with_loop_instructions_marked(blocks)
 
 
 def _session_image_content_block(
@@ -5636,6 +5977,14 @@ def _with_content_meta(
     return updated
 
 
+def _has_user_display_content(content: list[RustContentBlock]) -> bool:
+    return any(
+        isinstance(meta := getattr(block, "meta", None), dict)
+        and "vibe.userDisplayContent" in meta
+        for block in content
+    )
+
+
 def _scheduled_loop_notice(session_id: str, turn_id: str, loop_id: str) -> JsonObject:
     observed_at = _now_milliseconds()
     return {
@@ -5665,18 +6014,7 @@ def _rust_content_blocks(
         block_type = getattr(block, "type", None)
         match block_type:
             case "text":
-                meta = (
-                    {"vibe_client_message_id": client_message_id}
-                    if client_message_id
-                    else None
-                )
-                blocks.append(
-                    RustTextContentBlock.model_validate({
-                        "type": "text",
-                        "text": block.text,
-                        **({"_meta": meta} if meta is not None else {}),
-                    })
-                )
+                blocks.append(_text_block(block.text, None))
             case "image":
                 attachment = block.attachment
                 source = attachment.source
@@ -5748,6 +6086,11 @@ def _rust_content_blocks(
                     "Unified Harness message input does not support "
                     f"content block type: {block_type!r}"
                 )
+    blocks = _with_loop_instructions_marked(blocks)
+    if client_message_id:
+        blocks = _with_content_meta(
+            blocks, {"vibe_client_message_id": client_message_id}
+        )
     return blocks
 
 
@@ -5807,6 +6150,16 @@ def _unique_callback_id(kind: str, call_id: str) -> str:
     return f"{kind}-{call_id}-{secrets.token_hex(4)}"
 
 
+_APPROVAL_CHOICES = (
+    "approve",
+    "approve_for_session",
+    "approve_permanently",
+    "deny",
+    "cancel_turn",
+)
+_REMEMBERED_CHOICES = frozenset({"approve_for_session", "approve_permanently"})
+
+
 def _approval_callback(
     *,
     session_id: str,
@@ -5817,6 +6170,8 @@ def _approval_callback(
     related_entry_id: str,
     reason: str | None = None,
     required_permissions: tuple[JsonObject, ...] = (),
+    can_remember: bool = True,
+    gate: ApprovalGate = "ask",
 ) -> JsonObject:
     tool_name = gated_tool_name(action)
     message = tool_name
@@ -5860,14 +6215,16 @@ def _approval_callback(
                 },
                 "requiredPermissions": list(required_permissions),
                 "choices": [
-                    "approve",
-                    "approve_for_session",
-                    "approve_permanently",
-                    "deny",
-                    "cancel_turn",
+                    choice
+                    for choice in _APPROVAL_CHOICES
+                    if (can_remember or choice not in _REMEMBERED_CHOICES)
+                    # The app server remembers a guard's answer as the exact
+                    # call, for this session only.
+                    and not (gate == "guard" and choice == "approve_permanently")
                 ],
                 "relatedEntryId": related_entry_id,
                 "reason": reason,
+                "gate": gate,
             },
             "state": {"status": "open"},
         },

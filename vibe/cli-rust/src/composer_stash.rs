@@ -49,7 +49,7 @@ pub fn toggle(app: &mut App) {
 }
 
 /// Set the current draft aside when a picker replaces the composer, without
-/// touching an existing stash; the next submit gives it back.
+/// touching an existing stash; the next submit gives it back (MTY-1252).
 pub fn park(app: &mut App) {
     let input = &mut app.chat_input;
     if input.stash.is_some()

@@ -1,4 +1,4 @@
-"""The launch-secret fd read at boot.
+"""The launch-secret fd read at boot (MTY-1257).
 
 The spawner names the fd in ``VIBE_LAUNCH_SECRET_FD``; the server pops that
 variable at once, so no spawned tool inherits it. Without it the fd is never

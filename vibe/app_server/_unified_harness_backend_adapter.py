@@ -17,11 +17,12 @@ from collections.abc import (
     Sequence,
 )
 import contextlib
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from functools import cache, partial, wraps
 import getpass
 from http import HTTPStatus
+import math
 import os
 from pathlib import Path
 import re
@@ -38,6 +39,8 @@ from typing import (
     Protocol,
     assert_never,
     cast,
+    get_args,
+    runtime_checkable,
 )
 from uuid import uuid4
 
@@ -50,6 +53,7 @@ from mistralai_vibe_local_harness.session_api.app_server.session.procedures impo
 import mistralai_vibe_local_harness.session_protocol as harness_session_protocol
 from mistralai_vibe_local_harness.session_protocol import (
     Event as HarnessEvent,
+    JsonObject,
     PublicSession as HarnessPublicSession,
     PublicSessionState as HarnessPublicSessionState,
     ResolvedPluginDefinition,
@@ -68,7 +72,9 @@ from mistralai_vibe_local_harness.session_protocol import (
 )
 from mistralai_vibe_local_harness.vibe import (
     CLASSIFICATION_EVENT_TYPE,
+    GATE_EVENT_TYPE,
     MCP_DISCOVERY_PENDING,
+    AutoRunReason,
     ClientCertificate as HarnessClientCertificate,
     CompiledHooks,
     CompletedWorktreeHistoryEntry as HarnessCompletedWorktreeHistoryEntry,
@@ -88,6 +94,7 @@ from mistralai_vibe_local_harness.vibe import (
     HarnessSessionListItem,
     HarnessSessionReadResult,
     HarnessSessionSubscription,
+    HttpTransportPool as HarnessHttpTransportPool,
     LegacySourceLoader,
     LegacySourceResolver,
     LocalRuntimeAdapterConfig,
@@ -100,8 +107,10 @@ from mistralai_vibe_local_harness.vibe import (
     MCPDiscoveryFlights as HarnessMCPDiscoveryFlights,
     MCPHTTPTransportPolicy as HarnessMCPHTTPTransportPolicy,
     MCPRouteSnapshot as HarnessMCPRouteSnapshot,
+    MCPStdioPool as HarnessMCPStdioPool,
     MCPToolFilter,
     PreparedRuntimeInput as HarnessPreparedRuntimeInput,
+    PromptSource,
     ProviderCredentialProvider,
     PublicHistoryEntry as HarnessPublicHistoryEntry,
     RequestSentTelemetry,
@@ -120,6 +129,8 @@ from mistralai_vibe_local_harness.vibe import (
     TurnStartRequest as HarnessTurnStartRequest,
     UnifiedHarnessSessionBackend,
     UnifiedHarnessSessionBackendHost,
+    connector_authorization_required,
+    connector_sign_in_unavailable,
 )
 from mistralai_vibe_local_harness.vibe._foreign_hooks import (
     HookProcess,
@@ -136,6 +147,10 @@ from mistralai_vibe_local_harness.vibe._mcp_naming import (
 )
 from mistralai_vibe_local_harness.vibe._permissions import approval_mode
 from mistralai_vibe_local_harness.vibe._projection import effect_output_text
+from mistralai_vibe_local_harness.vibe._request_origin import (
+    FROM_SESSION_META_KEY,
+    LOOP_ORIGIN_META_KEY,
+)
 from mistralai_vibe_local_harness.vibe._storage import (
     SessionLease,
     SessionPin,
@@ -149,7 +164,10 @@ from mistralai_vibe_local_harness.vibe.completion_profile import (
     RuntimeWarningSink,
     WarningCode,
 )
-from mistralai_vibe_local_harness.vibe.plugins import SessionPluginBinding
+from mistralai_vibe_local_harness.vibe.plugins import (
+    PluginPackageStore as HarnessPluginPackageStore,
+    SessionPluginBinding,
+)
 from vibe.app_server._account import AccountController, AccountGateway
 from vibe.app_server._admin_config import (
     OrgConfigReport,
@@ -167,6 +185,13 @@ from vibe.app_server._approval_permissions import (
     approval_grant_directory,
     approval_grant_expires_at,
     approval_grant_permissions,
+    granted_scope_kinds,
+    records_grant,
+)
+from vibe.app_server._approval_timeout import (
+    ApprovalTimeoutScheduler,
+    ApprovalTimeoutState,
+    resolve_approval_timeout,
 )
 from vibe.app_server._auto_approve_option import resolve_start_auto_approve
 from vibe.app_server._cached_layers import oidc_tenant_unresolved
@@ -209,6 +234,7 @@ from vibe.app_server._continue_target import (
     TerminalSeat,
     continue_target,
 )
+from vibe.app_server._cron import CronLoop, CronResult, ScheduleArgs, ScheduleCronArgs
 from vibe.app_server._deferred_config import DeferredConfiguration
 from vibe.app_server._dispatch import DispatchResult, RequestFailure, method_not_found
 from vibe.app_server._effect_output_cap import capped_effect_entry
@@ -245,7 +271,11 @@ from vibe.app_server._goal_notices import GoalNotice
 from vibe.app_server._goal_state import GoalError
 from vibe.app_server._goal_store import read_stored_goal
 from vibe.app_server._governance_feed import GovernanceReports
-from vibe.app_server._harness_errors import harness_call, raise_unsupported
+from vibe.app_server._harness_errors import (
+    harness_call,
+    harness_code,
+    raise_unsupported,
+)
 from vibe.app_server._host import config_schema_response
 from vibe.app_server._host_hooks import (
     HOOK_FAILED_CODE,
@@ -261,11 +291,13 @@ from vibe.app_server._host_hooks import (
     callback_notification,
     turn_notification,
 )
+from vibe.app_server._http_pool import SharedHttpTransportPool
 from vibe.app_server._identity import (
     IdentityController,
     IdentityGateway,
     PlatformCredentialProviderFactory,
 )
+from vibe.app_server._input_origin import InputOrigin, routed_origin
 from vibe.app_server._keep_awake import KeepAwake
 from vibe.app_server._launch_context import client_launch_context
 from vibe.app_server._legacy_import import LegacySessionStore
@@ -366,6 +398,13 @@ from vibe.app_server._projection import (
     writable_disabled_skills,
 )
 from vibe.app_server._projector import EventProjector
+from vibe.app_server._prompt_queue import (
+    InMemoryQueueDocument,
+    PromptQueue,
+    TurnStartRefused,
+    TurnStartSource,
+)
+from vibe.app_server._prompt_queue_bridge import QueueBridge
 from vibe.app_server._prompt_suggestions import PromptSuggester, PromptSuggestionContext
 from vibe.app_server._provided_tool_executor import provided_tool_executor_factory
 from vibe.app_server._provided_tools import (
@@ -381,6 +420,7 @@ from vibe.app_server._provided_tools import (
 from vibe.app_server._provider_auth import read_provider_auth
 from vibe.app_server._pull_request_cache import Read, ReadFailure, pull_request_cache
 from vibe.app_server._registry_skill_sync import PickRestore, RegistrySkillSync
+from vibe.app_server._remembered_approvals import RememberedApprovals
 from vibe.app_server._remote_follower import FollowedValue, RemoteFollower
 from vibe.app_server._repository_root import (
     Checkout,
@@ -396,6 +436,7 @@ from vibe.app_server._runtime_host_port import (
     OpenRequest,
     RuntimeHost,
     RuntimeType,
+    target_unsupported,
 )
 from vibe.app_server._runtime_session_port import RuntimeSessionPort
 from vibe.app_server._scratch_folders import create_scratch_folder, remove_if_empty
@@ -439,6 +480,9 @@ from vibe.app_server._session_backend_port import (
 )
 from vibe.app_server._session_backend_services import (
     SessionBackendClientOwner,
+    SessionBackendHeldRouting,
+    SessionBackendLeftTurns,
+    SessionBackendLoopNotifications,
     SessionBackendPlatformCredentials,
     SessionBackendServices,
 )
@@ -478,6 +522,7 @@ from vibe.app_server._session_model import (
     clear_session_active_model_override,
     model_default_thinking,
     model_thinking_is_session_writable,
+    override_active_model,
     set_session_active_model_override,
     set_session_reasoning_effort_override,
     with_session_active_model_write,
@@ -496,8 +541,10 @@ from vibe.app_server._session_projection import (
     CLIENT_INTERRUPT,
     HISTORY_PAGE_WINDOW,
     USER_INTERRUPT_REASONS,
+    USER_STOP_INTERRUPT,
     HistoryProjections,
     HistoryWindows,
+    ListedSessionPage,
     ManualShellEffect,
     ProjectedHistory,
     SessionPins,
@@ -515,6 +562,7 @@ from vibe.app_server._session_projection import (
     metadata_archived_at_ms,
     metadata_bumped_at_ms,
     metadata_pinned_at_ms,
+    paginate_listed_sessions,
     project_scheduled_loop,
     public_preview,
     public_session,
@@ -566,6 +614,10 @@ from vibe.app_server._session_spawn import (
     session_settings,
     spawn_models,
 )
+from vibe.app_server._session_subscriptions import (
+    SUBSCRIPTIONS_FILE,
+    SessionSubscriptions,
+)
 from vibe.app_server._session_titler import (
     SessionTitler,
     auto_titles_enabled,
@@ -606,16 +658,25 @@ from vibe.app_server._skills import (
 )
 from vibe.app_server._skills_service import SkillsController
 from vibe.app_server._state import with_requested_history
+from vibe.app_server._stored_subscriptions import (
+    list_stored_subscriptions,
+    set_stored_session_archived,
+    set_stored_subscription,
+)
 from vibe.app_server._subagent_runs import (
     SubagentPricing,
     SubagentSteps,
     read_subagent_runs,
 )
-from vibe.app_server._target_runtime import TargetRuntimeHost
+from vibe.app_server._subscription_attention import SubscriptionAttention
+from vibe.app_server._subscription_index import subscription_index
+from vibe.app_server._subscription_index_rebuild import SubscriptionIndexRebuild
+from vibe.app_server._target_runtime import TargetRuntimeHost, TargetRuntimeHosts
 from vibe.app_server._tool_calls import (
     AppServerTools,
     SessionToolRunner,
     ToolCall,
+    ToolFailed,
     ToolOutcome,
     ToolRunnerFactory,
 )
@@ -647,19 +708,31 @@ from vibe.app_server._unified_history_projection import (
     with_available_path_scopes,
 )
 from vibe.app_server._unified_permissions import (
+    GrantRecord,
     ProvidedToolNames,
+    SavedGrant,
     UnifiedPermissionResolver,
+    approved_calls,
 )
 from vibe.app_server._unified_scheduled_loops import (
     SCHEDULED_LOOPS_FILE,
+    LoopOrigin,
+    ScheduledLoopConflictError,
+    ScheduledLoopNotFoundError,
     ScheduledLoopStoreError,
     ScheduledPrompt,
     UnifiedScheduledLoops,
     read_stored_loops,
+    schedule_from_strings,
     stored_loops_path,
     unified_session_dir,
 )
 from vibe.app_server._unified_scratchpad import scratchpad_block_to_restate
+from vibe.app_server._unified_subscriptions import (
+    SubscriptionsAdapter,
+    auto_fixable_keys,
+    publish_subscribed_keys,
+)
 from vibe.app_server._utils import iso_from_time_ms, now_ms, optional_time_ms
 from vibe.app_server._vibe_annotations import USER_DISPLAY_CONTENT
 from vibe.app_server._vision import SessionImageDescriber
@@ -730,6 +803,7 @@ from vibe.app_server.models import (
     ApprovalCallbackOutput,
     ApprovalDecision,
     ApprovalDecisionType,
+    ApprovalGate,
     ApprovalPolicySummary,
     ArchivedSessionStatus as VibeArchivedSessionStatus,
     BlockedSessionStatus as VibeBlockedSessionStatus,
@@ -748,6 +822,7 @@ from vibe.app_server.models import (
     MCPSourceSummary,
     MCPState,
     MCPToolSummary,
+    OpenCallbackState,
     PluginInfo,
     PreparedPrompt,
     PublicCallbackEntry,
@@ -797,8 +872,6 @@ from vibe.app_server.protocol import (
     SESSION_LIMIT_STARTED_SESSIONS,
     AccountReadParams,
     AccountReadResponse,
-    AgentInstallParams,
-    AgentsListResponse,
     AgentSwitchParams,
     ApprovalPolicySwitchParams,
     ArtifactCreatedParams,
@@ -841,6 +914,7 @@ from vibe.app_server.protocol import (
     DiagnosticsMemorySnapshotParams,
     DiagnosticsMemorySnapshotResponse,
     EmptyResponse,
+    EventNotificationParams,
     HistoryEntryAddedParams,
     IdentityReadParams,
     IdentityReadResponse,
@@ -880,6 +954,13 @@ from vibe.app_server.protocol import (
     ProviderAuthReadParams,
     ProviderAuthReadResponse,
     PublicSessionArtifact,
+    PublicSubscription,
+    RememberedApproval,
+    RememberedApprovalLifetime,
+    RememberedApprovalsListParams,
+    RememberedApprovalsListResponse,
+    RememberedApprovalsRevokeParams,
+    RememberedApprovalsRevokeResponse,
     RuntimeMutationResponse,
     RuntimeMutationStatus,
     RuntimeReadParams,
@@ -967,6 +1048,10 @@ from vibe.app_server.protocol import (
     SubagentInterruptOutcome,
     SubagentInterruptResult,
     SubagentRef,
+    SubscriptionsListParams,
+    SubscriptionsListResponse,
+    SubscriptionsSetParams,
+    SubscriptionsSetResponse,
     TelemetryRecordParams,
     TurnContextInputEntry,
     TurnEnqueueParams,
@@ -1014,12 +1099,6 @@ from vibe.app_server.smart_approve import (
     SmartApproveSlot,
 )
 from vibe.app_server.telemetry_port import ClientTelemetryEvent
-from vibe.core.agents.install import (
-    AgentInstallError,
-    plan_installed_agents_change,
-    verify_installed_agents_change,
-    with_agent_installed,
-)
 from vibe.core.agents.manager import (
     FALLBACK_POLICIES,
     AgentManager,
@@ -1027,6 +1106,7 @@ from vibe.core.agents.manager import (
 )
 from vibe.core.agents.models import (
     REMOVED_BUILTIN_AGENTS,
+    RETIRED_BUILTIN_AGENTS,
     ApprovalPolicyName,
     BuiltinAgentName,
 )
@@ -1036,7 +1116,11 @@ from vibe.core.config._setting_keys import UnusedConfigKeysError
 from vibe.core.config.admin_config import AdminConfigApplyResult, AdminConfigOutcome
 from vibe.core.config.builder import InvalidConfigError
 from vibe.core.config.harness_files import HarnessFilesManager
-from vibe.core.config.layer import ConfigStorageError, LayerImplementationError
+from vibe.core.config.layer import (
+    ConfigLayer,
+    ConfigStorageError,
+    LayerImplementationError,
+)
 from vibe.core.config.layers.admin import admin_layer
 from vibe.core.config.layers.growthbook import GrowthbookLayer, set_variants_and_reload
 from vibe.core.config.layers.model_catalog import (
@@ -1076,6 +1160,7 @@ from vibe.core.model_catalog import (
     model_catalog_fetch,
     model_catalog_pending,
     model_catalog_wait_needed,
+    wait as _model_catalog_wait,
 )
 from vibe.core.paths import WORKTREES_DIR
 from vibe.core.platform_auth import (
@@ -1145,12 +1230,29 @@ if TYPE_CHECKING:
     from vibe.app_server._sandbox_skills import SandboxSessionSkills
     from vibe.app_server._session_api_commands import SessionApiCommands
     from vibe.app_server._session_api_path import SessionApiPath
+    from vibe.app_server._target_runtime_session import TargetRuntimeSession
     from vibe.app_server._tool_bridge import SessionToolBridge
 
 
 def _report(exc: BaseException, boundary: str) -> None:
     """Reports a swallowed failure that leaves session state inconsistent."""
     capture_cli_exception(exc, tags={"vibe_boundary": f"session.{boundary}"})
+
+
+@dataclass(slots=True)
+class _TalkHold:
+    """One talk hold, for its lifecycle events (MTY-1469).
+
+    ``origin`` is who asked for it: ``governor`` for a granted steer, which the
+    app server stamps at routing time, and ``user`` for a client's own hold,
+    which carries ``grant: none`` because no grant stands behind it.
+    """
+
+    turn_id: str
+    requested_at: float
+    origin: Literal["user", "governor"]
+    grant: Literal["live", "none"]
+    opened_at: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1211,6 +1313,9 @@ class UnifiedRuntimeDerivation:
     # Whether this derivation ran Smart Approve in the app server: the value a
     # session pins when it opens, so later derivations agree with this one.
     smart_approve_in_app_server: bool = False
+    # The remote values the config this was derived from was built from: what
+    # the session records as running once it hands this derivation to Core.
+    remote_values: RemoteValuesRun | None = None
 
     def __post_init__(self) -> None:
         # The runtime reaches request metadata and cache affinity through
@@ -1243,6 +1348,9 @@ class UnifiedConfigCandidate:
 
     orchestrator: ConfigOrchestrator[VibeConfigSchema]
     agents: AgentManager
+    # The org config TOML loaded into it, when not the one the shared config
+    # holds.
+    org_config: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1397,12 +1505,40 @@ class UserPlanFallback:
 
 
 @dataclass(slots=True)
-class RefusedExperimentVariantsSlot:
-    """GrowthBook variants the config cannot be built from, so no session on
-    this context (``/clear``, rewind) tries the same eval again.
+class RefusedValueSlot[V]:
+    """A remote value the config cannot be built from, so no other session on
+    this context (``/clear``, rewind) tries it. It stays due for them: once a
+    session runs it, after a ``/reload`` there, it is cleared and they load it.
     """
 
-    value: dict[str, object] | None = None
+    value: V | None = None
+
+    def clear(self, ran: V) -> None:
+        """A session runs ``ran``: no longer refused, if it was."""
+        if self.value == ran:
+            self.value = None
+
+
+@dataclass(frozen=True, slots=True)
+class RemoteValuesRun:
+    """The remote values a configuration was built from: the org config TOML
+    (``""`` for none), the model catalog and the GrowthBook variants.
+    """
+
+    org_config: str
+    catalog: ModelCatalogResponse | None
+    variants: dict[str, object] | None
+
+
+@dataclass(slots=True)
+class RemoteValuesInstallSlot:
+    """While a session installs a remote value on the shared config, the
+    values that config was built from before. The value's layer holds the new
+    value from the start of the install, the config only once its rebuild
+    ends: a derivation that reads the config meanwhile runs these.
+    """
+
+    before: RemoteValuesRun | None = None
 
 
 class _CandidateRefusedError(Exception):
@@ -1422,6 +1558,62 @@ class _CandidateRefusedError(Exception):
         super().__init__(message)
         self.shared = shared
         self.result = result
+
+
+class _ReloadCatalogWait:
+    """The catalog fetch one ``/reload`` waits for, per catalog key: a reload
+    whose org config moves the endpoint waits for the new key's fetch too.
+    Every wait it makes ends at the first fetch's cap, so the whole reload
+    stays within it. Past it only the wait ends: the request goes on in the
+    process's cache, and the session loads what it brings at its next
+    boundary or config read. A key first waited for past the cap starts no
+    fetch at all; the next boundary's pending check fetches it.
+    """
+
+    def __init__(self) -> None:
+        self._fetches: dict[ModelCatalogKey | None, BackgroundFetch] = {}
+        self._deadline: float | None = None
+
+    async def wait(
+        self,
+        key: ModelCatalogKey | None,
+        start: Callable[[], Coroutine[Any, Any, None]],
+    ) -> None:
+        """Wait for the fetch ``start`` begins for ``key``, or for the one
+        already waited for under the same key.
+        """
+        loop = asyncio.get_running_loop()
+        if self._deadline is None:
+            # Read on the module, as ``model_catalog_fetch`` does, so a test
+            # that patches the cap here patches the whole reload.
+            self._deadline = (
+                loop.time() + _model_catalog_wait.MODEL_CATALOG_WAIT_CAP_SECONDS
+            )
+        fetch = self._fetches.get(key)
+        if fetch is None:
+            remaining = self._deadline - loop.time()
+            if remaining <= 0:
+                return
+            fetch = model_catalog_fetch(
+                start(), holds_start=False, cap_seconds=remaining
+            )
+            self._fetches[key] = fetch
+        await fetch.wait()
+
+    def cancel(self) -> None:
+        for fetch in self._fetches.values():
+            fetch.cancel()
+        self._fetches.clear()
+
+
+class _UnbuildableValueError(_CandidateRefusedError):
+    """The config cannot be built from a remote value, so no session on its
+    context can run it. A preflight refusal can be shared too, but reads the
+    session's settings; this one does not.
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, shared=True)
 
 
 class _NoOrgConfig:
@@ -1516,19 +1708,24 @@ class UnifiedSessionContext:
     config_changes: ConfigChanges
     """Tells the process's subscribed clients that a session loaded a new
     model catalog."""
-    startup_timing: StartupTiming | None = None
     governance_reports: GovernanceReports = field(default_factory=GovernanceReports)
-    """The host hooks' governance reports this session's feed clients read;
-    production injects the process-wide one, a context built without one gets
-    a private instance."""
+    """The host hooks' governance reports this session's feed clients read
+    (MTY-1234); production injects the process-wide one, a context built
+    without one gets a private instance."""
     uncommitted_turns: UncommittedTurns = field(default_factory=UncommittedTurns)
-    """The uncommitted-turn flags, process-wide: session rows read them;
-    production injects the process-wide one, a context built without one gets
-    a private instance."""
+    """The uncommitted-turn flags, process-wide: session rows read them
+    (MTY-1249); production injects the process-wide one, a context built
+    without one gets a private instance."""
+    plugin_store: HarnessPluginPackageStore | None = None
+    startup_timing: StartupTiming | None = None
     skill_store: SkillStoreCleanup | None = None
     """None in a process without a background worker."""
     mcp_authentication: MCPAuthenticationService = field(
         default_factory=MCPAuthenticationService
+    )
+    mcp_principal_scope: str = ""
+    mcp_stdio_pool: Callable[[], HarnessMCPStdioPool] | HarnessMCPStdioPool | None = (
+        None
     )
     # False means ``storage_root`` is a throwaway directory the host deletes on
     # shutdown, so nothing may treat it as durable.
@@ -1537,6 +1734,7 @@ class UnifiedSessionContext:
     mcp_client_certificate: HarnessClientCertificate | None = None
     # Tells connectors-gateway whether Desktop or the CLI made the call.
     mcp_user_agent: str | None = None
+    http_transport_pool: HarnessHttpTransportPool | None = None
     # The adapter the harness was configured with. Held so ``reconfigure_mcp``
     # and ``plugin/reload`` can update its plugin-owned name set without
     # re-creating it or touching the harness.
@@ -1654,8 +1852,16 @@ class UnifiedSessionContext:
     # under this context to publish. Frozen field, mutable slot.
     org_config_report: OrgConfigReportSlot = field(default_factory=OrgConfigReportSlot)
     # Frozen field, mutable slot.
-    refused_experiment_variants: RefusedExperimentVariantsSlot = field(
-        default_factory=RefusedExperimentVariantsSlot
+    refused_experiment_variants: RefusedValueSlot[dict[str, object]] = field(
+        default_factory=lambda: RefusedValueSlot[dict[str, object]]()
+    )
+    # Frozen field, mutable slot.
+    refused_model_catalog: RefusedValueSlot[ModelCatalogResponse] = field(
+        default_factory=lambda: RefusedValueSlot[ModelCatalogResponse]()
+    )
+    # Frozen field, mutable slot.
+    remote_values_install: RemoteValuesInstallSlot = field(
+        default_factory=RemoteValuesInstallSlot
     )
     sandbox_skills: SandboxSessionSkills | None = None
     """So the skills a sandboxed session lists rank its project's own as its derivations
@@ -1673,6 +1879,7 @@ class UnifiedSessionContext:
     # derivation's policy reads: the policy the runtime holds follows a model
     # switch that ``config/write`` lands without pushing a new policy.
     classifier_routes: ClassifierRoutes = field(default_factory=ClassifierRoutes)
+    runtime_type: RuntimeType | None = None
 
 
 class SessionContextBuilder(Protocol):
@@ -1683,6 +1890,20 @@ class SessionContextBuilder(Protocol):
         require_api_key: bool = True,
         entrypoint: AgentEntrypoint = "cli",
         org_config: OrgConfigSource,
+    ) -> Awaitable[UnifiedSessionContext]: ...
+
+
+@runtime_checkable
+class _RuntimeSessionContextBuilder(Protocol):
+    def build_for_runtime(
+        self,
+        options: SessionOptions,
+        *,
+        require_api_key: bool = True,
+        entrypoint: AgentEntrypoint = "cli",
+        org_config: OrgConfigSource,
+        runtime_type: RuntimeType | None = None,
+        session_id: str | None = None,
     ) -> Awaitable[UnifiedSessionContext]: ...
 
 
@@ -1698,10 +1919,16 @@ class UnifiedReadContext:
     # A factory, not a manager: only a session with a pinned agent pays for the
     # agent scan, and most reads have none.
     build_agents: Callable[[], AgentManager]
+    org_config_changed_session_logging: bool = False
+    org_config_report: OrgConfigReport | None = None
 
     @property
     def config(self) -> VibeConfigSchema:
         return self.config_orchestrator.config
+
+    @property
+    def session_logging_enabled(self) -> bool:
+        return self.config_orchestrator.config.session_logging.enabled
 
 
 class ReadContextBuilder(Protocol):
@@ -1757,6 +1984,7 @@ class _MergedListingKey:
 class _MergedListingBuild:
     task: asyncio.Future[_MergedListing]
     changes: int
+    resuming_left_turns: Literal["listing"] | frozenset[str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1791,6 +2019,10 @@ class _RelocationDestination:
 @dataclass(frozen=True, slots=True)
 class _PreparedRelocation:
     backend: UnifiedHarnessBackendAdapter | None
+    host: RuntimeHost
+    on_target: bool
+    """The move runs on the target runtime: a ``config/write`` commits it, on
+    the open Session or, without one, on its saved state."""
     previous_cwd: Path
     destination: _RelocationDestination
     context: UnifiedSessionContext
@@ -1826,6 +2058,7 @@ _MOVE_HELD_ELSEWHERE: Final = "Another connection or process holds the session."
 KEEP_AWAKE_POLL_S: Final = 0.25
 KEEP_AWAKE_IDLE_POLL_S: Final = 5.0
 _TURN_END_ACTIONS_OBSERVER_ID: Final = "vibe-session-turn-end-actions"
+_APPROVAL_TIMEOUT_OBSERVER_ID: Final = "vibe-session-approval-timeouts"
 # Keys the open's own delivery among the replies in flight, which turn ids key.
 _OPEN_REPLIES: Final = "vibe-session-reply-open"
 _HARNESS_TURN: Final = TypeAdapter(harness_session_protocol.PublicTurn)
@@ -1931,6 +2164,8 @@ _INTERRUPT_OUTCOMES = {
 _TURN_END_PR_DISCOVERY_INTERVAL_S = 60.0
 
 _CHILD_LOOPS_CHECK_INTERVAL_S = 1.0
+# A loop the user created through `loops/create`.
+_USER_LOOP = LoopOrigin(created_by="user")
 
 
 def _image_input(derivation: UnifiedRuntimeDerivation) -> bool:
@@ -1942,6 +2177,25 @@ def _image_input(derivation: UnifiedRuntimeDerivation) -> bool:
 
 def _log_completion_warning(warning: CompletionWarning) -> None:
     logger.warning("Completion settings: %s (%s)", warning.message, warning.code)
+
+
+# How often the catalogue looks again for the sessions that subscribe to PRs.
+_SUBSCRIBED_SESSIONS_SCAN_SECONDS = 60.0
+
+
+async def _forget_subscriptions(session_ids: Sequence[str]) -> None:
+    """Release a deleted tree's PRs: a claim the index kept for a session
+    that is gone would show every other session's auto-fix as taken.
+    """
+    index = subscription_index()
+    try:
+        await index.forget(session_ids)
+        await publish_subscribed_keys(index)
+    except Exception:
+        # The delete itself succeeded; the user can still take the PR over.
+        logger.warning(
+            "Could not drop deleted sessions from the subscription index", exc_info=True
+        )
 
 
 def _is_user_notice(code: WarningCode) -> bool:
@@ -1970,6 +2224,9 @@ class _ArtifactSubscription:
     storage_root: str | None = None
     # The announcements in flight.
     announcements: set[asyncio.Task[None]] = field(default_factory=set)
+    # The sessions the client listed or synced: watched as long as it holds
+    # this subscription, whether or not they subscribe to their PRs.
+    listed: set[str] = field(default_factory=set)
 
 
 def _announced(
@@ -2320,6 +2577,11 @@ async def _persist_unified_session_metadata(
     return written
 
 
+async def _in_order(*steps: Awaitable[None]) -> None:
+    for step in steps:
+        await step
+
+
 def _user_plan_from_manager(manager: ExperimentManager) -> str | None:
     attributes = manager.attributes()
     if attributes is None:
@@ -2440,9 +2702,9 @@ def _user_input_answer(params: CallbackResultParams) -> JsonValue:
     ``INVALID_PARAMS`` when it is not a ``user_input`` answer.
     """
     try:
-        return UserInputCallbackOutput.model_validate(params.result.output).model_dump(
-            mode="json", by_alias=True
-        )
+        return UserInputCallbackOutput.model_validate(
+            params.result.output, extra="forbid"
+        ).model_dump(mode="json", by_alias=True)
     except ValidationError as error:
         raise SessionBackendError(
             ProtocolErrorCode.INVALID_PARAMS,
@@ -2601,6 +2863,8 @@ class _UnifiedFeedbackHost:
 
 def _voice_config_view(
     orchestrator: ConfigOrchestrator[VibeConfigSchema],
+    *,
+    credentials: PlatformCredentialProviderFactory | None = None,
 ) -> ConfigView:
     """The projected config with the voice features forced on: clients gate
     voice and narration on their own settings (voice.enabled /
@@ -2614,6 +2878,7 @@ def _voice_config_view(
         orchestrator.config,
         active_model_pinned=active_model_is_pinned(orchestrator),
         image_fallback=True,
+        credentials=credentials,
     ).model_copy(update={"narrator_enabled": True, "voice_mode_enabled": True})
 
 
@@ -2678,7 +2943,9 @@ class _SessionContextScope:
     trust_grants_to_revoke: tuple[Path, ...]
 
 
-def _require_session_logging(context: UnifiedSessionContext) -> None:
+def _require_session_logging(
+    context: UnifiedSessionContext | UnifiedReadContext,
+) -> None:
     # The legacy source resolver still finds ids under the save dir with logging
     # off, so without this the harness imports the transcript into the throwaway
     # store and every new turn goes out with it. Same message as the legacy runtime.
@@ -2733,37 +3000,49 @@ def adapt_harness_host(  # noqa: PLR0913 - one collaborator per concern, all key
     build_session_context: SessionContextBuilder,
     services: SessionBackendServices | None = None,
     *,
+    host_factory: Callable[[], object] | None = None,
+    target_runtimes: TargetRuntimeHosts | None = None,
     build_read_context: ReadContextBuilder | None = None,
+    build_resume_bootstrap: ReadContextBuilder | None = None,
     launch_context_getter: LaunchContextGetter | None = None,
     release_storage: Callable[[], None] | None = None,
     owns_host: bool = True,
     pin_session_options: Callable[[SessionOptions], SessionOptions] | None = None,
     worktree_housekeeping: WorktreeHousekeeping | None = None,
+    subscription_index_rebuild: SubscriptionIndexRebuild | None = None,
     worktree_naming_credentials: UtilityCredentialsFactory | None = None,
     host_hooks: HostHooks | None = None,
     open_sessions: OpenSessions | None = None,
+    uncommitted_turns: UncommittedTurns | None = None,
     session_leases: SharedSessionLeases,
     listed_rows: ListedRows,
     session_hosts: SessionHosts,
-    uncommitted_turns: UncommittedTurns | None = None,
+    http_pool: SharedHttpTransportPool | None = None,
 ) -> UnifiedHarnessBackendHostAdapter:
     return UnifiedHarnessBackendHostAdapter(
-        cast(UnifiedHarnessSessionBackendHost, host),
+        cast(UnifiedHarnessSessionBackendHost | None, host),
         build_session_context,
         services,
+        host_factory=cast(
+            Callable[[], UnifiedHarnessSessionBackendHost] | None, host_factory
+        ),
+        target_runtimes=target_runtimes,
         build_read_context=build_read_context,
+        build_resume_bootstrap=build_resume_bootstrap,
         launch_context_getter=launch_context_getter,
         release_storage=release_storage,
         owns_host=owns_host,
         pin_session_options=pin_session_options,
         worktree_housekeeping=worktree_housekeeping,
+        subscription_index_rebuild=subscription_index_rebuild,
         worktree_naming_credentials=worktree_naming_credentials,
         host_hooks=host_hooks,
         open_sessions=open_sessions,
+        uncommitted_turns=uncommitted_turns,
         session_leases=session_leases,
         listed_rows=listed_rows,
         session_hosts=session_hosts,
-        uncommitted_turns=uncommitted_turns,
+        http_pool=http_pool,
     )
 
 
@@ -2786,6 +3065,7 @@ def _configure_host_connectors(
             client_certificate=context.mcp_client_certificate,
             headers_resolver=headers_resolver,
             user_agent=context.mcp_user_agent,
+            http_transport_pool=context.http_transport_pool,
         ),
         gateway_authority_digest=sha256_json({
             "base_url": context.connector_base_url,
@@ -2840,27 +3120,31 @@ def _connector_headers_resolver(
 ) -> Callable[[str], Awaitable[Mapping[str, str]]]:
     """The connection's credential for each gateway call, resolved per call.
 
-    Without a bound selection (a context built outside a process), the API key.
+    Without a bound selection (a context built outside a process), uses
+    ``default_platform_credentials``. Without a credential, the call fails by
+    the reason. Only ``transient`` (the sign-in is briefly out of reach, such as
+    a client asleep with an expired token) fails it as retryable
+    ``connector_sign_in_unavailable``, so the connector is not marked as needing
+    authorization. Every other reason, ``credential_unavailable`` included,
+    fails it as ``connector_authorization_required`` (DSK-2464 tracks narrowing
+    that).
     """
-    from vibe.core.platform_auth._mistral import api_key_credentials
+    from vibe.core.platform_auth._mistral import default_platform_credentials
 
-    factory = context.platform_credentials or api_key_credentials
+    factory = context.platform_credentials or default_platform_credentials
     provider = context.config_orchestrator.config.get_mistral_provider()
-    credentials = factory(
-        provider.api_key_env_var if provider is not None else "MISTRAL_API_KEY"
-    )
+    env_var = provider.api_key_env_var if provider is not None else "MISTRAL_API_KEY"
 
     async def resolve(url: str) -> Mapping[str, str]:
-        from vibe.core.platform_auth import (
-            PlatformCredentialRequired,
-            PlatformCredentialUnavailable,
-        )
+        from vibe.core.platform_auth import PlatformCredentialRequired
         from vibe.core.platform_auth._mistral import resolve_snapshot
 
-        snapshot = await resolve_snapshot(credentials, url)
-        if isinstance(snapshot, PlatformCredentialRequired):
-            raise PlatformCredentialUnavailable(snapshot)
-        return dict(snapshot.headers)
+        snapshot = await resolve_snapshot(factory(env_var), url)
+        if not isinstance(snapshot, PlatformCredentialRequired):
+            return dict(snapshot.headers)
+        if snapshot.reason == "transient":
+            raise connector_sign_in_unavailable()
+        raise connector_authorization_required()
 
     return resolve
 
@@ -2884,7 +3168,9 @@ async def _configured_mcp_catalog(context: UnifiedSessionContext) -> ResolvedMCP
         return _without_plugin_servers(context.mcp_catalog)
     return cast(
         ResolvedMCPCatalog,
-        await context.mcp_catalog_service.resolve_catalog(context.config_orchestrator),
+        await context.mcp_catalog_service.resolve_catalog(
+            context.config_orchestrator, principal_scope=context.mcp_principal_scope
+        ),
     )
 
 
@@ -2917,30 +3203,41 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
 
     def __init__(  # noqa: PLR0913 - one collaborator per concern, all keyword-only
         self,
-        host: UnifiedHarnessSessionBackendHost,
+        host: UnifiedHarnessSessionBackendHost | None,
         build_context: SessionContextBuilder,
         services: SessionBackendServices | None = None,
         *,
+        host_factory: Callable[[], UnifiedHarnessSessionBackendHost] | None = None,
+        target_runtimes: TargetRuntimeHosts | None = None,
         build_read_context: ReadContextBuilder | None = None,
+        build_resume_bootstrap: ReadContextBuilder | None = None,
         launch_context_getter: LaunchContextGetter | None = None,
         release_storage: Callable[[], None] | None = None,
         owns_host: bool = True,
         pin_session_options: Callable[[SessionOptions], SessionOptions] | None = None,
         worktree_housekeeping: WorktreeHousekeeping | None = None,
+        subscription_index_rebuild: SubscriptionIndexRebuild | None = None,
         worktree_naming_credentials: UtilityCredentialsFactory | None = None,
         host_hooks: HostHooks | None = None,
         open_sessions: OpenSessions | None = None,
+        uncommitted_turns: UncommittedTurns | None = None,
         session_leases: SharedSessionLeases,
         listed_rows: ListedRows,
         session_hosts: SessionHosts,
-        uncommitted_turns: UncommittedTurns | None = None,
+        http_pool: SharedHttpTransportPool | None = None,
     ) -> None:
-        self._host = host
+        self._loaded_host = host
+        self._host_factory = host_factory
+        self._pending_legacy_sources: (
+            tuple[LegacySourceLoader, LegacySourceResolver] | None
+        ) = None
+        self._pending_storage_root: str | None = None
         self._owns_host = owns_host
+        # MTY-1249: the process-wide uncommitted-turn store the listed rows read.
+        self._uncommitted_turns = uncommitted_turns or UncommittedTurns()
         self._session_leases = session_leases
         self._session_hosts = session_hosts
-        # The process-wide uncommitted-turn store the listed rows read.
-        self._uncommitted_turns = uncommitted_turns or UncommittedTurns()
+        self._http_pool = http_pool
         # Every channel's Host, this one included, so an archive reaches a
         # session another channel holds open. Alone without it.
         self._open_sessions = open_sessions or OpenSessions()
@@ -2956,6 +3253,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         # building a whole session context, which is correct but pays for
         # plugins, MCP and connectors it never reads.
         self._build_read_context = build_read_context
+        self._build_resume_bootstrap = build_resume_bootstrap
         self._services = services
         self._launch_context_getter = launch_context_getter
         self._release_storage = release_storage
@@ -2974,6 +3272,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         self._artifact_subscription: _ArtifactSubscription | None = None
         self._history_windows = HistoryWindows()
         self._worktree_housekeeping = worktree_housekeeping
+        self._subscription_index_rebuild = subscription_index_rebuild
         self._worktrees = SessionWorktrees(
             launch_context_getter=self._launch_context_getter,
             housekeeping=worktree_housekeeping,
@@ -2982,21 +3281,55 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         self._merged_listing: _MergedListing | None = None
         self._merged_listing_builds: dict[_MergedListingKey, _MergedListingBuild] = {}
         self._listing_changes = 0
-        self._local_runtime = LocalRuntimeHost(
-            host,
-            prepare_context=lambda context, cached_only: self._plant_connector_catalog(
-                context, cached_only=cached_only
-            ),
-            client_owner=self._client_owner,
-            session_api_commands=lambda session, derivation: _session_api_commands(
-                session, host, derivation
-            ),
+        self._loaded_local_runtime: LocalRuntimeHost | None = None
+        self._owns_target_runtimes = target_runtimes is None
+        self._target_runtimes = (
+            target_runtimes
+            if target_runtimes is not None
+            else TargetRuntimeHosts(http_pool=http_pool)
         )
-        # The target runtime host of each store, created at its first Session.
-        self._target_runtimes: dict[str, TargetRuntimeHost] = {}
+        self._throwaway_target_runtimes: TargetRuntimeHosts | None = None
         # Serialize this process's read-then-write of one closed session's metadata.
         self._closed_metadata_locks: dict[str, asyncio.Lock] = {}
         self._listed_rows = listed_rows
+
+    @property
+    def _host(self) -> UnifiedHarnessSessionBackendHost:
+        if self._loaded_host is None:
+            if self._host_factory is None:
+                raise RuntimeError("No local harness host or host_factory configured")
+            host = self._host_factory()
+            if self._pending_storage_root is not None:
+                self._apply_storage_root(host, self._pending_storage_root)
+            if self._pending_legacy_sources is not None:
+                loader, resolver = self._pending_legacy_sources
+                host.configure_legacy_source_loader(loader)
+                host.configure_legacy_source_resolver(resolver)
+            self._loaded_host = host
+            self._pending_storage_root = None
+            self._pending_legacy_sources = None
+        return self._loaded_host
+
+    @_host.setter
+    def _host(self, host: UnifiedHarnessSessionBackendHost) -> None:
+        self._loaded_host = host
+        self._loaded_local_runtime = None
+
+    @property
+    def _local_runtime(self) -> LocalRuntimeHost:
+        if self._loaded_local_runtime is None:
+            host = self._host
+            self._loaded_local_runtime = LocalRuntimeHost(
+                host,
+                prepare_context=lambda context, cached_only: (
+                    self._plant_connector_catalog(context, cached_only=cached_only)
+                ),
+                client_owner=self._client_owner,
+                session_api_commands=lambda session, derivation: _session_api_commands(
+                    session, host, derivation
+                ),
+            )
+        return self._loaded_local_runtime
 
     @property
     def harness_kind(self) -> SessionBackendKind:
@@ -3220,7 +3553,11 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         git_trust = await asyncio.to_thread(
             _worktree_git_trust, Path(previous or cwd), backend._worktree_trust_store
         )
-        context, _ = await self._lifecycle_context(options, require_api_key=False)
+        context, _ = await self._lifecycle_context(
+            options,
+            require_api_key=False,
+            runtime_type=backend.runtime_host.runtime_type,
+        )
         # Pushing the context is the commit point, because it is what retargets
         # the tools. Everything after it is bookkeeping over a session that has
         # already moved, so a failure there is logged rather than raised: raising
@@ -3238,6 +3575,9 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                 backend.session_id,
                 trust_store=context.harness_files.trust_store,
             )
+        # After the release: it pushes to Core, and a cancellation there must
+        # not leave the source checkout held.
+        await backend._run_held_eval_variants(reserved_turn=True)
         try:
             if previous is not None and options.trust_workspace:
                 context.harness_files.trust_store.revoke_session_trust(Path(previous))
@@ -3297,10 +3637,88 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             ),
         )
 
+    @staticmethod
+    async def _await_uninterruptible(
+        coro: CoroutineType[Any, Any, None], *, reraise_cancelled: bool = True
+    ) -> None:
+        task = asyncio.create_task(coro)
+        cancelled = False
+        try:
+            while not task.done():
+                try:
+                    await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    cancelled = True
+        finally:
+            if not task.done():
+                task.cancel()
+                with contextlib.suppress(BaseException):
+                    await task
+        if cancelled and reraise_cancelled:
+            raise asyncio.CancelledError
+
+    async def _rollback_failed_open(
+        self,
+        opened: OpenedSession | None,
+        previous: UnifiedHarnessBackendAdapter | None,
+    ) -> None:
+        if opened is None:
+            return
+        session_id = opened.session.session_id
+        current = self._adapters.get(session_id)
+        if current is not None and current._session is opened.session:
+            if previous is not None:
+                self._adapters[session_id] = previous
+            else:
+                self._adapters.pop(session_id, None)
+        else:
+            current = None
+
+        async def _teardown() -> None:
+            try:
+                if current is not None and not current._closed:
+                    current._telemetry_closed = True
+                    with contextlib.suppress(Exception, asyncio.CancelledError):
+                        await current.shutdown()
+            finally:
+                if opened.host.runtime_type == "target":
+                    with contextlib.suppress(Exception, asyncio.CancelledError):
+                        await opened.host.close_session(opened.session)
+
+        await self._await_uninterruptible(_teardown(), reraise_cancelled=False)
+
+    async def _shutdown_superseded_target_adapter(
+        self,
+        previous: UnifiedHarnessBackendAdapter | None,
+        backend: UnifiedHarnessBackendAdapter,
+    ) -> None:
+        if (
+            previous is None
+            or previous is backend
+            or previous.runtime_host.runtime_type != "target"
+            or previous._closed
+        ):
+            return
+
+        async def _teardown() -> None:
+            try:
+                await previous.shutdown()
+            except Exception as exc:
+                logger.warning(
+                    "Failed to shut down superseded target session adapter",
+                    exc_info=exc,
+                )
+            finally:
+                with contextlib.suppress(Exception, asyncio.CancelledError):
+                    await previous._session.shutdown()
+
+        await self._await_uninterruptible(_teardown())
+
     async def _start_resolved(
         self, params: SessionStartParams, options: SessionOptions
     ) -> tuple[SessionLifecycleResult, SessionOptions]:
         resolution = await self._worktrees.resolve_for_start(options)
+        opened: OpenedSession | None = None
         try:
             context, derivation, started = await self._start_context(resolution.options)
             host = self._new_session_host(context)
@@ -3315,6 +3733,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                     cwd=_session_cwd(resolution.options),
                     history_limit=params.history_limit,
                     started_by_session_id=params.started_by_session_id,
+                    owner=self,
                 )
             )
             context = opened.context
@@ -3352,6 +3771,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                     _terminal_seat(options, context), record_now=False
                 )
         except BaseException:
+            await self._rollback_failed_open(opened, None)
             await self._worktrees.cleanup(resolution)
             raise
         # Fresh start emits new_session/ready once the background experiment eval
@@ -3390,28 +3810,78 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             self._warm_ups_ready()
             raise
 
+    async def _resume_bootstrap(
+        self, options: SessionOptions, *, session_id: str | None = None
+    ) -> tuple[
+        UnifiedSessionContext | UnifiedReadContext, UnifiedRuntimeDerivation | None
+    ]:
+        if self._build_resume_bootstrap is not None:
+            bootstrap = await self._run_read_context_builder(
+                self._build_resume_bootstrap, options
+            )
+            if not bootstrap.org_config_changed_session_logging:
+                return bootstrap, None
+            context, derivation = await self._lifecycle_context(
+                options,
+                require_api_key=True,
+                org_config=OrgConfigSource.CACHED,
+                session_id=session_id,
+            )
+            context.org_config_report.inherit(bootstrap.org_config_report)
+            return context, derivation
+        return await self._lifecycle_context(
+            options,
+            require_api_key=True,
+            org_config=OrgConfigSource.ENSURED,
+            session_id=session_id,
+        )
+
     async def _resume(
         self, params: SessionResumeParams, *, record_options: bool = True
     ) -> SessionLifecycleResult:
         params = self._pinned(params)
         self._worktrees.reject_input(params.agent_config)
-        context, derivation = await self._lifecycle_context(
-            params.agent_config,
-            require_api_key=True,
-            org_config=OrgConfigSource.ENSURED,
+        bootstrap, derivation = await self._resume_bootstrap(
+            params.agent_config, session_id=params.session_id
         )
-        _require_session_logging(context)
-        seat = _terminal_seat(params.agent_config, context)
-        host = await self._stored_session_host(context.storage_root, params.session_id)
+        _require_session_logging(bootstrap)
+        seat = _terminal_seat(params.agent_config, bootstrap)
+        if (
+            isinstance(bootstrap, UnifiedSessionContext)
+            and bootstrap.runtime_type is not None
+            and isinstance(self._build_context, _RuntimeSessionContextBuilder)
+        ):
+            host = self._runtime_host(bootstrap.runtime_type, bootstrap.storage_root)
+            built_runtime: RuntimeType | None = bootstrap.runtime_type
+        else:
+            host = await self._stored_session_host(
+                bootstrap.storage_root, params.session_id
+            )
+            built_runtime = (
+                None
+                if isinstance(bootstrap, UnifiedReadContext)
+                else (
+                    bootstrap.runtime_type
+                    or (
+                        "target"
+                        if bootstrap.config_orchestrator.config.experimental_target_runtime
+                        else "local"
+                    )
+                )
+            )
         context, derivation, resolution, settings = await self._pin_for_resume(
             params.agent_config,
             params.session_id,
             host,
-            context,
+            bootstrap,
             derivation,
             require_api_key=True,
+            rebuild=built_runtime is not None and built_runtime != host.runtime_type,
         )
+        previous = self._adapters.get(params.session_id)
+        opened: OpenedSession | None = None
         try:
+            _require_session_logging(context)
             # Reopen starts a left Turn's model call before the adapter exists.
             self._bind_attribution_for_reopen(derivation, context, params.session_id)
             opened = await host.reopen(
@@ -3426,6 +3896,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                     interrupt_unrecoverable_left_turn=(
                         params.interrupt_unrecoverable_left_turn
                     ),
+                    owner=self,
                 ),
             )
             context = opened.context
@@ -3444,13 +3915,15 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                 worktree_resolution=resolution,
                 stamp_owner=False,
             )
+            await backend.reload_switched_plugins()
+            await backend.seat_terminal(
+                self._seat_for_session(seat, backend.cwd), record_now=True
+            )
+            await self._shutdown_superseded_target_adapter(previous, backend)
         except BaseException:
+            await self._rollback_failed_open(opened, previous)
             await self._worktrees.cleanup(resolution)
             raise
-        await backend.reload_switched_plugins()
-        await backend.seat_terminal(
-            self._seat_for_session(seat, backend.cwd), record_now=True
-        )
         self._start_experiments(backend, after=self._launch_ready(backend))
         return SessionLifecycleResult(
             backend=backend,
@@ -3459,6 +3932,16 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             ),
         )
 
+    async def _find_continue_target(
+        self, options: SessionOptions, storage_root: str, seat: TerminalSeat | None
+    ) -> str | None:
+        listing = SessionListParams(cwd=_session_cwd(options))
+        sessions, latest_id = await self._sweep_unified_sessions(
+            listing, options, storage_root, cwd_matches=self._cwd_matcher(listing)
+        )
+        eligible = {session.id for session in _continue_candidates(sessions)}
+        return await continue_target(seat, eligible, latest_id)
+
     async def _continue_latest(
         self, params: SessionContinueParams
     ) -> SessionLifecycleResult:
@@ -3466,44 +3949,50 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         # cwd/hooks off one listing and letting Host.continue_latest list again: a
         # session created between the two lists would otherwise be resumed with hooks
         # compiled for a different project's cwd (and a clean rebind would persist them
-        # on the wrong session). The first _context configures the Host (storage/legacy),
-        # which the catalogue sweep and session_cwd need. The target is the
-        # terminal's last session in the invocation's directory, else the latest
-        # there, matched as session/list matches it.
+        # on the wrong session). The target is the terminal's last session in the
+        # invocation's directory, else the latest there, matched as session/list matches it.
         params = self._pinned(params)
         self._worktrees.reject_input(params.agent_config)
-        context, derivation = await self._lifecycle_context(
-            params.agent_config,
-            require_api_key=True,
-            org_config=OrgConfigSource.ENSURED,
+        bootstrap, derivation = await self._resume_bootstrap(params.agent_config)
+        _require_session_logging(bootstrap)
+        seat = _terminal_seat(params.agent_config, bootstrap)
+        if isinstance(bootstrap, UnifiedSessionContext):
+            self._configure_read_host(bootstrap)
+        target_id = await self._find_continue_target(
+            params.agent_config, bootstrap.storage_root, seat
         )
-        _require_session_logging(context)
-        seat = _terminal_seat(params.agent_config, context)
-        listing = SessionListParams(cwd=_session_cwd(params.agent_config))
-        sessions, latest_id = await self._sweep_unified_sessions(
-            listing,
-            params.agent_config,
-            context.storage_root,
-            cwd_matches=self._cwd_matcher(listing),
-        )
-        eligible = {session.id for session in _continue_candidates(sessions)}
-        target_id = await continue_target(seat, eligible, latest_id)
         if target_id is None:
             raise SessionBackendError(
                 ProtocolErrorCode.NOT_FOUND,
                 "No session to continue",
                 {"harnessCode": NOTHING_TO_CONTINUE},
             )
-        host = await self._stored_session_host(context.storage_root, target_id)
+        host = await self._stored_session_host(bootstrap.storage_root, target_id)
+        built_runtime: RuntimeType | None = (
+            None
+            if isinstance(bootstrap, UnifiedReadContext)
+            else (
+                bootstrap.runtime_type
+                or (
+                    "target"
+                    if bootstrap.config_orchestrator.config.experimental_target_runtime
+                    else "local"
+                )
+            )
+        )
         context, derivation, resolution, settings = await self._pin_for_resume(
             params.agent_config,
             target_id,
             host,
-            context,
+            bootstrap,
             derivation,
             require_api_key=True,
+            rebuild=built_runtime is not None and built_runtime != host.runtime_type,
         )
+        previous = self._adapters.get(target_id)
+        opened: OpenedSession | None = None
         try:
+            _require_session_logging(context)
             # Reopen starts a left Turn's model call before the adapter exists.
             self._bind_attribution_for_reopen(derivation, context, target_id)
             opened = await host.reopen(
@@ -3514,6 +4003,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                     options=resolution.options,
                     cwd=_session_cwd(resolution.options),
                     history_limit=params.history_limit,
+                    owner=self,
                 ),
             )
             context = opened.context
@@ -3531,11 +4021,13 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                 worktree_resolution=resolution,
                 stamp_owner=False,
             )
+            await backend.reload_switched_plugins()
+            await backend.seat_terminal(seat, record_now=True)
+            await self._shutdown_superseded_target_adapter(previous, backend)
         except BaseException:
+            await self._rollback_failed_open(opened, previous)
             await self._worktrees.cleanup(resolution)
             raise
-        await backend.reload_switched_plugins()
-        await backend.seat_terminal(seat, record_now=True)
         self._start_experiments(backend, after=self._launch_ready(backend))
         return SessionLifecycleResult(
             backend=backend,
@@ -3567,19 +4059,28 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
     def _new_session_host(self, context: UnifiedSessionContext) -> RuntimeHost:
         experimental = context.config_orchestrator.config.experimental_target_runtime
         return self._runtime_host(
-            "target" if experimental else "local", context.storage_root
+            "target" if experimental else "local",
+            context.storage_root,
+            ephemeral_storage=not context.session_logging_enabled,
         )
 
     def _runtime_host(
-        self, runtime_type: RuntimeType, storage_root: str
+        self,
+        runtime_type: RuntimeType,
+        storage_root: str,
+        *,
+        ephemeral_storage: bool = False,
     ) -> RuntimeHost:
         """The ``runtime_type`` host for ``storage_root``'s Sessions."""
         if runtime_type == "local":
             return self._local_runtime
-        host = self._target_runtimes.get(storage_root)
-        if host is None:
-            host = self._target_runtimes[storage_root] = TargetRuntimeHost(storage_root)
-        return host
+        if ephemeral_storage:
+            if self._throwaway_target_runtimes is None:
+                self._throwaway_target_runtimes = TargetRuntimeHosts(
+                    http_pool=self._http_pool
+                )
+            return self._throwaway_target_runtimes.for_storage_root(storage_root)
+        return self._target_runtimes.for_storage_root(storage_root)
 
     def _host_of(self, adapter: UnifiedHarnessBackendAdapter) -> RuntimeHost:
         return adapter.runtime_host
@@ -3634,7 +4135,8 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         self, params: SessionResumeParams
     ) -> SessionLifecycleResult:
         context = await self._read_context(SessionOptions())
-        cwd = await harness_call(self._host.session_cwd(params.session_id))
+        host = await self._stored_session_host(context.storage_root, params.session_id)
+        cwd = await host.session_cwd(params.session_id)
         saved = await asyncio.to_thread(
             lambda: load_open_options(
                 unified_session_dir(context.storage_root, params.session_id),
@@ -3739,7 +4241,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             # fetching a newer one, which would also hold the source's turns
             # behind the fetch.
             context, derivation = await self._lifecycle_context(
-                options, require_api_key=True
+                options, require_api_key=True, runtime_type="local"
             )
             context, derivation, resolution, settings = await self._pin_for_fork(
                 options,
@@ -3831,10 +4333,16 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                 )
             await self._prepare_opened_backend(
                 backend,
-                (
-                    backend.replace_scheduled_loops(await source.scheduled_loops())
-                    if source is not None
-                    else backend.copy_scheduled_loops(params.source_session_id)
+                _in_order(
+                    (
+                        backend.replace_scheduled_loops(
+                            await source.scheduled_loops(),
+                            origins=source.scheduled_loop_origins(),
+                        )
+                        if source is not None
+                        else backend.copy_scheduled_loops(params.source_session_id)
+                    ),
+                    backend.copy_subscriptions_from_fork(params.source_session_id),
                 ),
                 worktree_resolution=resolution,
             )
@@ -3927,29 +4435,40 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             if listing.changes == self._listing_changes:
                 self._merged_listing = listing
 
-        selected = select_listed_sessions(
-            listing.sessions,
-            params,
+        claimed = (
             await self._claimed_project_stamps(params.account)
             if params.projectless
-            else frozenset(),
+            else frozenset()
         )
         if params.using_folders is not None:
-            selected = await asyncio.to_thread(
-                sessions_using_folders, selected, params.using_folders
-            )
-        start = listed_cursor_index(selected, params)
-        page = await asyncio.to_thread(
-            listing.legacy.with_previews, selected[start : start + params.limit]
-        )
+            if params.include_started_sessions:
+                filtered = await asyncio.to_thread(
+                    sessions_using_folders, listing.sessions, params.using_folders
+                )
+                paged = paginate_listed_sessions(filtered, params, claimed)
+            else:
+                selected = select_listed_sessions(listing.sessions, params, claimed)
+                selected = await asyncio.to_thread(
+                    sessions_using_folders, selected, params.using_folders
+                )
+                start = listed_cursor_index(selected, params)
+                slice_page = selected[start : start + params.limit]
+                paged = ListedSessionPage(
+                    items=slice_page,
+                    next_cursor=(
+                        encode_listed_cursor(slice_page[-1], params)
+                        if start + len(slice_page) < len(selected) and slice_page
+                        else None
+                    ),
+                    total=len(selected),
+                )
+        else:
+            paged = paginate_listed_sessions(listing.sessions, params, claimed)
+        page = await asyncio.to_thread(listing.legacy.with_previews, paged.items)
         unified_ids = [session.id for session in page if session.harness == "unified"]
         return SessionListResponse(
             items=page,
-            next_cursor=(
-                encode_listed_cursor(page[-1], params)
-                if start + len(page) < len(selected) and page
-                else None
-            ),
+            next_cursor=paged.next_cursor,
             previous_cursor=None,
             pull_requests=(
                 _public_pull_requests(
@@ -3960,7 +4479,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                 if "pullRequests" in params.include
                 else None
             ),
-            total=len(selected) if "total" in params.include else None,
+            total=paged.total if "total" in params.include else None,
             excluded_session_projects=_excluded_session_projects(listing, params),
         )
 
@@ -3990,45 +4509,40 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         legacy index alone, which is empty while sessions live in the unified
         store.
         """
-        params = SessionListParams(include_archived=True)
-        key = _MergedListingKey(
-            cwd=None,
-            cwds=None,
-            root_session_id=None,
-            parent_session_id=None,
-            pinned=None,
-            include_archived=True,
-            owes_reply=False,
-            interrupted=False,
-        )
-        listing = await self._build_merged_listing(params, key, folder_facts=False)
         return [
             InputResourceItem(
                 name=f"session:{session.id}",
                 label=session.title or session.id,
                 description=session.cwd or "",
             )
-            for session in listing.sessions
+            for session in await self._stored_sessions()
         ]
+
+    async def _run_read_context_builder(
+        self, builder: ReadContextBuilder, options: SessionOptions
+    ) -> UnifiedReadContext:
+        try:
+            context = await builder(options)
+        except USER_CONFIG_ERRORS as exc:
+            _raise_session_config_error(exc)
+        except InvalidConfigError as exc:
+            # A session read loads the config a start does, so it reports a
+            # config that breaks a schema rule the same way.
+            raise SessionBackendError.configuration(exc) from exc
+        self._configure_read_host(context)
+        return context
 
     async def _read_context(self, options: SessionOptions) -> UnifiedReadContext:
         """The single door every session read goes through."""
         if self._build_read_context is not None:
-            try:
-                context = await self._build_read_context(options)
-            except USER_CONFIG_ERRORS as exc:
-                _raise_session_config_error(exc)
-            except InvalidConfigError as exc:
-                # A session read loads the config a start does, so it reports a
-                # config that breaks a schema rule the same way.
-                raise SessionBackendError.configuration(exc) from exc
-            self._configure_read_host(context)
-            return context
+            return await self._run_read_context_builder(
+                self._build_read_context, options
+            )
 
         session_context, _ = await self._lifecycle_context(
             options, require_api_key=False
         )
-        return UnifiedReadContext(
+        read_context = UnifiedReadContext(
             storage_root=session_context.storage_root,
             config_orchestrator=session_context.config_orchestrator,
             harness_files=session_context.harness_files,
@@ -4036,19 +4550,41 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             legacy_source_resolver=session_context.legacy_source_resolver,
             build_agents=lambda: session_context.agents,
         )
+        self._configure_read_host(read_context)
+        return read_context
 
-    def _configure_read_host(self, context: UnifiedReadContext) -> None:
+    def _configure_read_host(
+        self, context: UnifiedReadContext | UnifiedSessionContext
+    ) -> None:
         """Only the Host state reads reach: the store, and the legacy callables
         that ``rename`` needs via ``Host.session_cwd``.
         """
+        if self._loaded_host is None:
+            self._pending_storage_root = context.storage_root
+            self._pending_legacy_sources = (
+                context.legacy_source_loader,
+                context.legacy_source_resolver,
+            )
+            return
         self._configure_storage_root(context.storage_root)
-        self._host.configure_legacy_source_loader(context.legacy_source_loader)
-        self._host.configure_legacy_source_resolver(context.legacy_source_resolver)
+        self._loaded_host.configure_legacy_source_loader(context.legacy_source_loader)
+        self._loaded_host.configure_legacy_source_resolver(
+            context.legacy_source_resolver
+        )
 
     def _configure_storage_root(self, storage_root: str) -> None:
         """One store per process, so two cwds that disagree cannot both be open."""
+        if self._loaded_host is None:
+            self._pending_storage_root = storage_root
+            return
+        self._apply_storage_root(self._loaded_host, storage_root)
+
+    @staticmethod
+    def _apply_storage_root(
+        host: UnifiedHarnessSessionBackendHost, storage_root: str
+    ) -> None:
         try:
-            self._host.configure_storage(storage_root)
+            host.configure_storage(storage_root)
         except RuntimeError as exc:
             raise SessionBackendError(
                 ProtocolErrorCode.CONFLICT,
@@ -4110,17 +4646,30 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         """A client's lists asked at once share one merge, unless a change this
         host made to a listed session finished since it began.
         """
+        resuming = (
+            None
+            if params.interrupted or not (pending := self._left_turns_pending())
+            else pending
+        )
         build = self._merged_listing_builds.get(key)
-        if build is None or build.changes != self._listing_changes:
+        if (
+            build is None
+            or build.changes != self._listing_changes
+            or build.resuming_left_turns != resuming
+        ):
             build = _MergedListingBuild(
                 task=asyncio.ensure_future(self._build_merged_listing(params, key)),
                 changes=self._listing_changes,
+                resuming_left_turns=resuming,
             )
             self._merged_listing_builds[key] = build
             build.task.add_done_callback(
                 lambda _task, done=build: self._forget_merged_listing_build(key, done)
             )
         return replace(await asyncio.shield(build.task), changes=build.changes)
+
+    def invalidate_listings(self) -> None:
+        self._listings_changed()
 
     def _listings_changed(self) -> None:
         """A listed session changed here so that a cursor walk cannot go on:
@@ -4171,6 +4720,10 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                 if looping
                 else []
             )
+            # A session this server only reads never runs its loops.
+            unified_items = [
+                item for item in unified_items if item.read_only_reason is None
+            ]
             legacy_items: list[PublicSession] = []
         elif params.interrupted:
             # Legacy sessions never resume mid-turn.
@@ -4370,6 +4923,9 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                 if params.cwd is not None
                 else None
             )
+            resuming_owner, resuming_session_ids = (
+                (None, None) if params.interrupted else self._resuming_left_turn_scope()
+            )
             result = await harness_call(
                 self._host.list(
                     limit=_SESSION_LISTING_PAGE,
@@ -4383,6 +4939,8 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                     if params.interrupted or params.owes_reply or params.scheduled_loops
                     else None,
                     unheld_owned=params.scheduled_loops,
+                    resuming_owner=resuming_owner,
+                    resuming_session_ids=resuming_session_ids,
                 )
             )
             items.extend(
@@ -4531,7 +5089,12 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         context = await self._read_context(SessionOptions())
         host = await self._stored_session_host(context.storage_root, params.session_id)
         try:
-            result = await host.read_closed(harness_probe_read_params(params))
+            resuming = self._resuming_left_turn_scope()
+            result = await host.read_closed(
+                harness_probe_read_params(params),
+                resuming_owner=resuming[0],
+                resuming_session_ids=resuming[1],
+            )
             snapshot = without_probe(result.snapshot, params.history_limit)
             metadata = await asyncio.to_thread(
                 read_session_metadata,
@@ -4563,6 +5126,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                     mcp_apps=None,
                     plugin_owners=None,
                     started_by_session_id=result.started_by_session_id,
+                    read_only_reason=result.read_only_reason,
                 )
             )
             stored = StoredPluginOwners(session_dir, snapshot.state.session.id)
@@ -4619,10 +5183,15 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         plugin_owners = None if live is None else live._plugin_owners
 
         async def read(history_limit: int) -> PublicSessionState:
+            resuming = (
+                (None, None) if live is not None else self._resuming_left_turn_scope()
+            )
             result = await host.read_closed(
                 HarnessSessionReadParams(
                     session_id=params.session_id, history_limit=history_limit + 1
-                )
+                ),
+                resuming_owner=resuming[0],
+                resuming_session_ids=resuming[1],
             )
             state = read_response(
                 without_probe(result.snapshot, history_limit),
@@ -4664,6 +5233,114 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             artifacts=[to_public_artifact(a) for a in service.list_artifacts()],
             worktrees=[to_public_worktree(w) for w in service.list_worktrees()],
         )
+
+    async def list_subscriptions(
+        self, params: SubscriptionsListParams
+    ) -> SubscriptionsListResponse:
+        adapter = self._adapters.get(params.session_id)
+        if adapter is not None and not adapter._closed:
+            return await adapter.list_subscriptions(params)
+        context = await self._stored_session_context(params.session_id)
+        return await list_stored_subscriptions(
+            unified_session_dir(context.storage_root, params.session_id),
+            available=await self._stored_auto_fix_available(context, params.session_id),
+            auto_fixable=await self._stored_auto_fixable(context, params.session_id),
+        )
+
+    async def _stored_auto_fixable(
+        self, context: UnifiedReadContext, session_id: str
+    ) -> list[str]:
+        service = await self._stored_artifact_service(session_id, context)
+        host = await self._host_for(context.storage_root, session_id)
+        return await auto_fixable_keys(
+            service.watched(),
+            await host.session_cwd(session_id),
+            context.harness_files.trust_store,
+        )
+
+    async def _stored_session_context(self, session_id: str) -> UnifiedReadContext:
+        """The read context of a session no process here holds, from its stored
+        cwd: its project's trusted config can turn auto-fix on or off there,
+        as it does once the session is loaded.
+        """
+        options = SessionOptions()
+        context = await self._read_context(options)
+        host = await self._host_for(context.storage_root, session_id)
+        stored_cwd = await host.session_cwd(session_id)
+        if stored_cwd is None or stored_cwd == _session_cwd(options):
+            return context
+        return await self._read_context(_with_session_cwd(options, stored_cwd))
+
+    async def _stored_auto_fix_available(
+        self, context: UnifiedReadContext, session_id: str
+    ) -> bool:
+        if not self._auto_fix_available(context):
+            return False
+        # As for a loaded session: the target runtime refuses turns with Vibe
+        # display content.
+        try:
+            runtime = await stored_runtime_type(
+                unified_session_dir(context.storage_root, session_id)
+            )
+        except SessionBackendError:
+            return False
+        return runtime == "local"
+
+    def _auto_fix_available(self, context: UnifiedReadContext) -> bool:
+        config = context.config_orchestrator.config
+        return (
+            config.enable_pr_monitoring
+            and config.experimental_enable_pr_auto_fix
+            and self._launched_from_desktop()
+        )
+
+    def _launched_from_desktop(self) -> bool:
+        # PR auto-fix ships in Vibe Desktop only.
+        launch_context = (
+            self._launch_context_getter()
+            if self._launch_context_getter is not None
+            else None
+        )
+        return (
+            launch_context is not None and launch_context.agent_entrypoint == "desktop"
+        )
+
+    async def set_subscription(
+        self, params: SubscriptionsSetParams
+    ) -> SubscriptionsSetResponse:
+        adapter = self._adapters.get(params.session_id)
+        if adapter is not None and not adapter._closed:
+            return await adapter.set_subscription(params)
+        context = await self._stored_session_context(params.session_id)
+        if not await self._stored_auto_fix_available(context, params.session_id):
+            raise SessionBackendError(
+                ProtocolErrorCode.INVALID_REQUEST,
+                "PR auto-fix is not available for this session.",
+            )
+        service = await self._stored_artifact_service(params.session_id, context)
+        session_dir = unified_session_dir(context.storage_root, params.session_id)
+        metadata = await asyncio.to_thread(read_session_metadata, session_dir)
+        # Held while the store is written, so no process loads the session
+        # from the older file in between.
+        lease = SessionLease(Path(context.storage_root), params.session_id)
+        try:
+            await asyncio.to_thread(lease.acquire)
+        except HarnessSessionBusyError as exc:
+            raise SessionBackendError(
+                ProtocolErrorCode.CONFLICT, "Another process runs the session."
+            ) from exc
+        try:
+            return await set_stored_subscription(
+                session_dir,
+                params,
+                watched=service.watched(),
+                auto_fixable=await self._stored_auto_fixable(
+                    context, params.session_id
+                ),
+                archived=metadata_archived_at_ms(metadata) is not None,
+            )
+        finally:
+            await asyncio.to_thread(lease.release)
 
     async def mark_artifacts_viewed(
         self, params: ArtifactsMarkViewedParams
@@ -4717,6 +5394,8 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         session_id: str,
         service: SessionArtifactService,
         context: UnifiedReadContext,
+        *,
+        listed: bool = True,
     ) -> bool:
         """Keep a stored session's PRs fresh for the client's subscription.
 
@@ -4735,10 +5414,18 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             return False
         subscription.storage_root = context.storage_root
         pull_request_cache().watch(subscription, session_id, service.watched())
+        if listed:
+            subscription.listed.add(session_id)
         return True
 
+    def _unwatch_subscribed(self, session_id: str) -> None:
+        subscription = self._artifact_subscription
+        if subscription is None or session_id in subscription.listed:
+            return
+        pull_request_cache().unwatch(subscription, session_id)
+
     def subscribe_artifacts(
-        self, notify: Callable[[str, ArtifactUpdatedParams], None]
+        self, notify: Callable[[str, EventNotificationParams], None]
     ) -> Callable[[], None]:
         """Announce each new read of the PRs/MRs of the stored sessions the
         client lists or syncs (``list_artifacts``, ``sync_artifacts``).
@@ -4774,6 +5461,8 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                         ),
                     )
 
+        attention = SubscriptionAttention(notify, loaded=self._loaded_here)
+
         def read(update: Read) -> None:
             if isinstance(update.entry, ReadFailure):
                 return
@@ -4782,17 +5471,80 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             )
             subscription.announcements.add(task)
             task.add_done_callback(_announced(subscription.announcements))
+            attention.read(update)
 
         cache.own(subscription, read, attached=False)
+        watching = asyncio.create_task(self._watch_subscribed_sessions(attention))
+        subscription.announcements.add(watching)
+        watching.add_done_callback(_announced(subscription.announcements))
 
         def unsubscribe() -> None:
             cache.release(subscription)
+            attention.close()
             for task in subscription.announcements:
                 task.cancel()
             if self._artifact_subscription is subscription:
                 self._artifact_subscription = None
 
         return unsubscribe
+
+    def _loaded_here(self, session_id: str) -> bool:
+        adapter = self._adapters.get(session_id)
+        if adapter is not None and not adapter._closed:
+            return True
+        return self._carried_by_open_session(session_id)
+
+    def _carried_by_open_session(self, session_id: str) -> bool:
+        # A session cleared while open: its unsaved replacement delivers for it.
+        return any(
+            other.carried_from == session_id and not other._closed
+            for other in self._adapters.values()
+        )
+
+    async def _watch_subscribed_sessions(
+        self, attention: SubscriptionAttention
+    ) -> None:
+        """Keep the PRs of the sessions that subscribe to them, and that no
+        process here holds, fresh, so their events can ask for attention.
+        """
+        context = await self._read_context(SessionOptions())
+        # A throwaway storage root holds no saved session, and rebuilding the
+        # machine-wide index from it would drop every saved session's claims.
+        if not context.config.session_logging.enabled:
+            return
+
+        while True:
+            try:
+                # Read on each pass: auto-fix can turn on or off while the app
+                # runs (a GrowthBook cohort, the user's setting).
+                context = await self._read_context(SessionOptions())
+                await self._scan_subscribed_sessions(attention, context)
+            except Exception:
+                # One bad pass must not end the watch.
+                logger.warning("Subscribed sessions scan failed", exc_info=True)
+            await asyncio.sleep(_SUBSCRIBED_SESSIONS_SCAN_SECONDS)
+
+    async def _scan_subscribed_sessions(
+        self, attention: SubscriptionAttention, context: UnifiedReadContext
+    ) -> None:
+        # Whether auto-fix is on is each session's own call: its project's
+        # trusted config can turn it on or off there.
+        if not self._launched_from_desktop():
+            attention.stop_watching(self._unwatch_subscribed)
+            return
+
+        async def watch(session_id: str) -> bool:
+            session_context = await self._stored_session_context(session_id)
+            if not await self._stored_auto_fix_available(session_context, session_id):
+                return False
+            service = await self._stored_artifact_service(session_id, session_context)
+            self._watch_stored(session_id, service, session_context, listed=False)
+            return True
+
+        # Retried on each pass until it succeeds once.
+        if self._subscription_index_rebuild is not None:
+            await self._subscription_index_rebuild.rebuild_once(context.storage_root)
+        await attention.scan(context.storage_root, watch, self._unwatch_subscribed)
 
     async def _stored_artifact_service(
         self, session_id: str, context: UnifiedReadContext
@@ -4837,8 +5589,15 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         await self._restore_session_pins(
             host, params.session_id, _ReadPinTarget(context)
         )
+        platform_credentials = (
+            self._services.platform_credentials
+            if isinstance(self._services, SessionBackendPlatformCredentials)
+            else None
+        )
         return await _config_read_response(
-            context.config_orchestrator, context.harness_files
+            context.config_orchestrator,
+            context.harness_files,
+            credentials=platform_credentials,
         )
 
     async def relocate(
@@ -4847,9 +5606,8 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         """Move one root Session to another directory without changing its id."""
         backend = self._relocation_backend(params.session_id, attached)
         if backend is None:
-            # The stored Session's host refuses in ``_relocation_source``.
+            # Not open here: the stored Session's own runtime moves it.
             return await self._relocate_reserved(params, None)
-        self._host_of(backend).require("Moving a Session to another folder")
         async with backend.relocation_reservation():
             return await self._relocate_reserved(params, backend)
 
@@ -4858,14 +5616,19 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         params: SessionRelocateParams,
         backend: UnifiedHarnessBackendAdapter | None,
     ) -> SessionRelocateResponse:
-        previous_cwd, trust_store = await self._relocation_source(
+        previous_cwd, trust_store, host = await self._relocation_source(
             params.session_id, backend
         )
         destination = await self._relocation_destination(params.cwd, previous_cwd)
         if destination.target == previous_cwd:
             return await self._unchanged_relocation(params.session_id, backend)
         prepared = await self._prepare_relocation(
-            params.session_id, backend, previous_cwd, destination, trust_store
+            params.session_id,
+            backend,
+            previous_cwd,
+            destination,
+            trust_store,
+            host=host,
         )
         try:
             relocated = await self._commit_relocation(params.session_id, prepared)
@@ -4943,7 +5706,9 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         # Held elsewhere, it would take the new folder but not the new stamp.
         if not open_here:
             await self._require_unheld(storage_root, session_id)
-        previous_cwd, trust_store = await self._relocation_source(session_id, backend)
+        previous_cwd, trust_store, _ = await self._relocation_source(
+            session_id, backend
+        )
         # No project: a scratch folder of its own, kept if it already has one.
         scratch = folder is None and not await asyncio.to_thread(
             is_in_scratch_dir, previous_cwd
@@ -4974,7 +5739,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         trust_store: TrustedFoldersManager,
         folder: Path | None,
         access_roots: tuple[Path, ...],
-    ) -> tuple[_PreparedRelocation, HarnessSessionReadResult] | None:
+    ) -> tuple[_PreparedRelocation, HarnessSessionReadResult | None] | None:
         if folder is None and backend is None:
             return None
         target, changes_worktree = (
@@ -5032,7 +5797,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         try:
             await asyncio.to_thread(lease.acquire)
         except HarnessSessionBusyError as exc:
-            raise _peer_refusal(PEER_REFUSAL_BUSY, _MOVE_HELD_ELSEWHERE) from exc
+            raise _held_elsewhere(_MOVE_HELD_ELSEWHERE) from exc
         await asyncio.to_thread(lease.release)
 
     async def _move_closed_session(
@@ -5044,7 +5809,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             try:
                 await asyncio.to_thread(lease.acquire)
             except HarnessSessionBusyError as exc:
-                raise _peer_refusal(PEER_REFUSAL_BUSY, _MOVE_HELD_ELSEWHERE) from exc
+                raise _held_elsewhere(_MOVE_HELD_ELSEWHERE) from exc
             try:
                 await self._write_closed_stamp(
                     storage_root, session_id, stamp, replace=True
@@ -5054,18 +5819,20 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
 
     async def _relocation_source(
         self, session_id: str, backend: UnifiedHarnessBackendAdapter | None
-    ) -> tuple[Path, TrustedFoldersManager]:
+    ) -> tuple[Path, TrustedFoldersManager, RuntimeHost]:
+        """Where the Session is, the trust store its move grants in, and the
+        runtime host that holds it.
+        """
         if backend is not None:
             return (
                 self._required_relocation_cwd(session_id, backend.cwd),
                 backend._context.harness_files.trust_store,
+                self._host_of(backend),
             )
-        lookup_context, _ = await self._lifecycle_context(
-            SessionOptions(), require_api_key=False
-        )
+        lookup_context = await self._read_context(SessionOptions())
         host = await self._stored_session_host(lookup_context.storage_root, session_id)
-        host.require("Moving a Session to another folder")
-        cwd = await host.session_cwd(session_id)
+        # The folder its tools run in: on the target runtime, the one it saved.
+        cwd = await host.reopen_cwd(session_id)
         if cwd is None:
             # ``session_cwd`` deliberately returns ``None`` both for an unknown
             # Session and for an old store with no workspace. Let ``read``
@@ -5076,6 +5843,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         return (
             self._required_relocation_cwd(session_id, cwd),
             lookup_context.harness_files.trust_store,
+            host,
         )
 
     async def _relocation_destination(
@@ -5121,7 +5889,11 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         trust_store: TrustedFoldersManager,
         *,
         keep_previous: bool = False,
+        host: RuntimeHost | None = None,
     ) -> _PreparedRelocation:
+        """``host`` holds the Session; a detached one's is the local runtime's
+        unless given.
+        """
         if destination.changes_worktree:
             await asyncio.to_thread(
                 self._worktrees.hold,
@@ -5150,19 +5922,35 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                 keep_previous=keep_previous,
                 fenced=fenced,
             )
-            options = await self._saved_starter_options(
-                self._local_runtime, session_id, options
+            if host is None:
+                host = (
+                    self._local_runtime if backend is None else self._host_of(backend)
+                )
+            on_target = host.runtime_type == "target"
+            options = await self._saved_starter_options(host, session_id, options)
+            context, _ = await self._lifecycle_context(
+                options, require_api_key=True, runtime_type=host.runtime_type
             )
-            context, _ = await self._lifecycle_context(options, require_api_key=True)
-            await self._restore_session_pins(self._local_runtime, session_id, context)
+            # A target Session saves its pins once it starts: one picked before
+            # its first message is only in the context it runs, which the move
+            # reads them from, so it keeps them as a local move does.
+            await self._restore_session_pins(
+                host,
+                session_id,
+                context,
+                pins=(
+                    backend.session_only_pins()
+                    if on_target and backend is not None
+                    else None
+                ),
+            )
             if backend is not None:
                 context.completion_budget.adopt(backend._context.completion_budget)
                 _share_smart_approve(backend._context, context)
-                await _run_carried_variants(backend._context, context)
             settings = (
                 backend._settings if backend is not None else UnifiedSessionSettings()
             )
-            derivation = await asyncio.to_thread(context.derive, settings)
+            derivation = await _derive_shared(context, settings)
             # A sandboxed session's directories are the sandbox's, not this host's.
             if (
                 destination.checkout is None
@@ -5182,11 +5970,14 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                 trust_store if backend is None else backend._worktree_trust_store,
                 context.harness_files.trust_store,
             )
-            self._host.configure_runtime(
-                derivation.core_config, adapter_config=derivation.adapter_config
-            )
+            if not on_target:
+                self._host.configure_runtime(
+                    derivation.core_config, adapter_config=derivation.adapter_config
+                )
             return _PreparedRelocation(
                 backend=backend,
+                host=host,
+                on_target=on_target,
                 previous_cwd=previous_cwd,
                 destination=destination,
                 context=context,
@@ -5217,7 +6008,38 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
 
     async def _commit_relocation(
         self, session_id: str, prepared: _PreparedRelocation
-    ) -> HarnessSessionReadResult:
+    ) -> HarnessSessionReadResult | None:
+        """The Session as the move left it; ``None`` for an open target Session,
+        read once adopted (see ``_finish_adopted_relocation``).
+        """
+        backend = prepared.backend
+        if prepared.on_target:
+            # The target runtime records the move and tells the model itself.
+            # Its refusals reach the client as the local runtime's move's do.
+            if backend is None:
+                target = prepared.destination.target
+                snapshot = await harness_call(
+                    cast("TargetRuntimeHost", prepared.host).move_closed(
+                        session_id,
+                        target,
+                        OpenRequest(
+                            context=prepared.context,
+                            derivation=prepared.derivation,
+                            options=SessionOptions(cwd=str(target)),
+                            cwd=str(target),
+                            history_limit=_RELOCATION_HISTORY_LIMIT,
+                        ),
+                    )
+                )
+                return HarnessSessionReadResult(
+                    snapshot=snapshot, cwd=str(target), started_by_session_id=None
+                )
+            await harness_call(
+                backend.move_on_target(
+                    prepared.destination.target, prepared.context, prepared.derivation
+                )
+            )
+            return None
         timestamp = now_ms()
         checkpoint = PublicCheckpointEntry(
             id=f"checkpoint:relocation:{uuid4()}",
@@ -5267,6 +6089,8 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         vibe = context.vibe_tools.runner_factory(
             context.storage_root,
             scheduled_loops=self.cron_scheduler,
+            loop_anchor_of=self.loop_anchor_of,
+            cron_finished=self._record_cron_finished,
             session_spawner=context.session_spawner,
             session_origin=self.spawn_origin,
             session_peers=context.session_peers,
@@ -5294,7 +6118,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             goals=self.goal_controller,
         )
         client = context.client_tools.runner_factory(
-            partial(_client_tool_caller, self._host)
+            lambda session_id: _client_tool_caller(self._host, session_id)
         )
         return AppServerTools(
             runners={
@@ -5339,7 +6163,12 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             (adapter for adapter in self._adapters.values() if not adapter._closed),
             None,
         )
-        if source is None or source._closed:
+        if (
+            source is None
+            or source._closed
+            or self._loaded_host is None
+            or source.runtime_host.runtime_type == "target"
+        ):
             return
         try:
             context = source._context
@@ -5348,7 +6177,9 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                 derivation.core_config, adapter_config=derivation.adapter_config
             )
             self._host.configure_plugins(
-                context.plugin_provider, context.requested_plugins
+                context.plugin_provider,
+                context.requested_plugins,
+                store=context.plugin_store,
             )
             context.provided_names.register(VIBE_TOOL_GROUP, VIBE_PROVIDED_TOOL_NAMES)
             # A Session on the Session API declared its tools to the runtime,
@@ -5369,11 +6200,13 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         self,
         session_id: str,
         prepared: _PreparedRelocation,
-        relocated: HarnessSessionReadResult,
+        relocated: HarnessSessionReadResult | None,
     ) -> SessionReadResponse:
         backend = prepared.backend
         if backend is None:
-            # A detached relocation has no live loop store.
+            # A detached relocation has no live loop store; its commit read
+            # the Session on either runtime.
+            relocated = cast(HarnessSessionReadResult, relocated)
             response = read_response(
                 relocated.snapshot,
                 relocated.cwd,
@@ -5403,8 +6236,13 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                 prepared.context,
                 session_id,
                 relocated,
-                note=_cwd_change_note(
-                    prepared.previous_cwd, prepared.destination.target
+                # The target runtime tells the model itself.
+                note=(
+                    None
+                    if prepared.on_target
+                    else _cwd_change_note(
+                        prepared.previous_cwd, prepared.destination.target
+                    )
                 ),
             )
             if prepared.destination.checkout is not None:
@@ -5439,7 +6277,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         self,
         session_id: str,
         prepared: _PreparedRelocation,
-        relocated: HarnessSessionReadResult,
+        relocated: HarnessSessionReadResult | None,
         backend: UnifiedHarnessBackendAdapter,
     ) -> SessionReadResponse:
         await backend.adopt_relocated_context(
@@ -5454,7 +6292,13 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             )
         await backend._persist_session_metadata_best_effort()
         await backend._event_id_ceilings.load(backend.session_id)
-        response = backend._read_response(relocated.snapshot)
+        response = (
+            None
+            if prepared.on_target
+            else backend._read_response(
+                cast(HarnessSessionReadResult, relocated).snapshot
+            )
+        )
         if prepared.destination.changes_worktree:
             try:
                 await asyncio.to_thread(
@@ -5468,6 +6312,9 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                     "Failed to release the previous worktree after relocation",
                     exc_info=True,
                 )
+        # After the release: it pushes to Core, and a cancellation there must
+        # not leave the source checkout held.
+        await backend._run_held_eval_variants(reserved_turn=False)
         try:
             backend.replace_relocation_trust(
                 prepared.destination.checkout, prepared.destination.target
@@ -5477,8 +6324,11 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                 "Failed to rotate session trust after relocation", exc_info=True
             )
         # Injecting into a session with no conversation yet would save it; its
-        # first turn already starts in the new directory.
-        if not bool(getattr(backend._session, "ephemeral", True)):
+        # first turn already starts in the new directory. The target runtime
+        # tells the model itself.
+        if not prepared.on_target and not bool(
+            getattr(backend._session, "ephemeral", True)
+        ):
             note = _cwd_change_note(prepared.previous_cwd, prepared.destination.target)
             # Moves made while the session was closed come first, so the
             # model reads the moves in the order they happened.
@@ -5517,6 +6367,16 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                 exc_info=True,
             )
         backend.schedule_pr_discovery()
+        if response is None:
+            # On the target runtime, read last: the runtime moved the Session with its config/write, so
+            # a failed read must not undo the Vibe side of the move. Read as a
+            # client's read is, so its event ID covers the move's events.
+            response = await backend.read(
+                SessionReadParams(
+                    session_id=session_id,
+                    history=PageRequest(limit=_RELOCATION_HISTORY_LIMIT),
+                )
+            )
         return response
 
     async def _persist_detached_relocation_metadata(
@@ -5525,11 +6385,12 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         session_id: str,
         relocated: HarnessSessionReadResult,
         *,
-        note: str,
+        note: str | None,
     ) -> None:
         """Refresh the Vibe-owned sidecar after the Harness commit.
 
-        ``note`` waits there for the session's next turn, which tells the model.
+        ``note`` waits there for the session's next turn, which tells the model;
+        ``None`` when the runtime tells it.
         """
         session_dir = unified_session_dir(context.storage_root, session_id)
         try:
@@ -5538,13 +6399,17 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                     session_dir,
                     relocated.snapshot.state.session,
                     relocated.cwd,
-                    transform=lambda metadata: metadata.model_copy(
-                        update={
-                            "pending_context_notes": [
-                                *metadata.pending_context_notes,
-                                note,
-                            ]
-                        }
+                    transform=lambda metadata: (
+                        metadata
+                        if note is None
+                        else metadata.model_copy(
+                            update={
+                                "pending_context_notes": [
+                                    *metadata.pending_context_notes,
+                                    note,
+                                ]
+                            }
+                        )
                     ),
                 )
         except Exception:
@@ -5731,13 +6596,23 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         store = SessionDataStore(session_dir)
         if host.runtime_type == "target":
             async with self._closed_metadata_lock(params.session_id):
-                pinned = await store.update_metadata(
-                    lambda current: (
-                        current.model_copy(update={"pinned_at": pinned_at})
-                        if current is not None
-                        else None
+                lease = SessionLease(Path(context.storage_root), params.session_id)
+                try:
+                    await asyncio.to_thread(lease.acquire)
+                except HarnessSessionBusyError as exc:
+                    raise _held_elsewhere(
+                        "Another process has the session open."
+                    ) from exc
+                try:
+                    pinned = await store.update_metadata(
+                        lambda current: (
+                            current.model_copy(update={"pinned_at": pinned_at})
+                            if current is not None
+                            else None
+                        )
                     )
-                )
+                finally:
+                    await asyncio.to_thread(lease.release)
             if pinned is not None:
                 return SessionPinResponse(pinned_at=metadata_pinned_at_ms(pinned))
         try:
@@ -5764,12 +6639,20 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                 pinned_at=optional_time_ms(stored if isinstance(stored, str) else None)
             )
         async with self._closed_metadata_lock(params.session_id):
-            metadata = await _persist_unified_session_metadata(
-                session_dir,
-                snapshot.snapshot.state.session,
-                snapshot.cwd,
-                pinned_at=pinned_at,
-            )
+            lease = SessionLease(Path(context.storage_root), params.session_id)
+            try:
+                await asyncio.to_thread(lease.acquire)
+            except HarnessSessionBusyError as exc:
+                raise _held_elsewhere("Another process has the session open.") from exc
+            try:
+                metadata = await _persist_unified_session_metadata(
+                    session_dir,
+                    snapshot.snapshot.state.session,
+                    snapshot.cwd,
+                    pinned_at=pinned_at,
+                )
+            finally:
+                await asyncio.to_thread(lease.release)
         return SessionPinResponse(pinned_at=metadata_pinned_at_ms(metadata))
 
     @_changes_listings
@@ -5788,10 +6671,9 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
     async def _archive_one(
         self, params: SessionArchiveParams
     ) -> SessionArchiveResponse:
-        held = await self._open_sessions.archive(params)
-        if held is not None:
-            self._listings_changed()
-            return held
+        adapter = self._adapters.get(params.session_id)
+        if adapter is not None and not adapter._closed:
+            return await self._archive_open_adapter(adapter, params)
         return await self._archive_stored(params)
 
     async def _archive_started_sessions(
@@ -5850,17 +6732,33 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             and session.project != project
         ):
             return "other_project"
+        child_params = SessionArchiveParams(
+            session_id=session.id, archived=True, require_idle=True
+        )
         try:
-            await self._archive_one(
-                SessionArchiveParams(
-                    session_id=session.id, archived=True, require_idle=True
+            adapter = self._adapters.get(session.id)
+            if adapter is not None and not adapter._closed:
+                await self._archive_open_adapter(adapter, child_params)
+            elif isinstance(self._services, SessionBackendHeldRouting):
+                routed = await self._services.route_held_request(
+                    session.id,
+                    "session/archive",
+                    child_params.model_dump(mode="json", by_alias=True),
                 )
-            )
-        except SessionBackendError as exc:
+                if routed is not None:
+                    self._listings_changed()
+                else:
+                    await self._archive_stored(child_params)
+            else:
+                await self._archive_stored(child_params)
+        except (RequestFailure, SessionBackendError) as exc:
             if (
                 exc.code is ProtocolErrorCode.CONFLICT
                 and isinstance(exc.data, dict)
-                and exc.data.get("refusal") == PEER_REFUSAL_BUSY
+                and (
+                    exc.data.get("refusal") == PEER_REFUSAL_BUSY
+                    or exc.data.get("harnessCode") == "session_busy"
+                )
             ):
                 return "busy"
             logger.warning("Could not archive a started session", exc_info=exc)
@@ -5869,6 +6767,20 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             logger.warning("Could not archive a started session", exc_info=exc)
             return "failed"
         return None
+
+    async def config_rules_revoked(self, rules: Sequence[SavedGrant]) -> None:
+        """Every session this Host holds stops allowing ``rules``."""
+        for adapter in tuple(self._adapters.values()):
+            if adapter._closed:
+                continue
+            try:
+                await adapter.config_rules_revoked(rules)
+            except Exception:
+                logger.warning(
+                    "Could not revoke rules in session_id=%s",
+                    adapter.session_id,
+                    exc_info=True,
+                )
 
     async def reload_config_files(self) -> None:
         """Every session this Host holds re-reads the config files."""
@@ -5886,31 +6798,30 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                     exc_info=True,
                 )
 
-    async def archive_open(
-        self, params: SessionArchiveParams
-    ) -> SessionArchiveResponse | None:
-        """None when this Host does not hold the session open."""
+    async def _archive_open_adapter(
+        self, adapter: UnifiedHarnessBackendAdapter, params: SessionArchiveParams
+    ) -> SessionArchiveResponse:
         archived_at = datetime.now(UTC) if params.archived else None
-        adapter = self._adapters.get(params.session_id)
-        if adapter is not None and not adapter._closed:
-            if params.require_idle:
-                await adapter._await_turn_settled()
-            async with adapter._archive_gate:
-                if params.require_idle and adapter._session.has_active_work:
-                    raise _peer_refusal(PEER_REFUSAL_BUSY, "The session is working.")
-                metadata = await adapter._persist_session_metadata(
-                    archived_at=archived_at,
-                    pinned_at=None if params.archived else _UNCHANGED,
-                )
-            adapter._publish_archive_metadata(metadata)
-            self._listings_changed()
-            await self._schedule_archived_worktree(
-                params,
-                [str(held) for held in adapter._held_worktrees()],
-                adapter._context.harness_files.trust_store,
+        if params.require_idle:
+            await adapter._await_turn_settled()
+        async with adapter._archive_gate:
+            if params.require_idle and (
+                adapter._session.has_active_work or adapter._queue_holds_items()
+            ):
+                raise _peer_refusal(PEER_REFUSAL_BUSY, "The session is working.")
+            metadata = await adapter._persist_session_metadata(
+                archived_at=archived_at,
+                pinned_at=None if params.archived else _UNCHANGED,
             )
-            return SessionArchiveResponse(archived_at=metadata_archived_at_ms(metadata))
-        return None
+        adapter._publish_archive_metadata(metadata)
+        await adapter.subscriptions_archive_changed(archived=params.archived)
+        self._listings_changed()
+        await self._schedule_archived_worktree(
+            params,
+            [str(held) for held in adapter._held_worktrees()],
+            adapter._context.harness_files.trust_store,
+        )
+        return SessionArchiveResponse(archived_at=metadata_archived_at_ms(metadata))
 
     async def _archive_stored(
         self, params: SessionArchiveParams
@@ -5975,16 +6886,14 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         )
         # The lease, held only while the archive is saved, keeps a process from
         # opening the session from the metadata before it, so none queues a turn
-        # on it or saves the archive away. A process that already holds it runs
-        # the session: refused when idle is required, otherwise saved as before.
-        # Taken before the lease, so a stamp this process holds it for is waited on.
+        # on it or saves the archive away. Taken before the lease, so a stamp
+        # this process holds it for is waited on.
         async with self._closed_metadata_lock(params.session_id):
             lease = SessionLease(Path(storage_root), params.session_id)
             try:
                 await asyncio.to_thread(lease.acquire)
             except HarnessSessionBusyError as exc:
-                if params.require_idle:
-                    raise _held_elsewhere("Another process runs the session.") from exc
+                raise _held_elsewhere("Another process runs the session.") from exc
             try:
                 metadata = await _persist_unified_session_metadata(
                     session_dir,
@@ -5995,6 +6904,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                 )
             finally:
                 await asyncio.to_thread(lease.release)
+        await set_stored_session_archived(session_dir, archived=params.archived)
         self._listings_changed()
         await self._schedule_archived_worktree(
             params,
@@ -6038,23 +6948,16 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             )
         return EmptyResponse()
 
-    async def update_seen_state_open(
-        self, session_id: str, transform: SeenStateTransform
-    ) -> bool:
-        adapter = self._adapters.get(session_id)
-        if adapter is None or adapter._closed:
-            return False
-        metadata = await adapter._update_session_seen_state(
-            transform, datetime.now(UTC)
-        )
-        adapter._publish_seen_state(metadata)
-        return True
-
     async def _update_seen_state(
         self, session_id: str, transform: SeenStateTransform
     ) -> bool:
         # False for a legacy session, which has no seen state to update.
-        if await self._open_sessions.update_seen_state(session_id, transform):
+        adapter = self._adapters.get(session_id)
+        if adapter is not None and not adapter._closed:
+            metadata = await adapter._update_session_seen_state(
+                transform, datetime.now(UTC)
+            )
+            adapter._publish_seen_state(metadata)
             return True
 
         context = await self._read_context(SessionOptions())
@@ -6142,7 +7045,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             async with live._metadata_lock:
                 live.begin_delete()
         try:
-            tree_session_ids = await host.delete(params.session_id)
+            tree_session_ids = await host.delete(params.session_id, owner=self)
         except BaseException as exc:
             # A delete refused or cut off before the Host removed the session's
             # folder keeps the session: writes resume, unless another delete of
@@ -6153,6 +7056,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             if live is not None:
                 live.end_delete(deleted=gone)
             if gone:
+                await _forget_subscriptions([params.session_id])
                 await asyncio.to_thread(
                     delete_session_plugin_staging,
                     Path(context.storage_root),
@@ -6173,6 +7077,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             )
             if not deleted_legacy and not removed:
                 raise
+            await _forget_subscriptions([params.session_id])
             self._drop_from_listing([params.session_id])
             self._bound_mcp_catalogs.pop(params.session_id, None)
             await asyncio.to_thread(
@@ -6188,6 +7093,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             params.session_id,
             tree_session_ids,
         )
+        await _forget_subscriptions(tree_session_ids)
         self._drop_from_listing(tree_session_ids)
         for session_id in tree_session_ids:
             self._bound_mcp_catalogs.pop(session_id, None)
@@ -6330,7 +7236,16 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         if widened := source._session.widened_roots:
             await backend._widen(widened)
         await self._prepare_opened_backend(
-            backend, backend.replace_scheduled_loops(await source.scheduled_loops())
+            backend,
+            _in_order(
+                backend.replace_scheduled_loops(
+                    await source.scheduled_loops(),
+                    # A loop anchored on a message the fork no longer holds keeps
+                    # the request before its fire (see ``judged_request``).
+                    origins=source.scheduled_loop_origins(),
+                ),
+                backend.carry_subscriptions_from(source.session_id),
+            ),
         )
         await source._plugin_owners.flush()
         await self._copy_tool_calls_to_fork(
@@ -6465,7 +7380,13 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         backend.carry_from(source)
         # A cleared conversation starts with no schedules, like a new session.
         # The source keeps its own on disk, so resuming it restores them.
-        await self._prepare_opened_backend(backend, backend.restore_scheduled_loops())
+        await self._prepare_opened_backend(
+            backend,
+            _in_order(
+                backend.restore_scheduled_loops(),
+                backend.carry_subscriptions_from(source.session_id),
+            ),
+        )
         await _point_to_clear(source, backend.session_id)
         await backend.seat_terminal(source.terminal_seat, record_now=False)
         # The clear_history replacement skips _start_experiments (it reuses
@@ -6580,16 +7501,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         with contextlib.suppress(Exception):
             await host_hooks_drain
         try:
-            if self._owns_host:
-                await self._host.shutdown()
-            else:
-                await self._close_owned_sessions()
-            target_runtimes, self._target_runtimes = self._target_runtimes, {}
-            for target_runtime in target_runtimes.values():
-                # Saved target Sessions stay as their files hold them.
-                await target_runtime.close()
-        except BaseException as exc:
-            errors.append(exc)
+            await self._shutdown_runtime_hosts(errors)
         finally:
             # Finish lifecycle reporting even if an adapter failed its cleanup.
             for adapter in self._adapters.values():
@@ -6617,11 +7529,37 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         if errors:
             raise BaseExceptionGroup("Failed to shut down session adapters", errors)
 
-    async def _close_owned_sessions(self) -> None:
+    async def _shutdown_runtime_hosts(self, errors: list[BaseException]) -> None:
+        if self._owns_host and self._loaded_host is not None:
+            try:
+                await self._loaded_host.shutdown()
+            except BaseException as exc:
+                errors.append(exc)
+        try:
+            await self._close_owned_sessions(
+                include_local=not self._owns_host and self._loaded_host is not None
+            )
+        except BaseException as exc:
+            errors.append(exc)
+        if self._throwaway_target_runtimes is not None:
+            try:
+                await self._throwaway_target_runtimes.close()
+            except BaseException as exc:
+                errors.append(exc)
+        if self._owns_target_runtimes:
+            try:
+                await self._target_runtimes.close()
+            except BaseException as exc:
+                errors.append(exc)
+
+    async def _close_owned_sessions(self, *, include_local: bool = True) -> None:
         errors: list[BaseException] = []
         for adapter in self._adapters.values():
+            host = self._host_of(adapter)
+            if host.runtime_type == "local" and not include_local:
+                continue
             try:
-                await self._host_of(adapter).close_session(adapter._session)
+                await host.close_session(adapter._session)
             except BaseException as exc:
                 errors.append(exc)
         raise_if_cancelled(errors)
@@ -6743,8 +7681,15 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             ),
             worktree_housekeeping=self._worktree_housekeeping,
             session_hosts=self._session_hosts,
+            first_session_id=lambda session_id: self._first_session_id(
+                session_id, context.storage_root
+            ),
+            config_rules_revoked=self._open_sessions.config_rules_revoked,
         )
         adapter._message_id_holder = message_id_holder
+        adapter._carried_elsewhere = partial(
+            self._carried_by_open_session, session.session_id
+        )
         if (
             bound := self._bound_mcp_catalogs.pop(session.session_id, None)
         ) is not None:
@@ -6805,6 +7750,9 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                 credentials=lambda: adapter.session_utility_credentials,
                 telemetry=telemetry,
                 launch_context=lambda: adapter.launch_context,
+                http_transport_pool=getattr(
+                    adapter._context, "http_transport_pool", None
+                ),
             ),
             commit=commit,
             enabled=lambda: auto_titles_enabled(adapter.config, entrypoint),
@@ -6820,6 +7768,33 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         if adapter.session_id == session_id:
             return adapter.cron_scheduler()
         return await adapter.child_cron_scheduler(session_id)
+
+    def loop_anchor_of(self, session_id: str) -> str | None:
+        """The id of the message that is the request in force, which a loop the
+        agent creates names as its own for smart approve.
+        """
+        if self._loaded_host is None:
+            return None
+        request = self._loaded_host.request_in_force(session_id)
+        return None if request is None else request.anchor
+
+    def _record_cron_finished(
+        self, session_id: str, action: str, outcome: ToolOutcome
+    ) -> None:
+        adapter = self._adapter_of(session_id)
+        if adapter is None:
+            return
+        properties: dict[str, Any] = {
+            "source": "agent",
+            "action": action,
+            "status": "error" if isinstance(outcome, ToolFailed) else "success",
+            "session_id": session_id,
+        }
+        if session_id != adapter.session_id:
+            properties["parent_session_id"] = adapter.session_id
+        if isinstance(outcome, ToolFailed):
+            properties["error_type"] = outcome.code
+        adapter._telemetry.send_telemetry_event("vibe.schedule.done", properties)
 
     def goal_controller(self, session_id: str) -> GoalController:
         # Only the root's own id: subagents never see the goal tools, and a call
@@ -6846,7 +7821,9 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         return SessionSpawnOrigin(
             checkout=checkout,
             settings=adapter.settings(),
-            models=spawn_models(config),
+            models=spawn_models(
+                config, credentials=adapter._context.platform_credentials
+            ),
             model_names=config.catalog_aliases,
             hops=adapter.message_hops,
             started_by=adapter.started_by_session_id,
@@ -7100,8 +8077,9 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
     def _adapter_of(self, session_id: str) -> UnifiedHarnessBackendAdapter | None:
         """The adapter of a root session, or of the root a subagent runs under."""
         for adapter in self._adapters.values():
-            if adapter.session_id == session_id or self._host.references_child(
-                adapter.session_id, session_id
+            if adapter.session_id == session_id or (
+                adapter._host is not None
+                and adapter._host.references_child(adapter.session_id, session_id)
             ):
                 return adapter
         return None
@@ -7226,6 +8204,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             if session_start is not None:
                 backend.start_session_hooks(session_start)
             backend.start_scheduled_loops()
+            backend.start_subscriptions()
             backend.start_skill_watch()
             backend.start_registry_sync()
             # Phase 2: discover pre-existing PRs/MRs in the background. The
@@ -7253,9 +8232,10 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         """
         try:
             await prepare
+            await backend.leave_unsupported_policy()
             await backend.initialize_integrations()
             await backend._cache_session_lineage()
-            backend.start_session_follower()
+            await backend.start_session_follower()
             await backend.start_tool_bridge()
             # Resumed roots carry persisted children that never re-announce
             # themselves; seeding restores the subagent list before the client
@@ -7338,10 +8318,11 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         options: SessionOptions,
         session_id: str,
         host: RuntimeHost,
-        context: UnifiedSessionContext,
-        derivation: UnifiedRuntimeDerivation,
+        bootstrap: UnifiedSessionContext | UnifiedReadContext,
+        derivation: UnifiedRuntimeDerivation | None,
         *,
         require_api_key: bool,
+        rebuild: bool = False,
     ) -> tuple[
         UnifiedSessionContext,
         UnifiedRuntimeDerivation,
@@ -7350,11 +8331,11 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
     ]:
         async def resolve_worktree(pinned: SessionOptions) -> WorktreeResolution:
             entered = await asyncio.to_thread(
-                _entered_worktrees, context.storage_root, session_id
+                _entered_worktrees, bootstrap.storage_root, session_id
             )
             return await self._worktrees.resolve_for_start(
                 _with_entered_worktrees(pinned, entered),
-                trust_store=context.harness_files.trust_store,
+                trust_store=bootstrap.harness_files.trust_store,
             )
 
         limited = await self._saved_starter_options(host, session_id, options)
@@ -7362,12 +8343,12 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             limited,
             session_id,
             host,
-            context,
+            bootstrap,
             derivation,
             require_api_key=require_api_key,
             resolve_worktree=resolve_worktree,
             settings=None,
-            rebuild=limited != options,
+            rebuild=rebuild or limited != options,
         )
 
     async def _run_sources_policy(
@@ -7396,7 +8377,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             )
             if warning not in agents.restore_warnings:
                 agents.restore_warnings.append(warning)
-        derivation = await asyncio.to_thread(context.derive, settings)
+        derivation = await _derive_shared(context, settings)
         self._host.configure_runtime(
             derivation.core_config, adapter_config=derivation.adapter_config
         )
@@ -7442,8 +8423,8 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         options: SessionOptions,
         session_id: str,
         host: RuntimeHost,
-        context: UnifiedSessionContext,
-        derivation: UnifiedRuntimeDerivation,
+        bootstrap: UnifiedSessionContext | UnifiedReadContext,
+        derivation: UnifiedRuntimeDerivation | None,
         *,
         require_api_key: bool,
         resolve_worktree: _WorktreeResolver,
@@ -7455,22 +8436,19 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         WorktreeResolution,
         UnifiedSessionSettings | None,
     ]:
-        """Rebuild the context against an existing session's stored cwd, if it differs.
+        """Build or rebuild the context against an existing session's stored cwd.
 
-        The caller must have already built ``context`` once (which configures the Host's
-        storage/legacy resolver — what ``session_cwd`` needs). If the session was created
-        in a different cwd than the caller's, rebuild so hooks are discovered and compiled
-        against the session's own cwd; binding ids embed it, so a resume/fork otherwise
-        skips every persisted hook or binds the wrong project's hooks.
-
-        ``rebuild`` also rebuilds it for the same cwd, for options the caller
-        changed after its first build.
+        The caller must have already configured the Host's storage/legacy
+        resolver via either a read context or a session context. When given a
+        read context (``derivation is None``), the session context is built once
+        against the final pinned options with ``CACHED`` org config (the
+        ``ENSURED`` fetch already ran in ``build_unified_resume_bootstrap``).
         """
-        stored_cwd = await host.session_cwd(session_id)
+        stored_cwd = await host.reopen_cwd(session_id)
         restored = False
         if stored_cwd is not None:
             restored = await self._worktrees.restore(
-                Path(stored_cwd), trust_store=context.harness_files.trust_store
+                Path(stored_cwd), trust_store=bootstrap.harness_files.trust_store
             )
         pinned_options = _with_session_cwd(options, stored_cwd)
         # Folders the pin refused must not stay in the first build's context.
@@ -7484,29 +8462,54 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         )
         resolution = replace(resolution, options=scope.options)
         try:
-            if scope.rebuild_context or rebuild:
+            if isinstance(bootstrap, UnifiedReadContext) or derivation is None:
                 for granted_cwd in scope.trust_grants_to_revoke:
-                    context.harness_files.trust_store.revoke_session_trust(granted_cwd)
-                # The rebuild reads the copy the first build made sure of. The
-                # report keeps the first build's fetch outcome unless the
-                # rebuild has its own.
-                first_report = context.org_config_report.take()
-                context, derivation = await self._lifecycle_context(
+                    bootstrap.harness_files.trust_store.revoke_session_trust(
+                        granted_cwd
+                    )
+                first_report = (
+                    bootstrap.org_config_report
+                    if isinstance(bootstrap, UnifiedReadContext)
+                    else bootstrap.org_config_report.take()
+                )
+                context, resolved_derivation = await self._lifecycle_context(
                     resolution.options,
                     require_api_key=require_api_key,
                     org_config=OrgConfigSource.CACHED,
+                    runtime_type=host.runtime_type,
                 )
                 context.org_config_report.inherit(first_report)
+            elif scope.rebuild_context or rebuild:
+                for granted_cwd in scope.trust_grants_to_revoke:
+                    bootstrap.harness_files.trust_store.revoke_session_trust(
+                        granted_cwd
+                    )
+                # The rebuild reads the copy the first build made sure of. The
+                # report keeps the first build's fetch outcome unless the
+                # rebuild has its own.
+                first_report = bootstrap.org_config_report.take()
+                context, resolved_derivation = await self._lifecycle_context(
+                    resolution.options,
+                    require_api_key=require_api_key,
+                    org_config=OrgConfigSource.CACHED,
+                    runtime_type=host.runtime_type,
+                )
+                context.org_config_report.inherit(first_report)
+            else:
+                context = bootstrap
+                resolved_derivation = derivation
             rederive = await self._restore_session_pins(host, session_id, context)
             settings = await self._with_stored_skill_pins(settings, context, session_id)
             if rederive or settings is not None:
-                derivation = await asyncio.to_thread(
-                    context.derive, settings or UnifiedSessionSettings()
+                resolved_derivation = await _derive_shared(
+                    context, settings or UnifiedSessionSettings()
                 )
-                self._host.configure_runtime(
-                    derivation.core_config, adapter_config=derivation.adapter_config
-                )
-            return context, derivation, resolution, settings
+                if host.runtime_type == "local":
+                    self._host.configure_runtime(
+                        resolved_derivation.core_config,
+                        adapter_config=resolved_derivation.adapter_config,
+                    )
+            return context, resolved_derivation, resolution, settings
         except BaseException:
             await self._worktrees.cleanup(resolution)
             raise
@@ -7523,9 +8526,18 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         return await _with_stored_skill_pins(settings, context.storage_root, session_id)
 
     async def _restore_session_pins(
-        self, host: RuntimeHost, session_id: str, context: _PinTarget
+        self,
+        host: RuntimeHost,
+        session_id: str,
+        context: _PinTarget,
+        *,
+        pins: Mapping[SessionPin, str | None] | None = None,
     ) -> bool:
         """Put a context on the choices a session was left with.
+
+        ``pins`` stands in for the ones ``host`` stored: a target move reads
+        them from the running context, which holds a pick its runtime has not
+        saved yet.
 
         Every stored pin records what the session ran, picked by the user or
         recorded by its turns, and the session reopens with it. Storage and
@@ -7541,13 +8553,23 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         session start in it is.
         """
         restored = False
-        stored_pins = await host.session_pins(session_id)
+        stored_pins = (
+            dict(pins) if pins is not None else await host.session_pins(session_id)
+        )
         agent_name = stored_pins[SessionPin.AGENT_NAME]
         if agent_name and agent_name in _NamedPolicies(context.agents):
             # An `agent_name` naming a policy is the default agent's, and the
             # policy a build from before the split last picked: it only
             # rewrites that pin, so a newer `approval_policy` beside it is stale.
             stored_pins = {**stored_pins, SessionPin.APPROVAL_POLICY: None}
+        model = stored_pins[SessionPin.ACTIVE_MODEL]
+        if model is not None and host.runtime_type == "target":
+            stored_pins = {
+                **stored_pins,
+                SessionPin.ACTIVE_MODEL: _pinned_model_key(
+                    context.config_orchestrator.config, model
+                ),
+            }
         for pin in SessionPin:
             value = stored_pins[pin]
             try:
@@ -7605,7 +8627,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             await switch(name)
         except InvalidConfigError as exc:
             # It is there, but its settings clash with the config, say
-            # lean's shell timeouts with config.toml's: refused as a
+            # its shell timeouts with config.toml's: refused as a
             # session start on it is, never dropped for the default.
             raise SessionBackendError.configuration(exc) from exc
         except ValueError:
@@ -7615,6 +8637,15 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                     pin.value,
                     value,
                 )
+                if name in RETIRED_BUILTIN_AGENTS:
+                    # Its model, prompt and tools are gone with it: say so, as a
+                    # policy that left does below.
+                    warning = (
+                        f"This session ran the '{name}' agent, which is no longer "
+                        f"built in, so it continues on '{agents.active_agent.name}'."
+                    )
+                    if warning not in agents.restore_warnings:
+                        agents.restore_warnings.append(warning)
                 return False
             # The default may approve more than the session ever did. An org
             # list that leaves `ask` out chose the policies itself.
@@ -7658,9 +8689,16 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                 # Earlier versions pinned "off" for an unset level. Under an unset
                 # level, off is what the session runs anyway wherever the model
                 # can stop, so the pin only matters where it would be refused.
+                # A narrowed set offering off starts on its default instead: there
+                # an off pin is the user's choice, and is restored.
+                active = context.config_orchestrator.config.get_active_model()
                 if (
                     value == "off"
-                    and not context.config_orchestrator.config.get_active_model().thinking_is_set
+                    and not active.thinking_is_set
+                    and (
+                        not active.thinking_levels_curated
+                        or "off" not in active.thinking_levels
+                    )
                 ):
                     return False
                 failures = await set_session_reasoning_effort_override(
@@ -7690,24 +8728,50 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             return None
         return services.client_owner()
 
+    def _left_turns_pending(self) -> Literal["listing"] | frozenset[str] | None:
+        services = self._services
+        if not isinstance(services, SessionBackendLeftTurns):
+            return None
+        return services.left_turns_pending()
+
+    def _resuming_left_turn_scope(self) -> tuple[JsonValue, frozenset[str] | None]:
+        pending = self._left_turns_pending()
+        if pending == "listing":
+            return self._client_owner(), None
+        if not pending:
+            return None, None
+        return None, pending
+
     async def _lifecycle_context(
         self,
         options: SessionOptions,
         *,
         require_api_key: bool,
         org_config: OrgConfigSource = OrgConfigSource.CACHED,
+        runtime_type: RuntimeType | None = None,
+        session_id: str | None = None,
     ) -> tuple[UnifiedSessionContext, UnifiedRuntimeDerivation]:
-        """``org_config`` is ``ENSURED`` for session starts only: they wait for a
-        first copy when the process holds none. Every other build uses the copy
-        the process holds.
+        """``org_config`` is ``ENSURED`` for session starts and the initial
+        resume/continue bootstrap: they wait for a first copy when the process
+        holds none. Every other build uses the copy the process holds.
         """
         try:
-            context = await self._build_context(
-                options,
-                require_api_key=require_api_key,
-                entrypoint=self._entrypoint(),
-                org_config=org_config,
-            )
+            if isinstance(self._build_context, _RuntimeSessionContextBuilder):
+                context = await self._build_context.build_for_runtime(
+                    options,
+                    require_api_key=require_api_key,
+                    entrypoint=self._entrypoint(),
+                    org_config=org_config,
+                    runtime_type=runtime_type,
+                    session_id=session_id,
+                )
+            else:
+                context = await self._build_context(
+                    options,
+                    require_api_key=require_api_key,
+                    entrypoint=self._entrypoint(),
+                    org_config=org_config,
+                )
         except ConflictingAuthMechanismError as exc:
             # A per-run Mistral API key supplied under OIDC mode: fail clearly
             # before any request is sent rather than ignoring it or switching.
@@ -7751,7 +8815,24 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                 identity_gateway=self._services.identity_gateway(),
                 platform_credentials=platform_credentials,
             )
-        derivation = await asyncio.to_thread(context.derive, UnifiedSessionSettings())
+        derivation = await _derive_shared(context, UnifiedSessionSettings())
+        effective_runtime: RuntimeType = (
+            runtime_type
+            or context.runtime_type
+            or (
+                "target"
+                if context.config_orchestrator.config.experimental_target_runtime
+                else "local"
+            )
+        )
+        # Registered so the resolver reads `vibe.todo` under the name its permission
+        # is configured with; the modes are per tool, because only the scratchpad is
+        # unconditionally allowed (see VIBE_PROVIDED_TOOL_MODES).
+        context.provided_names.register(VIBE_TOOL_GROUP, VIBE_PROVIDED_TOOL_NAMES)
+        context.provided_names.register_client_groups(context.client_tools.group_names)
+        context = replace(context, app_server_tools=self._app_server_tools(context))
+        if effective_runtime == "target":
+            return context, derivation
         connector_catalog = context.connector_catalog or ResolvedConnectorCatalog(
             provider_fingerprint="", revision="", connectors=()
         )
@@ -7769,13 +8850,11 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         self._host.configure_runtime(
             derivation.core_config, adapter_config=derivation.adapter_config
         )
-        self._host.configure_plugins(context.plugin_provider, context.requested_plugins)
-        # Registered so the resolver reads `vibe.todo` under the name its permission
-        # is configured with; the modes are per tool, because only the scratchpad is
-        # unconditionally allowed (see VIBE_PROVIDED_TOOL_MODES).
-        context.provided_names.register(VIBE_TOOL_GROUP, VIBE_PROVIDED_TOOL_NAMES)
-        context.provided_names.register_client_groups(context.client_tools.group_names)
-        context = replace(context, app_server_tools=self._app_server_tools(context))
+        self._host.configure_plugins(
+            context.plugin_provider,
+            context.requested_plugins,
+            store=context.plugin_store,
+        )
         if not derivation.adapter_config.session_api:
             self._register_host_tools(context)
         # The harness Rust type does not carry ``owner``, so the adapter infers
@@ -7784,7 +8863,8 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         # ``reconfigure_mcp`` and ``plugin/reload``, so a name a configured
         # server won never reads as plugin-owned and new plugin names do.
         mcp_authorization_adapter = _HarnessMCPAuthorizationProviderAdapter(
-            context.mcp_authorization_provider
+            context.mcp_authorization_provider,
+            principal_scope=context.mcp_principal_scope,
         )
         mcp_authorization_adapter.update_plugin_server_names(context.mcp_catalog)
         context = replace(context, mcp_authorization_adapter=mcp_authorization_adapter)
@@ -7808,6 +8888,11 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         self, context: UnifiedSessionContext, catalog: ResolvedMCPCatalog
     ) -> None:
         context.mcp_authorization_adapter.update_plugin_server_names(catalog)
+        stdio_pool = (
+            context.mcp_stdio_pool()
+            if callable(context.mcp_stdio_pool)
+            else context.mcp_stdio_pool
+        )
         self._host.configure_mcp(
             _harness_mcp_catalog(
                 catalog, _mcp_tool_filter(context.config_orchestrator.config)
@@ -7821,9 +8906,12 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                 enable_system_trust_store=context.mcp_enable_system_trust_store,
                 client_certificate=context.mcp_client_certificate,
                 user_agent=context.mcp_user_agent,
+                http_transport_pool=context.http_transport_pool,
             ),
             open_from_cache=True,
             discovery_flights=context.mcp_discovery_flights,
+            stdio_pool=stdio_pool,
+            principal_scope=context.mcp_principal_scope,
         )
 
     def _rebuild_mcp_catalog_on_bind(self, context: UnifiedSessionContext) -> None:
@@ -7847,6 +8935,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                 await _configured_mcp_catalog(context),
                 context.plugin_mcp,
                 authentication=context.mcp_authentication,
+                principal_scope=context.mcp_principal_scope,
             )
             self._publish_mcp_catalog(context, catalog)
             # What the session's Runtime runs, so its apps' sources (and a
@@ -7911,7 +9000,10 @@ class _UnifiedHarnessMCPAdapter:
     ) -> dict[str, JsonValue]:
         result = await harness_call(
             self._session.call_mcp_server_tool(
-                server_name=server_name, remote_name=remote_name, arguments=arguments
+                server_name=server_name,
+                remote_name=remote_name,
+                arguments=arguments,
+                admit=lambda _server, _listed: None,
             )
         )
         return {
@@ -7933,6 +9025,7 @@ class _UnifiedHarnessMCPAdapter:
                 configuration,
                 self._context.plugin_mcp,
                 authentication=self._context.mcp_authentication,
+                principal_scope=self._context.mcp_principal_scope,
             )
         self._context.mcp_authorization_adapter.update_plugin_server_names(
             configuration
@@ -8069,9 +9162,40 @@ def _mcp_offer(snapshot: HarnessMCPRouteSnapshot) -> object:
     )
 
 
+class _QueueItemView(Protocol):
+    @property
+    def id(self) -> str: ...
+
+
+class _QueueView(Protocol):
+    """What the adapter's checks read of a queue, whoever owns it."""
+
+    @property
+    def items(self) -> Sequence[_QueueItemView]: ...
+
+    @property
+    def paused(self) -> bool: ...
+
+
+# The harness refuses a plugin re-pin with these only until the session's work
+# settles: a turn, or work no turn shows (a background process, a running
+# child, a command not answered yet).
+_PLUGIN_REPIN_LATER_CODES = frozenset({"turn_conflict", "plugin_rewrite_busy"})
+
+
 def _is_turn_conflict(exc: SessionBackendError) -> bool:
-    data = exc.data
-    return isinstance(data, dict) and data.get("harnessCode") == "turn_conflict"
+    return harness_code(exc) == "turn_conflict"
+
+
+def _is_plugin_repin_refused_for_now(exc: SessionBackendError) -> bool:
+    return harness_code(exc) in _PLUGIN_REPIN_LATER_CODES
+
+
+def _unsettled_count(refusal: SessionBackendError) -> int:
+    data = refusal.data
+    details = data.get("details") if isinstance(data, dict) else None
+    unsettled = details.get("unsettled") if isinstance(details, dict) else None
+    return len(unsettled) if isinstance(unsettled, list) else 1
 
 
 class _UnifiedHarnessConnectorAdapter:
@@ -8820,7 +9944,9 @@ class _UnifiedScheduledLoopsAdapter(_UnifiedSessionPersistence):
     _closed: bool
     _storage_root: str
     _host: UnifiedHarnessSessionBackendHost | None
+    _services: SessionBackendServices | None
     _scheduled_loops: UnifiedScheduledLoops
+    _scheduled_loop_fire_lock: asyncio.Lock
     _goal: UnifiedSessionGoal
     _goal_clock: GoalTurnClock
     _events_subscribed: bool
@@ -8856,6 +9982,12 @@ class _UnifiedScheduledLoopsAdapter(_UnifiedSessionPersistence):
     _loop_save_done: asyncio.Event | None
 
     async def _publish_integrations(self) -> None: ...
+
+    def _check_turn_start(self, source: TurnStartSource) -> None: ...
+
+    def _queue_holds_items(self) -> bool: ...
+
+    def _queue_view(self) -> _QueueView: ...
 
     async def _wait_for_cold_integrations(self) -> None: ...
 
@@ -8990,20 +10122,28 @@ class _UnifiedScheduledLoopsAdapter(_UnifiedSessionPersistence):
                 "warning",
             ))
         try:
-            await self._scheduled_loops.replace(await source.list())
+            await self._scheduled_loops.replace(
+                await source.list(), origins=source.stored_origins()
+            )
         except ScheduledLoopStoreError as exc:
             raise SessionBackendError(
                 ProtocolErrorCode.INTERNAL_ERROR, str(exc)
             ) from exc
 
     async def replace_scheduled_loops(
-        self, loops: list[ScheduledPrompt] | list[CoreScheduledLoop]
+        self,
+        loops: list[ScheduledPrompt] | list[CoreScheduledLoop],
+        *,
+        origins: Mapping[str, JsonValue] | None = None,
     ) -> None:
         try:
-            await self._scheduled_loops.replace([
-                ScheduledPrompt.model_validate(loop, from_attributes=True)
-                for loop in loops
-            ])
+            await self._scheduled_loops.replace(
+                [
+                    ScheduledPrompt.model_validate(loop, from_attributes=True)
+                    for loop in loops
+                ],
+                origins=origins,
+            )
         except ScheduledLoopStoreError as exc:
             raise SessionBackendError(
                 ProtocolErrorCode.INTERNAL_ERROR, str(exc)
@@ -9011,6 +10151,10 @@ class _UnifiedScheduledLoopsAdapter(_UnifiedSessionPersistence):
 
     async def scheduled_loops(self) -> list[ScheduledPrompt]:
         return await self._scheduled_loops.list()
+
+    def scheduled_loop_origins(self) -> dict[str, JsonValue]:
+        """The loops' origin entries as stored, for a fork to keep."""
+        return self._scheduled_loops.stored_origins()
 
     async def _persist_scheduled_loops_after_promotion(
         self, *, was_ephemeral: bool
@@ -9084,15 +10228,9 @@ class _UnifiedScheduledLoopsAdapter(_UnifiedSessionPersistence):
                     await self._fire_due_child_loops()
                 if self._root_busy_for_scheduled_loops():
                     continue
-                # Notes about the user's goal actions go in while idle, ahead
-                # of the next turn that reads them.
-                await self._goal.flush_notes()
-                scheduled = await self._scheduled_loops.due()
-                if scheduled is None:
-                    # Due loops first: a goal that is always ready to continue
-                    # would otherwise starve them.
-                    await self._continue_goal_or_block()
+                if await self._try_fire_one_due_loop():
                     continue
+                await self._continue_goal_or_block()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -9100,25 +10238,65 @@ class _UnifiedScheduledLoopsAdapter(_UnifiedSessionPersistence):
                 self._publish_notice(f"Scheduled loop failed: {exc}", level="error")
                 continue
 
+    def _notify_root_loops_changed(self) -> None:
+        if isinstance(self._services, SessionBackendLoopNotifications):
+            self._services.notify_scheduled_loops_changed(self.session_id)
+
+    async def fire_due_scheduled_loop(self) -> bool:
+        return await self._try_fire_one_due_loop()
+
+    async def _try_fire_one_due_loop(self) -> bool:
+        async with self._scheduled_loop_fire_lock:
+            if (
+                self._closed
+                or not self._scheduled_loops_enabled
+                or metadata_archived_at_ms(self._metadata)
+            ):
+                return False
+            if self._root_busy_for_scheduled_loops():
+                return True
+            # Notes about the user's goal actions go in while idle, ahead
+            # of the next turn that reads them.
+            await self._goal.flush_notes()
+            scheduled = await self._scheduled_loops.due()
+            if scheduled is None:
+                return False
+            should_mark = False
             try:
                 await self._start_scheduled_loop(scheduled)
+                should_mark = True
             except asyncio.CancelledError:
                 raise
             except SessionBackendError as exc:
                 if exc.code is ProtocolErrorCode.CONFLICT:
-                    continue
+                    return True
                 self._publish_notice(f"Scheduled loop failed: {exc}", level="error")
+                should_mark = True
             except Exception as exc:
                 logger.exception("Scheduled loop failed", exc_info=exc)
                 self._publish_notice(f"Scheduled loop failed: {exc}", level="error")
-            await self._mark_scheduled_loop_attempted(scheduled)
+                should_mark = True
+            finally:
+                if should_mark and not self._closed:
+                    cancelled: asyncio.CancelledError | None = None
+                    mark_task = asyncio.create_task(
+                        self._mark_scheduled_loop_attempted(scheduled)
+                    )
+                    while not mark_task.done():
+                        try:
+                            await asyncio.shield(mark_task)
+                        except asyncio.CancelledError as exc:
+                            cancelled = exc
+                    if cancelled is not None:
+                        raise cancelled
+            return True
 
     async def _mark_scheduled_loop_attempted(
         self, scheduled: ScheduledPrompt, loops: UnifiedScheduledLoops | None = None
     ) -> None:
         loops = loops if loops is not None else self._scheduled_loops
         try:
-            await loops.mark_fired(scheduled.id)
+            await loops.mark_fired(scheduled.id, expected=scheduled)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -9129,7 +10307,7 @@ class _UnifiedScheduledLoopsAdapter(_UnifiedSessionPersistence):
             # The durable mutation is atomic, so a failed write leaves the loop due.
             # Advance it in memory only: sleeping here would stall the shared runner
             # and every other schedule, and leaving it due would re-fire it at once.
-            await loops.defer(scheduled.id)
+            await loops.defer(scheduled.id, expected=scheduled)
         if loops is self._scheduled_loops:
             # A loop that started no turn would otherwise keep its past run time.
             self._publish_scheduled_loops()
@@ -9169,21 +10347,28 @@ class _UnifiedScheduledLoopsAdapter(_UnifiedSessionPersistence):
         async with self._archive_gate:
             if metadata_archived_at_ms(self._metadata):
                 return True
-            # The same marker a root's fired prompt carries, so the subagent's
-            # transcript shows it as a loop prompt.
-            display = scheduled_loop_display(scheduled.id, now_ms())
             # The root's gate: a subagent works in its root's folder, so a fork
             # or a move of the root holds its Turns back too.
             async with self._turn_starts.admit():
+                # Checked once admitted: an edit while it waited replaces
+                # this occurrence.
+                loops = self._child_scheduled_loops.get(child_session_id)
+                if loops is None or not loops.is_current_due(scheduled):
+                    return False
+                # The same marker a root's fired prompt carries, so the
+                # subagent's transcript shows it as a loop prompt.
+                display = scheduled_loop_display(scheduled.id, now_ms())
+                content_meta: dict[str, JsonValue] = {
+                    USER_DISPLAY_CONTENT: display.model_dump(mode="json", by_alias=True)
+                }
+                origin = loops.origin_meta(scheduled.id)
+                if origin is not None:
+                    content_meta[LOOP_ORIGIN_META_KEY] = origin
                 result = await host.message_idle_child(
                     self.session_id,
                     child_session_id,
                     scheduled.prompt,
-                    content_meta={
-                        USER_DISPLAY_CONTENT: display.model_dump(
-                            mode="json", by_alias=True
-                        )
-                    },
+                    content_meta=content_meta,
                 )
         # Unlike a root's loop, this one leaves the hops alone: a subagent
         # shares them with its root, whose own turn may be running.
@@ -9257,17 +10442,32 @@ class _UnifiedScheduledLoopsAdapter(_UnifiedSessionPersistence):
         async with self._archive_gate:
             if metadata_archived_at_ms(self._metadata):
                 return
+            self._check_turn_start("scheduled_loop")
             await self._deliver_pending_context_notes()
             self._scheduled_turn_opening = True
             self._turn_before_loop = self._session.active_turn_id
             try:
                 async with self._turn_starts.admit():
-                    result = cast(
-                        Any,
-                        await harness_call(
-                            self._session.start_scheduled_turn(params, scheduled.id)
-                        ),
+                    # Checked once admitted, with nothing left to wait on: an
+                    # edit while it waited replaces this occurrence.
+                    if not self._scheduled_loops.is_current_due(scheduled):
+                        raise SessionBackendError(
+                            ProtocolErrorCode.CONFLICT,
+                            "Scheduled loop changed while preparing its turn.",
+                        )
+                    # Read once admitted: a rewind while it waited may have
+                    # dropped the loop's saved request.
+                    origin = self._scheduled_loops.origin_meta(scheduled.id)
+                    started = (
+                        self._session.start_scheduled_turn(params, scheduled.id)
+                        if origin is None
+                        else self._session.start_scheduled_turn(
+                            params,
+                            scheduled.id,
+                            content_meta={LOOP_ORIGIN_META_KEY: origin},
+                        )
                     )
+                    result = cast(Any, await harness_call(started))
             finally:
                 self._scheduled_turn_opening = False
                 self._turn_before_loop = None
@@ -9279,6 +10479,72 @@ class _UnifiedScheduledLoopsAdapter(_UnifiedSessionPersistence):
             self._host_turn_origins[response.turn.id] = TurnOrigin.LOOP
         if result.after_response is not None:
             result.after_response()
+
+    async def _prepare_subscription_turn(self) -> None:
+        # As for a goal continuation: the turn runs on what the session runs
+        # on, with its tools loaded.
+        await self._wait_for_first_turn_fetches()
+        await self._unlock_active_model()
+        await self._require_runnable_model_once_loaded()
+        await self._wait_for_cold_integrations()
+        await self._turn_starts.wait_open()
+
+    async def _start_subscription_turn(
+        self, params: TurnStartParams
+    ) -> Callable[[], Awaitable[None]] | None:
+        """Start the turn; returns what follows its start (saving a session
+        this turn saved first, then running the reserved turn), for the caller
+        to run once it decided to deliver.
+        """
+        if self._closed or metadata_archived_at_ms(self._metadata):
+            return None
+        try:
+            self._require_no_session_rewrite()
+            self._require_runnable_active_model()
+            async with self._archive_gate:
+                if metadata_archived_at_ms(self._metadata) or self._user_work_waiting():
+                    return None
+                await self._deliver_pending_context_notes()
+                # Pinned only once the turn is due, as for a goal continuation.
+                if await self._pin_session_model_choice():
+                    self._runtime_unannounced = True
+                self._announce_first_use()
+                was_ephemeral = bool(getattr(self._session, "ephemeral", True))
+                # A fork or a move must not copy or relocate the session while
+                # the turn opens. Not waited out: the events wait, unrecorded,
+                # for the next evaluation.
+                async with self._turn_starts.admit_now() as admitted:
+                    if not admitted:
+                        return None
+                    # The Session API has no field for Vibe display content: its
+                    # commands start this turn on the runtime session directly.
+                    result = await harness_call(self._commands.start_turn(params))
+        except SessionBackendError as exc:
+            if exc.code is not ProtocolErrorCode.CONFLICT:
+                raise
+            return None
+        self._host_turn_origins[result.response.id] = TurnOrigin.SUBSCRIPTION
+
+        def run() -> None:
+            if result.after_response is not None:
+                result.after_response()
+
+        async def finish() -> None:
+            try:
+                await self._after_server_activity(was_ephemeral=was_ephemeral)
+            except asyncio.CancelledError:
+                # The session is closing: give the reservation back rather
+                # than start a turn on it.
+                if result.on_response_abandoned is not None:
+                    result.on_response_abandoned()
+                raise
+            except Exception:
+                # A failed save must not leave the session reserved for good.
+                run()
+                raise
+            run()
+
+        return finish
 
     async def _continue_goal_if_idle(self) -> None:
         """Start the goal's next continuation when nothing else should run.
@@ -9348,8 +10614,13 @@ class _UnifiedScheduledLoopsAdapter(_UnifiedSessionPersistence):
             )
 
     def _user_work_waiting(self) -> bool:
-        queue = self._session.turn_queue
-        return bool(queue.items or queue.paused or self._open_callbacks)
+        queue = self._queue_view()
+        return bool(
+            self._queue_holds_items()
+            or queue.items
+            or queue.paused
+            or self._open_callbacks
+        )
 
     async def _start_goal_continuation(self, goal: PublicGoal) -> None:
         self._require_no_session_rewrite()
@@ -9376,6 +10647,7 @@ class _UnifiedScheduledLoopsAdapter(_UnifiedSessionPersistence):
                 # Model-visible, never a user bubble.
                 injected=True,
             )
+            self._check_turn_start("goal")
             await self._deliver_pending_context_notes()
             self._announce_first_use()
             was_ephemeral = bool(getattr(self._session, "ephemeral", True))
@@ -9438,15 +10710,16 @@ class _UnifiedScheduledLoopsAdapter(_UnifiedSessionPersistence):
                 case "loops/create":
                     params = validate_wire(LoopsCreateParams, raw_params)
                     self._require_session(params.session_id)
-                    loop = await (
-                        self._scheduled_loops.create_cron(params.cron, params.prompt)
-                        if params.cron is not None
-                        else self._scheduled_loops.create(
-                            params.interval or "", params.prompt
-                        )
+                    loop = await self._scheduled_loops.create_schedule(
+                        params.schedule
+                        if params.schedule is not None
+                        else schedule_from_strings(params.interval, params.cron),
+                        params.prompt,
+                        origin=_USER_LOOP,
                     )
-                    self._publish_scheduled_loops()
                     await self._save_session_for_loop(loop.id)
+                    await self._record_loop_creation(loop)
+                    self._publish_scheduled_loops()
                     return LoopsCreateResponse(loop=project_scheduled_loop(loop))
                 case "loops/update":
                     params = validate_wire(LoopsUpdateParams, raw_params)
@@ -9456,6 +10729,9 @@ class _UnifiedScheduledLoopsAdapter(_UnifiedSessionPersistence):
                         params.prompt,
                         interval=params.interval,
                         cron=params.cron,
+                        schedule=params.schedule,
+                        expected_prompt=params.expected_prompt,
+                        expected_schedule=params.expected_schedule,
                     )
                     self._publish_scheduled_loops()
                     return LoopsUpdateResponse(loop=project_scheduled_loop(loop))
@@ -9479,6 +10755,13 @@ class _UnifiedScheduledLoopsAdapter(_UnifiedSessionPersistence):
                     return LoopsClearResponse(count=count)
                 case _:
                     raise method_not_found(method)
+        except ScheduledLoopConflictError as exc:
+            raise SessionBackendError(ProtocolErrorCode.CONFLICT, str(exc)) from exc
+        except ScheduledLoopNotFoundError as exc:
+            # A missing session is not_found too: the code tells them apart.
+            raise SessionBackendError(
+                ProtocolErrorCode.NOT_FOUND, str(exc), {"harnessCode": "loop_not_found"}
+            ) from exc
         except LoopError as exc:
             raise SessionBackendError(
                 ProtocolErrorCode.INVALID_PARAMS, str(exc)
@@ -9549,6 +10832,67 @@ class _UnifiedScheduledLoopsAdapter(_UnifiedSessionPersistence):
                 "Failed to finish saving a session for its scheduled loop", exc_info=exc
             )
 
+    async def _record_loop_creation(self, loop: ScheduledPrompt) -> None:
+        """Record the client's action in public history, never as model conversation."""
+        if self._session.ephemeral and self._turns_deferred is not None:
+            return
+        if loop.cron is not None:
+            args = ScheduleCronArgs(
+                action="schedule_cron", cron=loop.cron, prompt=loop.prompt
+            )
+        else:
+            assert loop.interval_seconds is not None
+            args = ScheduleArgs(
+                action="schedule",
+                interval_seconds=loop.interval_seconds,
+                prompt=loop.prompt,
+            )
+        result = CronResult(
+            verb="Scheduled",
+            loops=[CronLoop.of(loop)],
+            message=f"Scheduled loop {loop.id}",
+        )
+        created_at = now_ms()
+        try:
+            await harness_call(
+                self._session.record_host_effect(
+                    harness_session_protocol.HostEffectRecord(
+                        id=f"loop-created-{loop.id}",
+                        title="cron",
+                        created_at=created_at,
+                        updated_at=created_at,
+                        detail={
+                            "kind": "tool",
+                            "toolName": "vibe.cron",
+                            "input": args.model_dump(mode="json"),
+                            "display": {
+                                "summary": result.message,
+                                "statusText": "Scheduled recurring prompt",
+                            },
+                        },
+                        state={
+                            "status": "completed",
+                            "output": {
+                                "structured_content": result.model_dump(mode="json")
+                            },
+                            "display": {
+                                "success": True,
+                                "verb": "Scheduled",
+                                "message": result.message,
+                            },
+                        },
+                    )
+                )
+            )
+            self._announce_first_use()
+        except Exception as exc:
+            logger.warning(
+                "Failed to record loop creation in public history", exc_info=exc
+            )
+            self._publish_notice(
+                "The loop was created, but its transcript card could not be saved."
+            )
+
     def _publish_scheduled_loops(self) -> None:
         """Announce the session's loops on its own event stream.
 
@@ -9581,7 +10925,9 @@ class _UnifiedScheduledLoopsAdapter(_UnifiedSessionPersistence):
 
     async def _prepared_turn_params[
         ParamsT: TurnStartParams | TurnSteerParams | TurnTalkMessageParams
-    ](self, params: ParamsT, *, inject_skill: bool) -> tuple[ParamsT, PluginMentionReport | None]: ...
+    ](
+        self, params: ParamsT, *, inject_skill: bool
+    ) -> tuple[ParamsT, PluginMentionReport | None]: ...
 
 
 # The runtime reads these fields per tool call to gate approval: ``bypass_approval``
@@ -9639,7 +10985,12 @@ class _ChildIdentity:
     agent_name: str | None
 
 
-def _check_saved_models(before: VibeConfigSchema, after: VibeConfigSchema) -> None:
+def _check_saved_models(
+    before: VibeConfigSchema,
+    after: VibeConfigSchema,
+    *,
+    credentials: PlatformCredentialProviderFactory | None = None,
+) -> None:
     """Refuse a write that saves settings no profile can hold for a model.
 
     The session's preflight compiles only the model it runs, as it runs it, so
@@ -9652,7 +11003,7 @@ def _check_saved_models(before: VibeConfigSchema, after: VibeConfigSchema) -> No
             provider = after.get_provider_for_model(model)
         except ValueError:
             continue
-        compile_agent_route_facts(provider, model)
+        compile_agent_route_facts(provider, model, credentials=credentials)
 
 
 async def _leave_excluded_mode(
@@ -9703,6 +11054,10 @@ def _carry_experiments(
         )
     elif (attributes := manager.attributes()) is not None:
         incoming.experiment_manager.set_attributes(attributes)
+    # Unless the incoming context already holds a refusal of its own.
+    refused = incoming.refused_experiment_variants
+    if refused.value is None:
+        refused.value = previous.refused_experiment_variants.value
 
 
 def _share_smart_approve(
@@ -9713,22 +11068,6 @@ def _share_smart_approve(
     """
     incoming.smart_approve_sessions.share(previous.smart_approve_sessions)
     incoming.classifier_routes.share(previous.classifier_routes)
-
-
-async def _run_carried_variants(
-    holder: UnifiedSessionContext, incoming: UnifiedSessionContext
-) -> None:
-    """Build *incoming* on the variants of the eval *holder* holds: it was
-    built from the variants cache, which a refresh may have rewritten since.
-    """
-    if holder.experiment_manager.export_state() is None:
-        return
-    layer = _growthbook_layer_of(incoming.config_orchestrator)
-    variants = holder.experiment_manager.config_variants()
-    if layer is None or layer.variants == variants:
-        return
-    layer.set_variants(variants)
-    await incoming.config_orchestrator.reload()
 
 
 def _growthbook_layer_of(
@@ -9785,6 +11124,75 @@ def _catalog_of(
     return layer.catalog if layer is not None else None
 
 
+def _remote_values_of(context: UnifiedSessionContext) -> RemoteValuesRun:
+    """The remote values the shared config is built from now."""
+    if (before := context.remote_values_install.before) is not None:
+        return before
+    orchestrator = context.config_orchestrator
+    return RemoteValuesRun(
+        context.org_config_report.loaded,
+        _catalog_of(orchestrator),
+        _variants_of(orchestrator),
+    )
+
+
+@contextlib.contextmanager
+def _installing_remote_value(context: UnifiedSessionContext) -> Iterator[None]:
+    """Hold what the shared config was built from while an install rebuilds it."""
+    slot = context.remote_values_install
+    slot.before = _remote_values_of(context)
+    try:
+        yield
+    finally:
+        slot.before = None
+
+
+async def _derive_shared(
+    context: UnifiedSessionContext, settings: UnifiedSessionSettings
+) -> UnifiedRuntimeDerivation:
+    """Derive from the shared config, with the remote values it was built from.
+
+    Read before the derivation reads the config: an install that ends
+    meanwhile leaves the older values recorded, so the next boundary loads the
+    newer one again, rather than skipping a value Core does not run.
+    """
+    remote_values = _remote_values_of(context)
+    derivation = await asyncio.to_thread(context.derive, settings)
+    return _built_from(derivation, remote_values)
+
+
+async def _candidate_on_layer[L: ConfigLayer[Any]](
+    context: UnifiedSessionContext,
+    layer_of: Callable[[ConfigOrchestrator[VibeConfigSchema]], L | None],
+    put: Callable[[L], None],
+) -> ConfigOrchestrator[VibeConfigSchema]:
+    """A copy of the shared config with a remote value ``put`` on its layer.
+
+    Rebuilt on that layer alone: a full reload re-reads the config files, and
+    an unrelated error there would refuse the value for the context.
+    """
+    orchestrator = context.config_orchestrator.copy()
+    layer = layer_of(orchestrator)
+    if layer is None:
+        raise _CandidateRefusedError("the config has no layer for it", shared=False)
+    put(layer)
+    try:
+        await orchestrator.reload_layer(layer.name)
+    except Exception as exc:
+        raise _UnbuildableValueError(str(exc)) from exc
+    return orchestrator
+
+
+def _built_from(
+    derivation: UnifiedRuntimeDerivation, remote_values: RemoteValuesRun
+) -> UnifiedRuntimeDerivation:
+    """Record on a derivation just made the remote values it was built from."""
+    # Set in place rather than through ``replace``, which would run
+    # ``__post_init__`` again on a derivation no one holds yet.
+    object.__setattr__(derivation, "remote_values", remote_values)
+    return derivation
+
+
 def _raise_turn_took_over() -> Never:
     raise SessionBackendError(
         ProtocolErrorCode.CONFLICT,
@@ -9798,6 +11206,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
     _UnifiedHarnessConnectorAdapter,
     _UnifiedSessionMetadataAdapter,
     _UnifiedScheduledLoopsAdapter,
+    SubscriptionsAdapter,
 ):
     async def initialize_integrations(self) -> None:
         if self._mcp_running is None:
@@ -9818,7 +11227,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         self._update_connector_projection(await self.read_connectors())
         self._start_connector_resolve()
         self._start_mcp_discovery()
-        self._follow_org_config()
+        self._org_config_follower()
         self._follow_keep_awake()
 
     def _start_mcp_discovery(self) -> None:
@@ -10234,8 +11643,11 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         completion_attribution: CompletionAttributionSource | None = None,
         project: SessionProject | None = None,
         worktree_housekeeping: WorktreeHousekeeping | None = None,
-        session_hosts: SessionHosts,
         list_input_sessions: Callable[[], Awaitable[list[InputResourceItem]]]
+        | None = None,
+        session_hosts: SessionHosts,
+        first_session_id: Callable[[str], Awaitable[str]] | None = None,
+        config_rules_revoked: Callable[[Sequence[SavedGrant]], Awaitable[None]]
         | None = None,
     ) -> None:
         self._session = session
@@ -10243,6 +11655,12 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         # calls the Session API does not cover.
         self.runtime_host = runtime_host
         self._session_hosts = session_hosts
+        # The id a session had before `/clear` gave it others; the host knows
+        # every session's, so it resolves them.
+        self._first_session_id = first_session_id
+        # Has every open session stop allowing rules this one revoked from the
+        # config files.
+        self._config_rules_revoked = config_rules_revoked
         # With the Session API, commands, events and reads go through it, and
         # the Runtime session above serves what the API has no procedure for.
         # Without it, everything goes to the Runtime session directly.
@@ -10437,9 +11855,37 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         self._event_id = 0
         self._open_callbacks: dict[tuple[str, str], PublicCallbackEntry] = {}
         self._peer_grants = PeerGrantStore()
+        self._notified_callbacks: set[tuple[str, str]] = set()
+        self._shown_callbacks: set[tuple[str, str]] = set()
+        self._hidden_fast_fail_callbacks: set[tuple[str, str]] = set()
+        # Each approval's call arguments as the Runtime asked with them: the
+        # projected entry drops some, and a remembered call is keyed on all.
+        self._callback_inputs: dict[tuple[str, str], dict[str, Any]] = {}
         # Approval answers already reported: the Runtime accepts a repeated
         # answer until the callback closes.
         self._reported_approval_answers: set[tuple[str, str]] = set()
+        self._timed_out_callbacks: dict[tuple[str, str], str] = {}
+        self._approval_timeout_state = ApprovalTimeoutState(
+            self._approval_timeout_seconds
+        )
+        self._approval_timeouts = ApprovalTimeoutScheduler(
+            self._approval_timeout_state, self._expire_open_approval
+        )
+        # Why the gate let each call run, held it or asked about it, keyed by
+        # session and effect entry until the call's events report it.
+        self._gate_records: dict[tuple[str, str], _GateRecord] = {}
+        self._recorded_approval_grants: dict[
+            tuple[str, str], asyncio.Future[RememberedApproval | None]
+        ] = {}
+        self._remembered_approvals = RememberedApprovals(
+            store=lambda: self._context.permissions.store,
+            config=lambda: self._context.config_orchestrator,
+            now=now_ms,
+            tool_defaults=lambda name: self._context.permissions.default_tool_config(
+                name
+            ),
+        )
+        self._follow_config_reads(self._context)
         self._events_condition = asyncio.Condition()
         self._events_subscribed = False
         # From ``subscribe`` until its stream ends: a notice raised before the
@@ -10456,12 +11902,15 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         self._child_history_projections: dict[str, HistoryProjections] = {}
         self._child_states: dict[str, PublicSessionState] = {}
         self._entry_dumps: dict[str, EntryDumps] = {}
+        # Persisted subagents listed on resume and not read since.
+        self._child_listings: dict[str, PublicSession] = {}
+        self._listed_child_reads: dict[str, asyncio.Task[PublicSessionState]] = {}
         self._child_identities: dict[str, _ChildIdentity] = {}
         self._stopped_children: dict[str, int] = {}
         self._observed_stop_effect_ids: set[str] = set()
         # The root history the last child metadata pass read, to skip next time.
         self._child_metadata_history: tuple[PublicHistoryEntry, ...] = ()
-        # The todo mirror for this session's workflow runs, and the
+        # MTY-1241: the todo mirror for this session's workflow runs, and the
         # workflows_start effects already read for a run id.
         self._workflow_todo_mirror: WorkflowTodoMirror | None = None
         self._observed_workflow_start_effect_ids: set[str] = set()
@@ -10501,10 +11950,23 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         # Reports the root's entries and Turn ends whether or not a client
         # follows the session.
         self._follower = SessionFollower(session.session_id)
+        # On the Session API path the app server owns the prompt queue; on the
+        # direct path the local runtime still does.
+        self._prompt_queue: PromptQueue | None = None
+        if api is not None:
+            bridge = QueueBridge(self)
+            self._prompt_queue = PromptQueue(
+                session.session_id,
+                runtime=bridge,
+                host=bridge,
+                document=InMemoryQueueDocument(),
+            )
+        self._stop_following_queue: Callable[[], None] | None = None
         # A deferred turn whose preparation fails ends with no turn settlement.
         self._follower.add_consumer(
             _OnTurnEnd(lambda _ended: self._wake_scheduled_loops())
         )
+        self._observing_approval_callbacks = False
         # Titles this root Session; set by the Host that opened it.
         self._titler: SessionTitler | None = None
         self._history_generation = 0
@@ -10544,6 +12006,14 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         # subagent ops, compaction); owns the terminal-effect dedupe. Lifecycle
         # and client-forwarded events stay on ``self._telemetry``.
         self._session_telemetry = SessionTelemetry(self._telemetry, model=self._model)
+        # MTY-1469: the talk holds a granted steer opened, by turn id, so each
+        # lifecycle event fires once (ADR 0008, C-65).
+        self._talk_holds: dict[str, _TalkHold] = {}
+        # MTY-1469: the Turns a governor's word joined. A hold is popped by its
+        # resume and deleted when the turn ends, while the word's history batch
+        # can land after either, so the Turn is kept here from the message that
+        # carried it (plan 3.3).
+        self._governed_turns: set[str] = set()
         # Turn-to-message attribution for tool-call telemetry. The user
         # entry's id is the public message id, and effects carry only their
         # turn id, so the adapter learns the mapping as snapshots reconcile
@@ -10554,7 +12024,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         # The shell calls telemetry saw in the latest turn: its id, their
         # commands and folded commands, held only to tell whether the next
         # call of that turn repeats one of them.
-        self._turn_shell_calls: tuple[str, set[str], set[str]] | None = None
+        self._shell_telemetry = _ShellTelemetry()
         # The user's latest message, which names a worktree the agent did not.
         self._user_request: str | None = None
         self._unlanded_worktree: Path | None = None
@@ -10668,6 +12138,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                 parent_session_id=self._session.parent_session_id,
                 user_plan=self._user_plan,
                 credentials=self._context.provider_credentials,
+                http_transport_pool=getattr(self._context, "http_transport_pool", None),
             )
         )
         self._prompt_suggester = PromptSuggester(
@@ -10681,6 +12152,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                 else self._context.utility_credentials(
                     self._context.config_orchestrator
                 ),
+                http_transport_pool=getattr(self._context, "http_transport_pool", None),
             )
         )
         self._image_describer = SessionImageDescriber(
@@ -10689,6 +12161,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             session_id=lambda: self._session.session_id,
             record_event=self._telemetry.send_telemetry_event,
             credentials=self._context.provider_credentials,
+            http_transport_pool=getattr(self._context, "http_transport_pool", None),
         )
         self._session_replaced = session_replaced
         # One implementation of the account ladder and the identity projection,
@@ -10732,12 +12205,16 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             require_session=self._require_session,
             # Moving or relocating the session swaps the context: read it per
             # call, like every other voice collaborator below.
-            config_getter=lambda: _voice_config_view(self._context.config_orchestrator),
+            config_getter=lambda: _voice_config_view(
+                self._context.config_orchestrator,
+                credentials=self._context.platform_credentials,
+            ),
             summary_generator=_VoiceTurnSummaries(
                 self._narration, lambda: self.session_id
             ),
             telemetry=_VoiceTelemetry(self._telemetry),
             notify=self._notify_client,
+            platform_credentials=self._context.platform_credentials,
         )
         self._experiments: BackgroundFetch | None = None
         # Whether the eval this session opened with is decided, held or not: a
@@ -10767,17 +12244,22 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         )
         self._model_catalog: RemoteFollower[ModelCatalogResponse] | None = None
         self._model_catalog_key: ModelCatalogKey | None = None
-        # The catalog this session's Core runs. Per session, like the org
-        # config: siblings on the context can run an older one than it holds.
-        self._model_catalog_running = _catalog_of(context.config_orchestrator)
+        # The remote values this session's Core runs. Per session: siblings on
+        # the context (rewind, /clear) can run older ones than it holds. At
+        # construction Core starts on the shared config, so reading it here is
+        # exact; every later push goes through ``_adopt_derivation``, which
+        # requires the derivation to record its own.
+        self._remote_values_running = derivation.remote_values or _remote_values_of(
+            context
+        )
         # The pin a catalog was refused for: another pick lets it load.
         self._model_catalog_refused_for: str | None = None
-        # The GrowthBook variants this session's Core runs. Per session, like
-        # the catalog: siblings on the context can run older ones.
-        self._experiment_variants_running = _variants_of(context.config_orchestrator)
+        # The variants Core refused for this session alone: a move does not
+        # push them again.
+        self._experiment_variants_refused: dict[str, object] | None = None
         self._experiment_variants = RemoteFollower(
             _HeldEvalVariants(lambda: self._context),
-            loaded=self._experiment_variants_running,
+            loaded=self._remote_values_running.variants,
         )
         self._connector_resolve_task: asyncio.Task[None] | None = None
         self._connector_follower: RemoteFollower[ResolvedConnectorCatalog] | None = None
@@ -10788,9 +12270,6 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         self._connectors_converging = asyncio.Lock()
         self._org_config: RemoteFollower[str] | None = None
         self._org_config_key: OrgConfigKey | None = None
-        # The org config TOML this session's Core runs. Per session: siblings
-        # on the context (rewind, /clear) can run an older one than it holds.
-        self._org_config_running = context.org_config_report.loaded
         self._runtime_unannounced = False
         # The configured MCP servers this session last ran, for the next
         # convergence to tell what a new config takes away. Per session:
@@ -10835,11 +12314,26 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         self._scheduled_loops = UnifiedScheduledLoops(
             self._session_dir() / SCHEDULED_LOOPS_FILE,
             persistent=self._persists_to_disk,
+            on_changed=self._notify_root_loops_changed,
         )
+        self._scheduled_loop_fire_lock = asyncio.Lock()
         self._child_scheduled_loops: dict[str, UnifiedScheduledLoops] = {}
         self._child_scheduled_loops_lock = asyncio.Lock()
         self._scheduled_loops_enabled = scheduled_loops_enabled
         self._scheduled_loops_task: asyncio.Task[None] | None = None
+        self._subscriptions = SessionSubscriptions(
+            self._session_dir() / SUBSCRIPTIONS_FILE, persistent=self._persists_to_disk
+        )
+        self._subscriptions_lock = asyncio.Lock()
+        self._last_subscriptions_update: (
+            tuple[bool, list[PublicSubscription], list[str]] | None
+        ) = None
+        self._subscription_tasks: set[asyncio.Task[None]] = set()
+        self._subscriptions_offered = False
+        self._stop_following_config: Callable[[], None] | None = None
+        self._carried_from: str | None = None
+        self._carried_elsewhere: Callable[[], bool] = lambda: False
+        self._budget_scan = None
         # Goals share the loops' gate: both start work without the user.
         self._goal = UnifiedSessionGoal(
             self._session_dir(),
@@ -10954,6 +12448,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
     async def restore_session_state(self) -> None:
         """Restore the Vibe-owned sidecars: scheduled loops and the goal."""
         await self.restore_scheduled_loops()
+        await self.restore_subscriptions()
         # Notices first: restoring the goal can record one (a completion its
         # turn never reported), which must join the saved ones.
         await self._goal_notices.restore()
@@ -11125,7 +12620,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             result = await host_hooks.run_session_start(
                 hooks, source.value, payload, run=self._run_host_hook
             )
-            # A hook's governance report reaches every feed client
+            # MTY-1234: a hook's governance report reaches every feed client
             # through the process-wide reports; malformed ones already
             # dropped with a warning.
             for source_name, raw_governance in result.governance:
@@ -11282,7 +12777,14 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
 
         async def warn() -> None:
             try:
-                if await self._session.holds_images():
+                queue = self._prompt_queue
+                queued = queue is not None and any(
+                    isinstance(block, SessionImageContentBlock)
+                    for item in queue.state.items
+                    for entry in item.entries
+                    for block in entry.content
+                )
+                if queued or await self._session.holds_images():
                     self._show_completion_warning(IMAGES_REPLACED)
             except Exception:
                 logger.warning("Failed to check history for images", exc_info=True)
@@ -11426,18 +12928,19 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         if self._session.active_turn_id is not None:
             # A re-pin cannot swap the tools under a running turn: the turn
             # boundary runs the reload instead (``_settle_configuration``).
-            self._plugin_reload_parked = True
+            self._park_plugin_reload()
             return PluginReloadResponse(deferred=True)
         async with self._plugin_reloading:
             self._plugin_reload_parked = False
             try:
                 await self._reload_plugins_now()
             except SessionBackendError as exc:
-                # A turn opened while the set was being rebuilt, and the harness
-                # refused the re-pin: its boundary runs the reload instead.
-                if not _is_turn_conflict(exc):
+                # A turn opened while the set was being rebuilt, or the session
+                # still owes work no turn shows, and the harness refused the
+                # re-pin: a later boundary runs the reload instead.
+                if not _is_plugin_repin_refused_for_now(exc):
                     raise
-                self._plugin_reload_parked = True
+                self._park_plugin_reload(exc)
                 return PluginReloadResponse(deferred=True)
         return PluginReloadResponse()
 
@@ -11452,19 +12955,21 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             return
         async with self._plugin_reloading:
             try:
-                requested = await self._rescan_plugins()
+                requested = await self._current_installed_plugins()
                 lock = await self._session.read_plugin_lock()
                 if {plugin.name for plugin in requested} == {
                     entry.name for entry in lock.plugins
                 }:
                     return
                 if self._session.active_turn_id is not None:
-                    self._plugin_reload_parked = True
+                    self._park_plugin_reload()
                     return
                 await self._repin_plugins(requested)
             except Exception as exc:
-                if isinstance(exc, SessionBackendError) and _is_turn_conflict(exc):
-                    self._plugin_reload_parked = True
+                if isinstance(exc, SessionBackendError) and (
+                    _is_plugin_repin_refused_for_now(exc)
+                ):
+                    self._park_plugin_reload(exc)
                     return
                 logger.warning(
                     "Failed to apply the plugin switches saved since session_id=%s "
@@ -11477,6 +12982,14 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         if self._rewrite_plugins is None:
             return
         await self._repin_plugins(await self._rescan_plugins())
+
+    async def _current_installed_plugins(self) -> list[ResolvedPluginDefinition]:
+        try:
+            return await self._plugin_provider.current_installed_definitions()
+        except PluginReloadUnavailableError as error:
+            raise SessionBackendError(
+                ProtocolErrorCode.NOT_IMPLEMENTED, str(error)
+            ) from error
 
     async def _rescan_plugins(self) -> list[ResolvedPluginDefinition]:
         try:
@@ -11513,11 +13026,12 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             # environment follow the new set, then and on every later derivation.
             self._settings = replace(self._settings, plugins=bound)
             await self._apply_derivation()
-        # ``rescan`` rebinds plugin MCP servers in ``PluginMCPCatalog`` and the
-        # auth service, but neither tells the harness MCPRuntime. Without a
-        # reconfigure the runtime keeps the session-start catalog and the
-        # frozen authorization name set, so new plugin MCP tools never appear
-        # and stale plugin names keep routing ``owner`` wrong.
+        # ``rewrite_plugins`` -> ``bind`` rebinds plugin MCP servers in
+        # ``PluginMCPCatalog`` and the auth service, but neither tells the
+        # harness MCPRuntime. Without a reconfigure the runtime keeps the
+        # session-start catalog and the frozen authorization name set, so new
+        # plugin MCP tools never appear and stale plugin names keep routing
+        # ``owner`` wrong.
         if self._context.mcp_catalog_service is not None:
             configuration = await self._context.mcp_catalog_service.resolve_catalog(
                 self.mcp_config_orchestrator
@@ -11530,7 +13044,12 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             await self._tell_plugin_change(plugin_change_context(previous, bound))
 
     async def _reload_parked_plugins(self) -> None:
-        """Run at the turn boundary, so a failure must never stop the next turn."""
+        """Run at the turn boundary, so a failure must never stop the next turn.
+
+        A boundary the session still cannot take it at (a background process
+        outlives the turn) keeps it parked for the next one. The flag clears
+        before the rescan, so a switch parked while this one applies is kept.
+        """
         if not self._plugin_reload_parked:
             return
         async with self._plugin_reloading:
@@ -11539,12 +13058,39 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             self._plugin_reload_parked = False
             try:
                 await self._reload_plugins_now()
-            except Exception:
+            except Exception as exc:
+                if isinstance(exc, SessionBackendError) and (
+                    _is_plugin_repin_refused_for_now(exc)
+                ):
+                    # Already logged when it was first parked.
+                    self._plugin_reload_parked = True
+                    return
                 logger.warning(
                     "Failed to reload the plugins parked for session_id=%s",
                     self.session_id,
                     exc_info=True,
                 )
+
+    def _park_plugin_reload(self, refusal: SessionBackendError | None = None) -> None:
+        """Leave the reload to a later turn boundary, and say why once.
+
+        A session whose work never settles keeps it parked for good; the log
+        line is what tells it apart from one that took the reload. It names the
+        harness's code and how much work is unsettled, never the refusal's
+        message: that quotes background command lines, which can carry secrets.
+        """
+        if not self._plugin_reload_parked:
+            reason = (
+                "a turn is running"
+                if refusal is None
+                else f"{harness_code(refusal)}, {_unsettled_count(refusal)} unsettled"
+            )
+            logger.info(
+                "Parked the plugin reload of session_id=%s until it can take it (%s)",
+                self.session_id,
+                reason,
+            )
+        self._plugin_reload_parked = True
 
     async def _tell_plugin_change(self, change: str | None) -> None:
         # A session nobody has used yet has nothing out of date to correct,
@@ -11612,6 +13158,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             session_id == self.session_id
             or self.references_child(session_id)
             or session_id in self._child_states
+            or session_id in self._child_listings
         ):
             return
         raise SessionBackendError(
@@ -11689,6 +13236,8 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                 response = await self._suggest_prompt(raw_params)
             case "session/mcpApp/readResource" | "session/mcpApp/callTool":
                 response = await self._dispatch_mcp_app(method, raw_params)
+            case _ if method.startswith("session/rememberedApprovals/"):
+                response = await self._dispatch_remembered_approvals(method, raw_params)
             case _ if method.startswith("session/"):
                 response = await self._dispatch_session_extension(method, raw_params)
             case _ if method.startswith("plugin/"):
@@ -11759,25 +13308,6 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                 raise method_not_found(method)
         return DispatchResult(response)
 
-    def _child_process_host(self, session_id: str) -> Any:
-        """The Host that answers for the processes of subagent ``session_id``,
-        loaded or not: one closed after a resume or an eviction keeps the
-        status and output of what it ran in its store.
-
-        A direct runtime call (ADR 0020). The Session API declares
-        ``app_server/session/backgroundProcess/output`` and ``/stop``, but this
-        runtime does not implement them and its ``_CHILD_PROCEDURES`` in
-        ``_session_api_transport.py`` refuses them for a subagent. The newer
-        runtime implements both and allows them in ``_PUBLIC_CHILD_PROCEDURES``
-        (``local_record.py``); move these calls to the Session API with it.
-        """
-        host = self._host
-        if host is None or not host.references_child(self.session_id, session_id):
-            raise SessionBackendError(
-                ProtocolErrorCode.NOT_FOUND, f"Session not found: {session_id}"
-            )
-        return host
-
     async def _read_input_resources(
         self, params: InputResourcesReadParams
     ) -> InputResourcesReadResponse:
@@ -11843,6 +13373,25 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                 if tool.enabled
             ],
         )
+
+    def _child_process_host(self, session_id: str) -> Any:
+        """The Host that answers for the processes of subagent ``session_id``,
+        loaded or not: one closed after a resume or an eviction keeps the
+        status and output of what it ran in its store.
+
+        A direct runtime call (ADR 0020). The Session API declares
+        ``app_server/session/backgroundProcess/output`` and ``/stop``, but this
+        runtime does not implement them and its ``_CHILD_PROCEDURES`` in
+        ``_session_api_transport.py`` refuses them for a subagent. The newer
+        runtime implements both and allows them in ``_PUBLIC_CHILD_PROCEDURES``
+        (``local_record.py``); move these calls to the Session API with it.
+        """
+        host = self._host
+        if host is None or not host.references_child(self.session_id, session_id):
+            raise SessionBackendError(
+                ProtocolErrorCode.NOT_FOUND, f"Session not found: {session_id}"
+            )
+        return host
 
     async def _stop_background_process(
         self, raw_params: dict[str, Any]
@@ -12125,7 +13674,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         )
 
     def _merge_translated_entry(self, entry: PublicHistoryEntry) -> None:
-        # Cap the entry's held text as it enters the in-memory state.
+        # MTY-1251: cap the entry's held text as it enters the in-memory state.
         entry = retained_effect_entry(entry, self._output_retention_limits())
         if entry.session_id != self.session_id:
             child = self._child_states.get(entry.session_id)
@@ -12538,7 +14087,9 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         self._require_readable_session(params.session_id)
         if params.session_id != self.session_id:
             # A live child reads as the state its events were diffed from.
-            live = self._child_states.get(params.session_id)
+            live = self._child_states.get(
+                params.session_id
+            ) or await self._read_listed_child(params.session_id)
             if live is not None:
                 return SessionReadResponse(
                     state=with_requested_history(live, params),
@@ -12825,6 +14376,9 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                     session_id=params.session_id, approval_policy=params.agent_name
                 )
             )
+        if params.agent_name != agents.active_agent.name:
+            # A target Session keeps the instructions and tools it started with.
+            self.runtime_host.require("Switching agents")
         # Applies while a requested worktree is still being prepared: a client
         # picks the agent before its first message, and adopt_context carries
         # it into the worktree's context.
@@ -12857,6 +14411,10 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         self, params: ApprovalPolicySwitchParams
     ) -> SessionBackendResult[RuntimeMutationResponse]:
         self._require_session(params.session_id)
+        if params.approval_policy == ApprovalPolicyName.SMART_APPROVE:
+            # A target Session's approval gate runs no classifier: it would
+            # ask for every call while reporting Smart Approve as on.
+            self.runtime_host.require("Smart Approve")
         # Entering or leaving smart-approve flips gated tools between "classify" and
         # "ask"/"allow" in the adapter config, which _apply_agent_derivation grafts
         # onto the live session -- no Core hook rebinding, so it is safe mid-turn.
@@ -12929,158 +14487,6 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                 " agent=%s policy=%s",
                 agent,
                 policy,
-            )
-
-    async def install_agent(
-        self, params: AgentInstallParams
-    ) -> SessionBackendResult[AgentsListResponse]:
-        return await self._set_agent_installed(params, installed=True)
-
-    async def uninstall_agent(
-        self, params: AgentInstallParams
-    ) -> SessionBackendResult[AgentsListResponse]:
-        return await self._set_agent_installed(params, installed=False)
-
-    async def _set_agent_installed(
-        self, params: AgentInstallParams, *, installed: bool
-    ) -> SessionBackendResult[AgentsListResponse]:
-        self._require_session(params.session_id)
-        self._require_idle()
-        await self._await_deferred_setup()
-        agents = self._context.agents
-        try:
-            change = plan_installed_agents_change(
-                self._context.config_orchestrator,
-                agents,
-                params.agent_name,
-                installed=installed,
-            )
-        except AgentInstallError as exc:
-            raise SessionBackendError(
-                ProtocolErrorCode.INVALID_PARAMS, str(exc)
-            ) from exc
-        previous_active = agents.active_agent.name
-        was_installed: bool | None = None
-
-        def toggle(names: list[str]) -> list[str]:
-            nonlocal was_installed
-            was_installed = params.agent_name in names
-            return with_agent_installed(names, params.agent_name, installed=installed)
-
-        # The profile switch, the write and the replacement pin land or unwind as
-        # one: a write left on disk under a pin that still names the uninstalled
-        # agent is exactly the resume this path exists to prevent.
-        rollback_write = False
-        try:
-            if change.switch_to is not None:
-                await agents.aswitch_agent(change.switch_to)
-                await self._apply_agent_derivation()
-            # write_config can raise after the patch reached the layer file, so the
-            # write counts as landed from here until it comes back rejected.
-            rollback_write = True
-            write = await self._write_installed_agents(toggle)
-            if write.response.rejected or write.response.failures:
-                rollback_write = False
-                raise SessionBackendError(
-                    ProtocolErrorCode.INVALID_PARAMS,
-                    "; ".join(write.response.failures) or "Configuration edit rejected",
-                )
-            verify_installed_agents_change(
-                self._context.config_orchestrator,
-                agents,
-                params.agent_name,
-                installed=installed,
-            )
-            if change.switch_to is not None:
-                await self._pin_session_selection()
-                self._record_agent_mode_selected(
-                    previous_active, change.switch_to, trigger="agent_uninstalled"
-                )
-        except Exception as exc:
-            # Undo the write first: restoring the profile needs the agent that the
-            # write removed to be selectable again.
-            if rollback_write and was_installed is not None:
-                await self._rollback_installed_agents(
-                    params.agent_name, installed=was_installed
-                )
-            if change.switch_to is not None:
-                await self._restore_selection(agent=previous_active)
-            if isinstance(exc, SessionBackendError):
-                raise
-            if isinstance(exc, AgentInstallError | ValueError):
-                raise SessionBackendError(
-                    ProtocolErrorCode.INVALID_PARAMS, str(exc)
-                ) from exc
-            verb = "install" if installed else "uninstall"
-            raise SessionBackendError(
-                ProtocolErrorCode.INTERNAL_ERROR,
-                f"Failed to {verb} agent '{params.agent_name}': {exc}",
-            ) from exc
-        runtime = write.response.runtime
-        return SessionBackendResult(
-            response=AgentsListResponse(
-                active=runtime.active_agent,
-                agents=runtime.agents,
-                active_approval_policy=runtime.active_approval_policy,
-                approval_policies=runtime.approval_policies,
-            ),
-            runtime_updated=True,
-        )
-
-    async def _write_installed_agents(
-        self, mutate: Callable[[list[str]], list[str]]
-    ) -> SessionBackendResult[ConfigWriteResponse]:
-        # Applied to the file's own list: another session may have changed it.
-        self._require_idle()
-        orchestrator = self._context.config_orchestrator
-        try:
-            mutation = await orchestrator.mutate_field(
-                "/installed_agents",
-                mutate,
-                reason="app-server agents install",
-                default=[],
-                target_layer=orchestrator.writable_layer_name,
-                preflight=self._preflight_config,
-            )
-        except (ConfigPatchValidationError, ValueError) as exc:
-            logger.warning("Rejected installed_agents write: %s", exc)
-            return SessionBackendResult(
-                response=ConfigWriteResponse(
-                    runtime=self._runtime, rejected=True, reason=str(exc)
-                )
-            )
-        await self._apply_written_config()
-        if mutation.failures:
-            return SessionBackendResult(
-                response=ConfigWriteResponse(
-                    runtime=self._runtime,
-                    failures=[str(failure) for failure in mutation.failures],
-                )
-            )
-        return SessionBackendResult(
-            response=ConfigWriteResponse(
-                runtime=self._runtime, status=self._mutation_status()
-            )
-        )
-
-    async def _rollback_installed_agents(
-        self, agent_name: str, *, installed: bool
-    ) -> None:
-        try:
-            write = await self._write_installed_agents(
-                lambda names: with_agent_installed(
-                    names, agent_name, installed=installed
-                )
-            )
-        except Exception:
-            logger.exception(
-                "Failed to roll back installed_agents after a failed agents change"
-            )
-            return
-        if write.response.rejected or write.response.failures:
-            logger.error(
-                "Rolling back installed_agents was rejected: %s",
-                "; ".join(write.response.failures) or "Configuration edit rejected",
             )
 
     async def update_settings(
@@ -13228,7 +14634,8 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         model_alias = params.model_alias
         self._require_known_model(model_alias)
         failures: list[BaseException] = []
-        if model_alias:
+        # An empty alias is Default: the session follows the default model again.
+        if model_alias is not None:
             failures = await set_session_active_model_override(
                 orchestrator,
                 model_alias,
@@ -13261,10 +14668,11 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             # The agent brings its model, and its level with it: a pick carried
             # from the client's composer gives way to it.
             return accepted
-        if model_alias and active.alias != model_alias:
+        expected = model_alias or orchestrator.config.resolve_default_model_alias()
+        if model_alias is not None and active.alias != expected:
             raise SessionBackendError(
                 ProtocolErrorCode.INVALID_PARAMS,
-                f"This configuration runs {active.alias}, so {model_alias} "
+                f"This configuration runs {active.alias}, so {expected} "
                 "cannot be picked for one session",
             )
         if (
@@ -13292,7 +14700,12 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         self._require_no_session_rewrite()
         apply_derivation = self._apply_written_config
         orchestrator = self._context.config_orchestrator
-        session_model_pinned = self._session.pin(SessionPin.ACTIVE_MODEL) is not None
+        pinned_model = self._session.pin(SessionPin.ACTIVE_MODEL)
+        if pinned_model is None and self.runtime_host.runtime_type == "target":
+            # A target Session saved before it kept pins has none: its session
+            # layer holds its model.
+            pinned_model = override_active_model(orchestrator)
+        session_model_pinned = pinned_model is not None
         update_session_override = (
             session_model_pinned and active_model_override_write_requested(params.ops)
         )
@@ -13318,6 +14731,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                 _check_saved_models(
                     await orchestrator.preview_patch([], without=without),
                     await orchestrator.preview_patch(operations, without=without),
+                    credentials=self._context.platform_credentials,
                 )
             await self._preflight_config(candidate)
 
@@ -13332,7 +14746,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                 ProtocolErrorCode.INVALID_PARAMS, str(exc)
             ) from exc
         except (ConfigPatchValidationError, ValueError) as exc:
-            # The caller shows the reason: say a lean agent's shell limits
+            # The caller shows the reason: say an agent's shell limits
             # clash with config.toml, the user must know what to change.
             logger.warning("Rejected config write %r: %s", params.reason, exc)
             return SessionBackendResult(
@@ -13405,31 +14819,49 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         # turn started from here converges them at its own boundary.
         self._deferred.park()
         self._integrations_due = True
-        await self._follow_current_org_key()
-        await asyncio.gather(
-            self._refetch_connector_catalog(), self._refetch_model_catalog()
-        )
-        if (follower := self._org_config) is not None:
-            # Fetched for the whole process: every other session loads a
-            # changed answer at its own next boundary, this one here.
-            await follower.refresh(self._refetch_org_config)
-            # A turn may have started during the fetch.
-            self._require_idle()
-            try:
-                await self._load_remote_values(strict=True)
-            except SessionBackendError:
-                # The files still land; the caller hears why the policy did not.
-                await self._converge(strict=True)
-                await self._rebind_unpromoted_agent_types(was_ephemeral=was_ephemeral)
-                raise
-        else:
-            await self._bring_missing_model_catalog(strict=True)
-            await self._load_model_catalog(reserved_turn=False, strict=True)
+        catalog_wait = _ReloadCatalogWait()
+        failed: SessionBackendError | None = None
+        try:
+            await self._reload_remote_values(catalog_wait)
+        except SessionBackendError as exc:
+            # The files still land; the caller hears why the rest did not.
+            failed = exc
+        finally:
+            catalog_wait.cancel()
+        # A turn may have taken over during the fetches or the loads: converge
+        # under it would move MCP servers and connectors mid-turn.
+        self._require_idle()
         await self._converge(strict=True)
         await self._rebind_unpromoted_agent_types(was_ephemeral=was_ephemeral)
+        if failed is not None:
+            raise failed
         return SessionBackendResult(
             response=ConfigMutationResponse(runtime=self._runtime)
         )
+
+    async def _reload_remote_values(self, catalog_wait: _ReloadCatalogWait) -> None:
+        """Fetch every remote value now, for the whole process, and load
+        them, within the catalog's cap.
+        """
+        await self._follow_current_org_key()
+        # Fetched for the whole process: every other session loads a changed
+        # answer at its own next boundary, this one here.
+        await asyncio.gather(
+            self._refetch_connector_catalog(),
+            self._refetch_model_catalog(catalog_wait),
+            self._refetch_org_config(),
+        )
+        # The follower of the key the context holds now: another session may
+        # have moved it during the fetches.
+        if (follower := self._org_config_follower()) is not None:
+            # Loaded even if refused before: a local fix may let it run now.
+            follower.force()
+        # Same for the variants: a refusal marked them loaded, and a local fix
+        # may let them run now.
+        self._experiment_variants.force()
+        # A turn may have started during the fetches.
+        self._require_idle()
+        await self._load_remote_values(reload=catalog_wait)
 
     async def _rebind_unpromoted_agent_types(self, *, was_ephemeral: bool) -> None:
         """Bind the rescanned agent types into a session nobody had used yet.
@@ -13453,14 +14885,16 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         if not was_ephemeral or self._rewrite_plugins is None:
             return
         if self._session.active_turn_id is not None:
-            self._plugin_reload_parked = True
+            self._park_plugin_reload()
             return
         async with self._plugin_reloading:
             try:
                 await self._reload_plugins_now()
             except Exception as exc:
-                if isinstance(exc, SessionBackendError) and _is_turn_conflict(exc):
-                    self._plugin_reload_parked = True
+                if isinstance(exc, SessionBackendError) and (
+                    _is_plugin_repin_refused_for_now(exc)
+                ):
+                    self._park_plugin_reload(exc)
                     return
                 logger.warning(
                     "Failed to bind the reloaded agent types for session_id=%s",
@@ -13468,16 +14902,23 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                     exc_info=True,
                 )
 
-    def _follow_org_config(self) -> None:
-        """Load the org config the process refreshes at this session's turn
-        boundaries.
+    def _org_config_follower(self) -> RemoteFollower[str] | None:
+        """The follower of the org config this session runs under now: the one
+        held under the key the context records, which a login, a late tenant or
+        a ``/reload`` in any session on the context can move. Every read of the
+        follower goes through here, so none reads one of a key the context
+        left. Calling it also follows a moved key: some call sites call it only
+        for that.
         """
         context = self._context
-        if self._closed or self._org_config is not None:
-            return
+        if self._closed:
+            return None
         key = context.org_config_key.key
+        if self._org_config is not None and self._org_config_key == key:
+            return self._org_config
         self._org_config_key = key
-        loaded = self._org_config_running
+        self._org_config = None
+        loaded = self._remote_values_running.org_config
         if key is not None:
             source: FollowedValue[str] = context.org_config_service.followed(key)
         elif loaded:
@@ -13485,8 +14926,9 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             # applying, in every session on this context.
             source = _NoOrgConfig()
         else:
-            return
+            return None
         self._org_config = RemoteFollower(source, loaded=loaded)
+        return self._org_config
 
     async def _follow_current_org_key(self) -> None:
         """Follow the org config of the credential and endpoint the config
@@ -13507,7 +14949,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         # unknown, not gone. Keep following the one held rather than dropping it.
         if key is not None or not oidc_tenant_unresolved(candidate.config, credentials):
             context.org_config_key.key = key
-        self._follow_context_org_key()
+        self._org_config_follower()
 
     def _adopt_resolved_oidc_org_key(self) -> None:
         """Follow the org config of a user token's tenant resolved since the build.
@@ -13524,17 +14966,8 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             self._context.config_orchestrator, self._context.platform_credentials
         )
 
-    def _follow_context_org_key(self) -> None:
-        """Re-follow if a /reload in another session on this context moved
-        the key.
-        """
-        if self._org_config_key == self._context.org_config_key.key:
-            return
-        self._org_config = None
-        self._follow_org_config()
-
     async def _load_remote_values(
-        self, *, reserved_turn: bool = False, strict: bool = False
+        self, *, reserved_turn: bool = False, reload: _ReloadCatalogWait | None = None
     ) -> None:
         """Run the session under the remote values held now: the org config
         through ``_commit_org_config``, the GrowthBook variants of the eval
@@ -13545,12 +14978,14 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
 
         Between turns only, so the turn that ran keeps the config it started
         with; a reserved turn has not started, so ``reserved_turn`` runs before
-        it does. ``strict`` raises what the session cannot run under, and a
-        turn that took over.
+        it does. ``reload`` (``/reload``) waits for a missing catalog within
+        its cap, and raises a turn that took over; a value the session cannot
+        run under is never raised.
         """
+        strict = reload is not None
         await self._load_org_config(reserved_turn=reserved_turn, strict=strict)
         await self._load_experiment_variants(reserved_turn=reserved_turn, strict=strict)
-        await self._bring_missing_model_catalog(strict=strict)
+        await self._bring_missing_model_catalog(reload)
         await self._load_model_catalog(reserved_turn=reserved_turn, strict=strict)
         # Once the first load settled: a login or a late OIDC tenant may have
         # named an account since.
@@ -13558,11 +14993,12 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             await self._follow_connector_catalog()
         self._note_connector_catalog()
 
-    async def _bring_missing_model_catalog(self, *, strict: bool) -> None:
+    async def _bring_missing_model_catalog(
+        self, reload: _ReloadCatalogWait | None
+    ) -> None:
         """Before a boundary loads the catalog: take in a copy another process
-        left on disk, which costs no request. ``/reload`` (``strict``) also
-        waits for a fetch, within its cap, so it answers with the catalog's
-        models.
+        left on disk, which costs no request. ``/reload`` also waits for a
+        fetch, within its cap, so it answers with the catalog's models.
         """
         context = self._context
         orchestrator = context.config_orchestrator
@@ -13575,21 +15011,16 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             and await context.model_catalog_service.load(key) is not None
         ):
             return
-        if not strict:
+        if reload is None:
             return
         fetch = self._model_catalog_fetch
         if fetch is not None and not fetch.task.done():
             await fetch.wait()
             return
         # Fetched without loading: this boundary loads it, so the runtime is
-        # announced after MCP servers and connectors follow. Past the cap only
-        # this wait ends; the request goes on in the process's cache, and the
-        # session loads what it brings at its next boundary or config read.
-        held = model_catalog_fetch(self._hold_model_catalog(), holds_start=False)
-        try:
-            await held.wait()
-        finally:
-            held.cancel()
+        # announced after MCP servers and connectors follow. Waited under the
+        # key now: the org config this reload applied may have moved it.
+        await reload.wait(key, self._hold_model_catalog)
 
     async def _load_org_config(self, *, reserved_turn: bool, strict: bool) -> None:
         self._adopt_resolved_oidc_org_key()
@@ -13607,12 +15038,9 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         await self._load_due_value(self._due_org_config, commit)
 
     def _due_org_config(self) -> RemoteFollower[str] | None:
-        if self._closed:
-            return None
         # Again after a wait for the lock: a login or a /reload elsewhere may
         # have moved the key meanwhile.
-        self._follow_context_org_key()
-        follower = self._org_config
+        follower = self._org_config_follower()
         if follower is None:
             return None
         follower.check()
@@ -13686,9 +15114,13 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         if follower.due:
             self._integrations_due = True
 
-    def _follow_model_catalog(self) -> None:
-        """Follow the catalog of the account and endpoint the config names now:
-        a login, an org config or ``/reload`` can move them mid-session.
+    def _model_catalog_following(
+        self,
+    ) -> tuple[ModelCatalogKey, RemoteFollower[ModelCatalogResponse]] | None:
+        """The key and follower of the catalog of the account and endpoint the
+        config names now, which a login, an org config or ``/reload`` can move
+        mid-session. Every read of either goes through here, so none reads the
+        follower of an account the config left.
         """
         context = self._context
         config = context.config_orchestrator.config
@@ -13696,32 +15128,42 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         if key is None:
             self._model_catalog = None
             self._model_catalog_key = None
-            return
-        if self._model_catalog is not None and key == self._model_catalog_key:
-            return
-        self._model_catalog_key = key
-        self._model_catalog = RemoteFollower(
-            context.model_catalog_service.followed(key),
-            loaded=self._model_catalog_running,
-        )
+            return None
+        if self._model_catalog is None or key != self._model_catalog_key:
+            self._model_catalog_key = key
+            self._model_catalog = RemoteFollower(
+                context.model_catalog_service.followed(key),
+                loaded=self._remote_values_running.catalog,
+            )
+        return key, self._model_catalog
 
-    async def _refetch_model_catalog(self) -> None:
-        self._follow_model_catalog()
-        follower = self._model_catalog
-        key = self._model_catalog_key
-        if follower is None or key is None:
+    async def _refetch_model_catalog(self, catalog_wait: _ReloadCatalogWait) -> None:
+        """Fetch the catalog now for the whole process (``/reload``), and wait
+        for it within the catalog's cap. With no account known yet, the load
+        that follows waits for a first catalog, within the same cap.
+        """
+        following = self._model_catalog_following()
+        if following is None:
             return
-        await follower.refresh(
-            partial(self._context.model_catalog_service.refresh, key)
-        )
+        key, _follower = following
+        service = self._context.model_catalog_service
+
+        async def refresh() -> None:
+            await service.refresh(key)
+
+        await catalog_wait.wait(key, refresh)
+        # Loaded even if refused before: what it is checked against may have
+        # changed.
+        if (following := self._model_catalog_following()) is not None:
+            following[1].force()
 
     def _due_model_catalog(self) -> RemoteFollower[ModelCatalogResponse] | None:
         if self._closed:
             return None
-        self._follow_model_catalog()
-        follower = self._model_catalog
-        if follower is None:
+        following = self._model_catalog_following()
+        if following is None:
             return None
+        _key, follower = following
         follower.check()
         refused_for = self._model_catalog_refused_for
         if (
@@ -13747,11 +15189,12 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             return
         service = self._context.model_catalog_service
         try:
-            self._follow_model_catalog()
+            following = self._model_catalog_following()
+            key = following[0] if following is not None else None
             if refresh:
-                await service.refreshed_for_picker(self._model_catalog_key)
+                await service.refreshed_for_picker(key)
             else:
-                await service.check_for_picker(self._model_catalog_key)
+                await service.check_for_picker(key)
         except Exception as exc:
             logger.exception("Failed to check the model catalog")
             _report(exc, "check_model_catalog")
@@ -13774,14 +15217,36 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             follower: RemoteFollower[ModelCatalogResponse],
             catalog: ModelCatalogResponse,
         ) -> bool:
-            if catalog == self._model_catalog_running and not follower.forced:
+            if self._runs_already(
+                catalog, self._remote_values_running.catalog, follower
+            ):
                 follower.mark_loaded(catalog)
+                return False
+            if (
+                catalog == self._context.refused_model_catalog.value
+                and not strict
+                and not follower.forced
+            ):
+                # Refused by a session on this context: the config cannot be
+                # built from it. Left due: once a session runs it, this one
+                # does too. ``/reload`` (strict) tries it again, even under a
+                # follower its org config just moved to.
                 return False
             return await self._commit_model_catalog(
                 follower, catalog, reserved_turn=reserved_turn, strict=strict
             )
 
         return bool(await self._load_due_value(self._due_model_catalog, commit))
+
+    def _runs_already[V](
+        self, value: V, running: V | None, follower: RemoteFollower[V]
+    ) -> bool:
+        """Whether Core runs ``value`` already, so committing it would push
+        nothing new: another session on the context installed it, and this
+        one derived from it since. Not while a change is parked, which the
+        next boundary replaces with what the shared config holds.
+        """
+        return value == running and not follower.forced and not self._deferred.parked
 
     async def _commit_value(
         self,
@@ -13849,15 +15314,9 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         retired: list[str] = []
 
         async def build() -> UnifiedRuntimeDerivation:
-            orchestrator = context.config_orchestrator.copy()
-            layer = _catalog_layer_of(orchestrator)
-            if layer is None:
-                raise _CandidateRefusedError("no model catalog layer", shared=False)
-            layer.set_catalog(catalog)
-            try:
-                await orchestrator.reload_layer(layer.name)
-            except Exception as exc:
-                raise _CandidateRefusedError(str(exc), shared=True) from exc
+            orchestrator = await _candidate_on_layer(
+                context, _catalog_layer_of, lambda layer: layer.set_catalog(catalog)
+            )
             # A pin the catalog renamed resolves through its aliases; one it
             # retired falls back to the default.
             if pinned and not orchestrator.config.active_model:
@@ -13871,12 +15330,20 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             )
 
         async def install() -> bool:
-            return await self._install_model_catalog(catalog)
+            return await self._install_layer_value(
+                _catalog_layer_of,
+                lambda orchestrator, layer: set_catalog_and_reload(
+                    orchestrator, layer, catalog
+                ),
+                "model catalog",
+            )
 
         def refused(exc: Exception) -> None:
             # Not tried again until the catalog changes: the session keeps the
             # models it runs.
             follower.mark_loaded(catalog)
+            if isinstance(exc, _UnbuildableValueError):
+                context.refused_model_catalog.value = catalog
             logger.info(
                 "Model catalog not applied to session_id=%s: %s", self.session_id, exc
             )
@@ -13898,7 +15365,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         ):
             return False
         follower.mark_loaded(catalog)
-        self._model_catalog_running = catalog
+        context.refused_model_catalog.clear(catalog)
         self._model_catalog_refused_for = None
         if not strict:
             self._runtime_unannounced = True
@@ -13907,19 +15374,29 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         context.config_changes.publish()
         return True
 
-    async def _install_model_catalog(self, catalog: ModelCatalogResponse) -> bool:
-        """Install on the shared config the catalog Core runs now; a failure
-        leaves the change parked, so the next boundary pushes the shared config.
+    async def _install_layer_value[L: ConfigLayer[Any]](
+        self,
+        layer_of: Callable[[ConfigOrchestrator[VibeConfigSchema]], L | None],
+        set_and_reload: Callable[
+            [ConfigOrchestrator[VibeConfigSchema], L], Awaitable[None]
+        ],
+        what: str,
+    ) -> bool:
+        """Install on the shared config the remote value Core runs now, on its
+        layer; a failure leaves the change parked, so the next boundary pushes
+        the shared config.
         """
         orchestrator = self._context.config_orchestrator
-        layer = _catalog_layer_of(orchestrator)
+        layer = layer_of(orchestrator)
         if layer is None:
             return False
         try:
-            await set_catalog_and_reload(orchestrator, layer, catalog)
+            with _installing_remote_value(self._context):
+                await set_and_reload(orchestrator, layer)
         except Exception:
             logger.warning(
-                "Failed to install the model catalog Core runs for session_id=%s",
+                "Failed to install the %s Core runs for session_id=%s",
+                what,
                 self.session_id,
                 exc_info=True,
             )
@@ -13970,14 +15447,15 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                 )
             )
             return await self._derive_candidate(
-                UnifiedConfigCandidate(orchestrator, agents)
+                UnifiedConfigCandidate(orchestrator, agents, org_config=toml_text)
             )
 
         async def install() -> bool:
             candidate = built[-1]
-            return await self._install_candidate(
-                candidate.admin, candidate.agents, mode_left=candidate.left_mode
-            )
+            with _installing_remote_value(context):
+                return await self._install_candidate(
+                    candidate.admin, candidate.agents, mode_left=candidate.left_mode
+                )
 
         def refused(exc: Exception) -> None:
             preflight = isinstance(exc, _CandidateRefusedError)
@@ -13988,7 +15466,6 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                 or AdminConfigApplyResult(
                     AdminConfigOutcome.APPLY_FAILED, error=str(exc)
                 ),
-                strict=strict,
                 shared=preflight and exc.shared,
             )
 
@@ -14011,7 +15488,6 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         )
         left_mode = built[-1].left_mode
         follower.mark_loaded(toml_text)
-        self._org_config_running = toml_text
         context.org_config_report.loaded = toml_text
         context.org_config_report.refused.discard(toml_text)
         report_admin_config_outcome(result, telemetry=self._telemetry)
@@ -14028,6 +15504,15 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         self, candidate: UnifiedConfigCandidate
     ) -> UnifiedRuntimeDerivation:
         """What ``candidate`` derives, once this session's context fits it."""
+        orchestrator = candidate.orchestrator
+        org_config = candidate.org_config
+        remote_values = RemoteValuesRun(
+            self._context.org_config_report.loaded
+            if org_config is None
+            else org_config,
+            _catalog_of(orchestrator),
+            _variants_of(orchestrator),
+        )
         await self._copy_skills_into_sandbox(candidate.orchestrator)
         preflight = self._context.preflight
         try:
@@ -14048,7 +15533,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             await self._session.check_config_fits(derivation.session_config)
         except HarnessConfigurationRejectedError as exc:
             raise _CandidateRefusedError(str(exc), shared=False) from exc
-        return derivation
+        return _built_from(derivation, remote_values)
 
     async def _install_candidate(
         self, admin: dict[str, Any], agents: AgentManager, *, mode_left: str | None
@@ -14106,24 +15591,19 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         toml_text: str,
         result: AdminConfigApplyResult,
         *,
-        strict: bool,
         shared: bool,
     ) -> None:
-        """Record an org config the session cannot run under, and report it;
-        raise if strict. ``shared`` when no session on this context can run it
-        (the policy itself is at fault), not only this one (its context does
-        not fit).
+        """Record an org config the session cannot run under, and report it.
+        ``shared`` when no session on this context can run it (the policy
+        itself is at fault), not only this one (its context does not fit).
+
+        A notice, ``/reload`` included, as at a session start: the session
+        keeps the policy it runs, and loads everything else.
         """
         follower.mark_loaded(toml_text)
         if shared:
             self._context.org_config_report.refused.add(toml_text)
         report_admin_config_outcome(result, telemetry=self._telemetry)
-        if strict:
-            raise SessionBackendError(
-                ProtocolErrorCode.INVALID_PARAMS,
-                f"Your administrator-managed configuration could not be applied:"
-                f" {result.error or result.outcome.value}",
-            )
         self._show_admin_config_failure(result)
 
     async def _converge(self, *, strict: bool = False) -> None:
@@ -14151,6 +15631,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             return
         if settled:
             self._runtime_unannounced = True
+        await self._pin_target_reasoning_effort(settled=settled)
         if self._deferred.parked:
             if strict:
                 _raise_turn_took_over()
@@ -14332,6 +15813,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             self._context.config_orchestrator,
             self._context.harness_files,
             sandbox=self._context.sandbox_skills,
+            credentials=self._context.platform_credentials,
         )
 
     def _resolved_registry_versions(self) -> RegistryVersions:
@@ -14422,10 +15904,10 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         model = self._context.config_orchestrator.config.get_active_model()
         if model.requires is None or self._session.active_turn_id is not None:
             return
-        self._follow_model_catalog()
-        key = self._model_catalog_key
-        if key is None:
+        following = self._model_catalog_following()
+        if following is None:
             return
+        key, _follower = following
         try:
             await self._context.model_catalog_service.checked_for_locked_model(
                 key, timeout_s=_LOCKED_MODEL_REFETCH_WAIT_S
@@ -14450,6 +15932,9 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             raise SessionBackendError(
                 ProtocolErrorCode.CONFLICT, "Context compaction is already running"
             )
+        self._require_no_relocation()
+
+    def _require_no_relocation(self) -> None:
         if self._relocation_active:
             raise SessionBackendError(
                 ProtocolErrorCode.CONFLICT, "Session relocation is already running"
@@ -14696,6 +16181,24 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         async with self._agent_switching:
             await self._adopt_context(context)
 
+    async def _run_held_eval_variants(self, *, reserved_turn: bool) -> None:
+        """Run the variants of the eval held, once a move installed the new
+        context: it was built from the variants cache, which a refresh may have
+        rewritten since. Through the commit step, outside the lock the
+        adoption holds, so variants refused before stay out, and ones refused
+        now leave the session on the cache's. The session has already moved,
+        so a failure is logged, not raised.
+        """
+        self._experiment_variants = RemoteFollower(
+            _HeldEvalVariants(lambda: self._context),
+            loaded=self._remote_values_running.variants,
+        )
+        try:
+            await self._load_experiment_variants(reserved_turn=reserved_turn)
+        except Exception as exc:
+            logger.warning("GrowthBook variants not run after a move: %s", exc)
+            _report(exc, "apply_experiment_variants")
+
     async def _adopt_context(self, context: UnifiedSessionContext) -> None:
         previous = self._context
         # The Harness keeps the routes it already accepted, and nothing re-reads
@@ -14734,7 +16237,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                 await switch(active)
             except InvalidConfigError as exc:
                 # It is there, but the incoming config clashes with it, say
-                # with lean's shell timeouts: the user's to fix, so the move is
+                # with its shell timeouts: the user's to fix, so the move is
                 # refused as a session start on it is.
                 raise SessionBackendError.configuration(exc) from exc
             except ValueError:
@@ -14765,7 +16268,6 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         self._close_org_config()
         self._install_context(context)
         try:
-            await _run_carried_variants(context, context)
             applied = await self._apply_derivation(allow_reserved_turn=True)
             if not applied:
                 raise SessionBackendError(
@@ -14775,12 +16277,13 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         except BaseException:
             self._install_context(previous)
             self._account_controller = previous_account
-            self._follow_org_config()
+            self._org_config_follower()
             raise
+        await self._adopted_permission_store(previous)
         # The reserved turn's Core is built from this context, under the org
         # config the process held when it was built: follow from there, and
         # bring MCP servers and connectors to it before the turn is promoted.
-        self._follow_org_config()
+        self._org_config_follower()
         await self._follow_connector_catalog()
         self._integrations_due = True
         if mode_notice is not None:
@@ -14866,6 +16369,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         self._host_shell.controller = shell_controller
         self._adopt_derivation(derivation)
         self._deferred.mark_applied()
+        await self._adopted_permission_store(previous_context)
         for pending in (
             self._cancel_experiments_task(),
             self._cancel_connector_resolve_task(),
@@ -14875,12 +16379,43 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                 with contextlib.suppress(BaseException):
                     await pending
         # Follows again from what the new context was built under.
-        self._follow_org_config()
+        self._org_config_follower()
         await self._follow_connector_catalog()
         with contextlib.suppress(Exception):
             await previous_shell_controller.close()
         with contextlib.suppress(Exception):
             await previous_context.experiment_manager.aclose()
+
+    async def move_on_target(
+        self,
+        target: Path,
+        context: UnifiedSessionContext,
+        derivation: UnifiedRuntimeDerivation,
+    ) -> None:
+        """Move this target Session to ``target``, with what ``context`` and
+        ``derivation`` built there.
+
+        A started Session moves through ``config/write``, with the folder's
+        instructions; one not started yet starts where it opened and moves here
+        at its first message.
+        """
+        # Only called for a move on the target runtime (``on_target``).
+        session = cast("TargetRuntimeSession", self._session)
+        if session.started:
+            # The model fields the move writes are read in the new folder's
+            # context, such as its compaction model's window; the configuration
+            # the Session runs stays the old one until the write lands.
+            previous = session.context
+            session.context = context
+            try:
+                await cast("SessionApiPath", self._api_path).commands.move_to(
+                    str(target), derivation.session_config
+                )
+            except BaseException:
+                session.context = previous
+                raise
+        # At once: the runtime runs the Session in ``target`` from now on.
+        session.moved_to(str(target), context, derivation)
 
     def replace_relocation_trust(self, checkout: Path | None, target: Path) -> None:
         """Retain the new relocation grant and release the prior moved-to checkout.
@@ -14917,7 +16452,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         versions it resolves.
         """
         await self._copy_skills_into_sandbox()
-        return await asyncio.to_thread(self._context.derive, self._settings)
+        return await _derive_shared(self._context, self._settings)
 
     async def _copy_skills_into_sandbox(
         self, orchestrator: ConfigOrchestrator[VibeConfigSchema] | None = None
@@ -14956,20 +16491,30 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         self._keep_widened_access_roots(derivation)
 
     def _adopt_derivation(
-        self, derivation: UnifiedRuntimeDerivation, *, turn_settings: bool = True
+        self,
+        derivation: UnifiedRuntimeDerivation,
+        *,
+        turn_settings: bool = True,
+        pushed: bool = True,
     ) -> None:
         """Publish the derivation the session is now running.
 
         ``turn_settings`` is False for a mid-turn agent switch, which grafts only
         the approval policy: the classifier keeps the turn's model until the
-        derivation the turn's end applies.
+        derivation the turn's end applies. ``pushed`` is False when Core was not
+        handed the derivation's remote values: the session keeps recording the
+        ones Core runs.
         """
         self._running = derivation
-        self._org_config_running = self._context.org_config_report.loaded
-        self._model_catalog_running = _catalog_of(self._context.config_orchestrator)
-        self._experiment_variants_running = _variants_of(
-            self._context.config_orchestrator
-        )
+        if pushed:
+            # What Core runs now is what this derivation was built from, never
+            # the shared config: another session on the context may have
+            # changed it since.
+            if derivation.remote_values is None:
+                raise RuntimeError(
+                    "a derivation pushed to Core records no remote values"
+                )
+            self._remote_values_running = derivation.remote_values
         self._runtime = self._projected_runtime(derivation)
         self._adapter_config = derivation.adapter_config
         self._model = derivation.adapter_config.model
@@ -14989,6 +16534,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         self._emit_profile_warnings(derivation)
         self._follow_skill_roots()
         self._registry_sync.follow()
+        self._approval_timeouts.reconcile()
 
     def _bind_completion_sources(self, derivation: UnifiedRuntimeDerivation) -> None:
         """Point this derivation's request callbacks back at this session.
@@ -15059,7 +16605,9 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             await self._session.reconfigure_subagents(approval_only)  # type: ignore[attr-defined]
             self._deferred.park()
             self._adopt_derivation(
-                replace(derivation, adapter_config=approval_only), turn_settings=False
+                replace(derivation, adapter_config=approval_only),
+                turn_settings=False,
+                pushed=False,
             )
             # Last: a failed journal write must not leave the switch half-applied.
             await self._session.record_live_agent_change(approval_only)
@@ -15133,6 +16681,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             raise SessionBackendError(
                 ProtocolErrorCode.INVALID_PARAMS, str(exc)
             ) from exc
+        await self._pin_target_reasoning_effort(settled=not self._deferred.parked)
         # Under the lock: derived outside it, a projection can be computed
         # before a settle adopts a newer configuration and assigned after,
         # leaving the session reporting a runtime it is no longer running.
@@ -15144,6 +16693,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             # Only the projection moves here; the turn keeps what it bound.
             derivation = await self.derive_configuration()
             self._runtime = self._projected_runtime(derivation)
+        self._approval_timeouts.reconcile()
 
     async def initialize_experiments(self, launch_context: LaunchContext) -> None:
         """Run the session under the eval its process holds for its account
@@ -15397,10 +16947,19 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         async def commit(
             follower: RemoteFollower[dict[str, object]], variants: dict[str, object]
         ) -> bool:
-            if variants in (self._experiment_variants_running, refused.value):
-                # Installed by another session on this context, or refused by
-                # one: the config cannot be built from them.
+            if (
+                self._runs_already(
+                    variants, self._remote_values_running.variants, follower
+                )
+                # Refused by Core for this session, before a move.
+                or variants == self._experiment_variants_refused
+            ):
                 follower.mark_loaded(variants)
+                return False
+            if variants == refused.value and not strict and not follower.forced:
+                # Refused by a session on this context: the config cannot be
+                # built from them. Left due: a /reload there (strict) tries them
+                # again, and once a session runs them, this one does too.
                 return False
             return await self._commit_experiment_variants(
                 follower, variants, reserved_turn=reserved_turn, strict=strict
@@ -15430,39 +16989,35 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
 
         Loaded into a copy of the session's config, and what that derives is
         pushed to Core; only then are they installed on the shared config.
-        Refused, nothing was installed, and the session does not push them
-        again. Variants the config cannot be built from are refused for every
-        session on the context (``/clear``, rewind); Core's refusal can come
-        from this session alone, like a history the variants' model cannot fit.
+        Refused, nothing was installed. Variants the config cannot be built
+        from are refused for every session on the context (``/clear``,
+        rewind), and a ``/reload`` tries them again. Core's refusal can come
+        from this session alone, like a history the variants' model cannot
+        fit: those stay refused for this session.
         """
         context = self._context
-        # Only a config that cannot be built from the variants is refused for
-        # the context: a preflight reads this session's settings too.
-        unbuildable: list[bool] = []
 
         async def build() -> UnifiedRuntimeDerivation:
-            orchestrator = context.config_orchestrator.copy()
-            layer = _growthbook_layer_of(orchestrator)
-            if layer is None:
-                raise _CandidateRefusedError("no GrowthBook layer", shared=False)
-            layer.set_variants(variants)
-            # This layer alone: a full reload re-reads the config files, and an
-            # unrelated error there would refuse the variants for the context.
-            try:
-                await orchestrator.reload_layer(layer.name)
-            except Exception as exc:
-                unbuildable.append(True)
-                raise _CandidateRefusedError(str(exc), shared=True) from exc
+            orchestrator = await _candidate_on_layer(
+                context,
+                _growthbook_layer_of,
+                lambda layer: layer.set_variants(variants),
+            )
             agents = context.agents.under(orchestrator)
             return await self._derive_candidate(
                 UnifiedConfigCandidate(orchestrator, agents)
             )
 
         def refused(exc: Exception) -> None:
-            # Not tried again by this session: its eval does not change.
+            # Not tried again at a boundary: its eval does not change. A
+            # /reload forces them again when the config was at fault.
             follower.mark_loaded(variants)
-            if unbuildable:
+            # Only a config that cannot be built from them is refused for the
+            # context: a preflight reads this session's settings too.
+            if isinstance(exc, _UnbuildableValueError):
                 context.refused_experiment_variants.value = variants
+            else:
+                self._experiment_variants_refused = variants
             logger.warning(
                 "GrowthBook variants not applied to session_id=%s: %s",
                 self.session_id,
@@ -15470,39 +17025,26 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             )
             _report(exc, "apply_experiment_variants")
 
+        async def install() -> bool:
+            return await self._install_layer_value(
+                _growthbook_layer_of,
+                lambda orchestrator, layer: set_variants_and_reload(
+                    orchestrator, layer, variants
+                ),
+                "GrowthBook variants",
+            )
+
         if not await self._commit_value(
-            build,
-            partial(self._install_experiment_variants, variants),
-            refused=refused,
-            reserved_turn=reserved_turn,
-            strict=strict,
+            build, install, refused=refused, reserved_turn=reserved_turn, strict=strict
         ):
             return False
         follower.mark_loaded(variants)
+        context.refused_experiment_variants.clear(variants)
         if not strict:
             self._runtime_unannounced = True
         # A client that read this session's config while a turn deferred the
         # variants (a catalog filter, a default mode) reads it again.
         context.config_changes.publish()
-        return True
-
-    async def _install_experiment_variants(self, variants: dict[str, object]) -> bool:
-        """Install on the shared config the variants Core runs now; a failure
-        leaves the change parked, so the next boundary pushes the shared config.
-        """
-        orchestrator = self._context.config_orchestrator
-        layer = _growthbook_layer_of(orchestrator)
-        if layer is None:
-            return False
-        try:
-            await set_variants_and_reload(orchestrator, layer, variants)
-        except Exception:
-            logger.warning(
-                "Failed to install the GrowthBook variants Core runs for session_id=%s",
-                self.session_id,
-                exc_info=True,
-            )
-            return False
         return True
 
     async def _settle_turn_boundary(self) -> None:
@@ -15640,7 +17182,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         except SessionBackendError as exc:
             if queued:
                 model = self._context.config_orchestrator.config.get_active_model()
-                notice = (str(self._session.turn_queue.items[0].id), model.alias)
+                notice = (self._queue_view().items[0].id, model.alias)
                 if self._queued_turn_upsell_notice != notice:
                     self._queued_turn_upsell_notice = notice
                     self._publish_notice(
@@ -15653,12 +17195,14 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         """Whether a scheduled loop's turn is opening, and the Session admits it.
 
         Mirrors what the Session refuses a turn it starts itself for: one
-        already running, or a queue holding turns, paused or not.
+        already running, or a queue holding turns (including an in-flight
+        promotion), paused or not.
         """
         return (
             self._scheduled_turn_opening
             and self._session.active_turn_id is None
-            and not self._session.turn_queue.items
+            and not self._queue_holds_items()
+            and not self._queue_view().items
         )
 
     def _queued_turn_opens_next(self) -> bool:
@@ -15669,6 +17213,9 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         session that follows the default off it with no turn having run.
         """
         if self._session.active_turn_id is not None:
+            return False
+        if self._prompt_queue is not None:
+            # The queue settles before the Turn it starts, through its own call.
             return False
         queue = self._session.turn_queue
         if queue.paused or not queue.items:
@@ -15874,6 +17421,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         async with context.admin_config_lock:
             await context.config_orchestrator.reload_files()
             changed = await self._apply_derivation_when_idle()
+        self._approval_timeouts.reconcile()
         if changed:
             await self._announce_runtime()
 
@@ -16284,7 +17832,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
     async def _catch_up_callbacks(self) -> None:
         try:
             still_open = await self._follower.catch_up_callbacks(
-                self.read_open_callbacks
+                lambda: self._read_open_callbacks(mark_shown=False)
             )
         except Exception:
             logger.warning(
@@ -16476,7 +18024,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                 await asyncio.gather(prior, return_exceptions=True)
             callbacks = [
                 callback
-                for callback in await self.read_open_callbacks()
+                for callback in await self._read_open_callbacks(mark_shown=False)
                 if callback.session_id == self.session_id
                 and waiting_for_user(callback) is not None
             ]
@@ -16848,7 +18396,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         if bridge is not None:
             await bridge.close()
 
-    def start_session_follower(self) -> None:
+    async def start_session_follower(self) -> None:
         """Follow the root from now to its close, whatever clients do.
 
         The follower starts in the background: the open waits neither for its
@@ -16859,7 +18407,21 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         """
         if self._closed:
             return
+        queue = self._prompt_queue
+        if queue is not None and self._stop_following_queue is None:
+            await queue.restore()
+            self._stop_following_queue = self._follower.add_consumer(queue)
         self._follower.start(self._session_follower_feed(), at_open=self._at_open)
+        if not self._uses_approval_gate() and not self._observing_approval_callbacks:
+            snapshot = self._session.observe_events(
+                _APPROVAL_TIMEOUT_OBSERVER_ID,
+                self._observe_approval_callbacks,
+                places_notices=False,
+            )
+            self._observing_approval_callbacks = True
+            self._seed_open_approval_timeouts(snapshot)
+        if queue is not None:
+            await queue.read_running_tools()
 
     def _session_follower_feed(self) -> SessionFollowerFeed:
         if self._api_path is not None:
@@ -16978,7 +18540,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         deadline = loop.time() + _TURN_SETTLE_SECONDS
         while (
             self._finishing_turn()
-            and not self._session.turn_queue.paused
+            and not self._queue_view().paused
             and loop.time() < deadline
         ):
             await asyncio.sleep(_TURN_SETTLE_POLL_SECONDS)
@@ -17284,9 +18846,17 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             self._message_hops = 0
         self._announce_first_use()
         started_by = self.started_by_session_id if handed_task else None
+        # The task is the starter's, whichever of `spawned_by`/`started_by`
+        # names it: the role a message it sent would get.
+        starter = self.starter_session_id if handed_task else None
+        content_meta: JsonObject | None = (
+            await self._sender_meta(SessionMessageSender(session_id=starter))
+            if starter is not None
+            else None
+        )
         with self._owing_reply_on_start(started_by):
             try:
-                result = await self._start_turn(params)
+                result = await self._start_turn(params, content_meta=content_meta)
             except BaseException:
                 # A refused start leaves the running turn its hops.
                 self._message_hops = hops_before
@@ -17302,6 +18872,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             self._handed_task_pending = False
         else:
             await self._set_awaiting_answer_from(None)
+            self._approval_timeouts.on_user_activity()
         await self._record_pending_seat()
         await self.stamp_owner()
         await self.save_open_options()
@@ -17541,11 +19112,22 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         )
 
     async def _start_turn(
-        self, params: TurnStartParams, *, prepared: bool = False
+        self,
+        params: TurnStartParams,
+        *,
+        prepared: bool = False,
+        source: TurnStartSource = "client",
+        content_meta: JsonObject | None = None,
     ) -> SessionBackendResult[TurnStartResponse]:
+        """``content_meta`` lands on the turn's first content block: which
+        session handed it over, for one whose display content is its own.
+        """
         await self._await_project_move()
         self._require_no_session_rewrite()
         self._require_model_owned_root(params.session_id)
+        # Early, so a refused start prepares nothing; again right before the
+        # runtime call, which a prompt queued meanwhile must go before.
+        self._check_turn_start(source)
         await self._unlock_active_model()
         self._require_runnable_active_model()
         # A loop saving the session decides its path: once saved, the turn
@@ -17565,7 +19147,9 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         ):
             self._deferred_turn_claimed = True
             try:
-                return await self._start_deferred_turn(params, prepared=prepared)
+                return await self._start_deferred_turn(
+                    params, prepared=prepared, source=source, content_meta=content_meta
+                )
             except BaseException as exc:
                 self._deferred_turn_claimed = False
                 if not isinstance(exc, Exception) or self._session.ephemeral:
@@ -17584,6 +19168,19 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         await self._wait_for_first_turn_fetches()
         # Again: the catalog or the eval that just landed may lock the model.
         await self._require_runnable_model_once_loaded()
+        if self.runtime_host.runtime_type == "target" and self._deferred.parked:
+            # A pick parked during the last Turn lands before this one starts:
+            # the target admits a Turn as soon as the last one ends, which can
+            # be before this adapter has seen that end and settled it. As at
+            # that end, a failure leaves the pick parked for the next boundary.
+            try:
+                await self._converge()
+            except Exception:
+                logger.exception(
+                    "Failed to land a parked configuration before a turn"
+                    " for session_id=%s",
+                    self.session_id,
+                )
         runtime_updated = await self._pin_session_model_choice()
         mention = None
         if not prepared:
@@ -17602,7 +19199,17 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         # A move that began while this start prepared lands first: the Turn
         # then starts in the new folder, never in the one the Session left.
         async with self._turn_starts.admit():
-            result = await harness_call(self._commands.start_turn(params))
+            self._check_turn_start(source)
+            if source == "queue":
+                if self._closed:
+                    raise TurnStartRefused
+                result = await self._start_runtime_turn_uninterruptible(params)
+            else:
+                result = await harness_call(
+                    self._commands.start_turn(params)
+                    if content_meta is None
+                    else self._commands.start_turn(params, content_meta=content_meta)
+                )
         self._report_plugin_mention(mention, idempotency_key=params.idempotency_key)
         await self._persist_after_promotion(was_ephemeral=was_ephemeral)
         turn = result.response
@@ -17638,7 +19245,12 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         )
 
     async def _start_deferred_turn(
-        self, params: TurnStartParams, *, prepared: bool
+        self,
+        params: TurnStartParams,
+        *,
+        prepared: bool,
+        source: TurnStartSource = "client",
+        content_meta: JsonObject | None = None,
     ) -> SessionBackendResult[TurnStartResponse]:
         deferred_turns = self._deferred_turns
         if deferred_turns is None:
@@ -17718,7 +19330,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             self._report_plugin_mention(mention, idempotency_key=params.idempotency_key)
             return HarnessDeferredTurnPreparationResult(
                 runtime_input=HarnessPreparedRuntimeInput(
-                    turn=self._deferred_turn_request(ready)
+                    turn=self._deferred_turn_request(ready, content_meta)
                 ),
                 history_entries=completed_entries(),
                 after_promotion=after_promotion,
@@ -17728,11 +19340,12 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         # while a fork or a move holds the Session. Once reserved, a fork waits
         # until the background promotion settles (``wait_for_reserved_turn``).
         async with self._turn_starts.admit():
+            self._check_turn_start(source)
             result = await harness_call(
                 deferred_turns.start_deferred_turn(
                     HarnessDeferredTurnStartParams(
                         session_id=self.session_id,
-                        turn=self._deferred_turn_request(params),
+                        turn=self._deferred_turn_request(params, content_meta),
                         prepare=HarnessDeferredTurnPreparation(
                             pending_history_entries=pending_entries(), run=prepare
                         ),
@@ -17856,8 +19469,11 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         )
 
     @staticmethod
-    def _deferred_turn_request(params: TurnStartParams) -> HarnessTurnStartRequest:
+    def _deferred_turn_request(
+        params: TurnStartParams, content_meta: JsonObject | None = None
+    ) -> HarnessTurnStartRequest:
         return HarnessTurnStartRequest(
+            content_meta=content_meta,
             idempotency_key=params.idempotency_key,
             session_id=params.session_id,
             message=tuple(
@@ -17890,13 +19506,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         # for the turn it starts.
         self._announce_first_use()
         await self._await_project_move()
-        self._require_no_session_rewrite()
-        await self._await_deferred_setup()
-        # The Session starts a queued turn itself, never through start_turn,
-        # so the held catalog fetch and eval are waited for here too.
-        await self._wait_for_first_turn_fetches()
-        await self._unlock_active_model()
-        await self._require_runnable_model_once_loaded()
+        await self._admit_enqueue(params)
         # The session model is deliberately left alone: a queued turn is
         # promoted by the Session, whose settle hook (`_settle_configuration`)
         # lands the parked configuration and pins what the turn runs on.
@@ -17927,6 +19537,8 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             if answers and sender is not None:
                 await self._stop_awaiting_answer_from(sender)
             return delivered
+        if (queue := self._prompt_queue) is not None:
+            return await self._enqueue_in_prompt_queue(queue, params, mention)
         await self._deliver_pending_context_notes()
         harness_params = _harness_enqueue_params(params)
         # Under the archive gate, so an archive lands wholly before or after.
@@ -17952,11 +19564,39 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         if queue_item_id is not None:
             self._promoted_queue_item_ids.add(queue_item_id)
         await self._set_awaiting_answer_from(None)
+        self._approval_timeouts.on_user_activity()
         await self._record_pending_seat()
         await self.stamp_owner()
         await self.save_open_options()
         return SessionBackendResult(
             response=response, after_response=result.after_response
+        )
+
+    async def _enqueue_in_prompt_queue(
+        self, queue: PromptQueue, params: TurnEnqueueParams, mention: Any
+    ) -> SessionBackendResult[TurnEnqueueResponse]:
+        self._reject_unsupported_queued_entries(params.entries)
+        async with self._archive_gate:
+            item_id, waits, changed = await queue.enqueue(
+                list(params.entries),
+                idempotency_key=params.idempotency_key,
+                request=params,
+            )
+        after_change = queue.after_change if changed else None
+        try:
+            self._report_plugin_mention(mention, idempotency_key=params.idempotency_key)
+            await self._set_awaiting_answer_from(None)
+            self._approval_timeouts.on_user_activity()
+            await self._record_pending_seat()
+            await self.stamp_owner()
+        except BaseException:
+            if after_change is not None:
+                after_change()
+            raise
+        return SessionBackendResult(
+            response=TurnEnqueueResponse(queue_item_id=item_id, waits=waits),
+            after_response=after_change,
+            on_response_abandoned=after_change,
         )
 
     async def _deliver_session_message(
@@ -17988,6 +19628,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                 queue_item_id=message_id,
                 turn_id=turn_id if isinstance(turn_id, str) else None,
             )
+        content_meta = await self._sender_meta(params.sender)
         for attempt in range(_SESSION_MESSAGE_DELIVERY_ATTEMPTS):
             if attempt:
                 await asyncio.sleep(_SESSION_MESSAGE_RETRY_SECONDS)
@@ -18000,17 +19641,19 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                     return SessionBackendResult(response=response)
                 await self._refuse_a_peer_message_if_archived()
                 joined_turn_id = self._session.active_turn_id
-                delivered = await self._join_running_turn(params, entry, message_id)
+                delivered = await self._join_running_turn(
+                    params, entry, message_id, content_meta
+                )
                 waits = False
                 turn_id = joined_turn_id if delivered is not None else None
                 if delivered is None and params.delivery == "queue":
                     delivered = await self._leave_session_message_for_next_turn(
-                        entry, message_id
+                        entry, message_id, content_meta
                     )
                     waits = delivered is not None
                 elif delivered is None:
                     delivered = await self._start_session_message_turn(
-                        params, entry, message_id
+                        params, entry, message_id, content_meta
                     )
                     if delivered is not None:
                         turn_id = delivered.response.turn.id
@@ -18029,6 +19672,29 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                     )
         raise _peer_refusal(PEER_REFUSAL_BUSY, "The session is busy. Try again.")
 
+    async def _admit_enqueue(self, params: TurnEnqueueParams) -> None:
+        if (
+            self._prompt_queue is not None
+            and self.queue_compacting()
+            and not params.from_session
+        ):
+            # The app server's queue holds it until the compaction ends, and
+            # `_start_turn` then runs the setup, fetches and config gates,
+            # which must not touch the config the compaction is rewriting.
+            self._require_no_relocation()
+            self._require_runnable_active_model()
+            # The skills a queued prompt invokes are resolved when it is queued.
+            if (wait := self._skill_restore_wait) is not None:
+                await wait.wait()
+            return
+        self._require_no_session_rewrite()
+        await self._await_deferred_setup()
+        # The Session starts a queued turn itself, never through start_turn,
+        # so the held catalog fetch and eval are waited for here too.
+        await self._wait_for_first_turn_fetches()
+        await self._unlock_active_model()
+        await self._require_runnable_model_once_loaded()
+
     def _refuse_a_queued_message_invoking_a_skill(
         self, params: TurnEnqueueParams
     ) -> None:
@@ -18045,8 +19711,45 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                 '`delivery: "start_turn"`.',
             )
 
+    async def _sender_meta(self, sender: SessionMessageSender | None) -> JsonObject:
+        """Names the sender by its first id, which a clear does not change, and
+        the role smart approve judges its words by: this session's starter
+        delegates for its user, a session host's session (a Vibebot thread)
+        relays its user's words, any other session is a peer. A client from
+        before the ``sender`` field names no sender: its session is taken for a
+        peer.
+        """
+        if sender is None:
+            return {FROM_SESSION_META_KEY: {"role": "peer"}}
+        if self._session_hosts.of(sender.session_id) is not None:
+            # A session host's session passes on its user's words: they stay
+            # the user's.
+            return {
+                FROM_SESSION_META_KEY: {
+                    "sessionId": sender.session_id,
+                    "role": "relays_user",
+                }
+            }
+        first = await self._first_id(sender.session_id)
+        starter = self.starter_session_id
+        role = (
+            "starter"
+            if starter is not None and first == await self._first_id(starter)
+            else "peer"
+        )
+        return {FROM_SESSION_META_KEY: {"sessionId": first, "role": role}}
+
+    async def _first_id(self, session_id: str) -> str:
+        if self._first_session_id is None:
+            return session_id
+        return await self._first_session_id(session_id)
+
     async def _start_session_message_turn(
-        self, params: TurnEnqueueParams, entry: TurnUserInputEntry, message_id: str
+        self,
+        params: TurnEnqueueParams,
+        entry: TurnUserInputEntry,
+        message_id: str,
+        content_meta: JsonObject | None = None,
     ) -> SessionBackendResult[TurnStartResponse] | None:
         """None when a turn started meanwhile, which the message then joins."""
         hops_before = self._message_hops
@@ -18068,6 +19771,8 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                         user_display_content=entry.annotations.vibe_user_display_content,
                     ),
                     prepared=True,
+                    source="peer",
+                    content_meta=content_meta,
                 )
             except BaseException as exc:
                 self._message_hops = hops_before
@@ -18076,10 +19781,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                     or exc.code != ProtocolErrorCode.CONFLICT
                 ):
                     raise
-                if (
-                    self._session.turn_queue.paused
-                    and self._session.active_turn_id is None
-                ):
+                if self._queue_view().paused and self._session.active_turn_id is None:
                     raise _peer_refusal(
                         PEER_REFUSAL_PAUSED,
                         "The session's queue is paused until the user resumes it.",
@@ -18097,19 +19799,13 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         return bool(self._session.ephemeral)
 
     @property
-    def has_scheduled_loops(self) -> bool:
-        """The session's own and live subagents' loops; an archived session's no
-        longer fire.
-        """
+    def has_child_scheduled_loops(self) -> bool:
         if (
             self._closed
             or not self._scheduled_loops_enabled
             or metadata_archived_at_ms(self._metadata)
+            or not self._child_scheduled_loops
         ):
-            return False
-        if self._scheduled_loops.snapshot():
-            return True
-        if not self._child_scheduled_loops:
             return False
         if self._host is None:
             return any(
@@ -18124,6 +19820,56 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             child_id in live_children and bool(loops.snapshot())
             for child_id, loops in self._child_scheduled_loops.items()
         )
+
+    @property
+    def unpersisted_defer_until(self) -> float | None:
+        if (
+            self._closed
+            or not self._scheduled_loops_enabled
+            or metadata_archived_at_ms(self._metadata)
+        ):
+            return None
+        return self._scheduled_loops.unpersisted_defer_until
+
+    def next_root_loop_due_in(self) -> float:
+        if (
+            self._closed
+            or not self._scheduled_loops_enabled
+            or metadata_archived_at_ms(self._metadata)
+        ):
+            return math.inf
+        loops = self._scheduled_loops.snapshot()
+        if not loops:
+            return math.inf
+        if self._scheduled_loops.unpersisted_defer_until is not None:
+            return 0.0
+        return max(0.0, min(loop.next_fire_at for loop in loops) - time.time())
+
+    @property
+    def has_scheduled_loops(self) -> bool:
+        """The session's own and live subagents' loops; an archived session's no
+        longer fire.
+        """
+        if (
+            self._closed
+            or not self._scheduled_loops_enabled
+            or metadata_archived_at_ms(self._metadata)
+        ):
+            return False
+        return bool(self._scheduled_loops.snapshot()) or self.has_child_scheduled_loops
+
+    @property
+    def has_active_goal(self) -> bool:
+        if self._closed:
+            return False
+        goal = self._goal.goal
+        return goal is not None and goal.status is GoalStatus.ACTIVE
+
+    @property
+    def has_owed_reply(self) -> bool:
+        if self._closed:
+            return False
+        return bool(self._owed_replies() or self._replies_in_flight)
 
     @property
     def has_tree_active_work(self) -> bool:
@@ -18157,7 +19903,13 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
 
     @property
     def has_turn_work(self) -> bool:
-        """A paused queue waits for the user, not for a turn: it is no work."""
+        """A paused queue waits for the user, not for a turn: it is no work.
+
+        A Session parked with no client stays open while this holds (option B
+        of the app server's prompt queue): its queued prompts keep running.
+        """
+        if (queue := self._prompt_queue) is not None:
+            return self._has_turn_work() or queue.holds_turn_work
         if self._session.turn_queue.paused and self._session.active_turn_id is None:
             return False
         return self._has_turn_work()
@@ -18252,6 +20004,141 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             for session in running
         )
 
+    def _reject_unsupported_queued_entries(self, entries: Sequence[object]) -> None:
+        """Refuse up-front queued entries the target runtime cannot execute yet."""
+        if self.runtime_host.runtime_type != "target":
+            return
+        for entry in entries:
+            if not isinstance(entry, TurnUserInputEntry):
+                target_unsupported("Queueing context entries")
+            if entry.annotations.vibe_user_display_content is not None:
+                target_unsupported("A Turn with Vibe display content")
+
+    def _queue_view(self) -> _QueueView:
+        """The queue the checks read: the app server's, or the local runtime's."""
+        if (queue := self._prompt_queue) is not None:
+            return queue.state
+        return cast(_QueueView, self._session.turn_queue)
+
+    def _public_prompt_queue(self) -> PublicTurnQueue:
+        """The app server's queue as clients see it."""
+        queue = self._prompt_queue
+        if queue is None:
+            raise RuntimeError("The local runtime owns this Session's queue")
+        return public_turn_queue(queue.state.public)
+
+    def _queue_holds_items(self) -> bool:
+        """The app server's queue holds prompts: the session is not idle.
+
+        The local runtime's queue counts in its own ``has_active_work``.
+        """
+        queue = self._prompt_queue
+        return queue is not None and queue.state.holds_items
+
+    def _check_turn_start(self, source: TurnStartSource) -> None:
+        """Refuse a Turn start the queued prompts must go before."""
+        if (queue := self._prompt_queue) is not None:
+            queue.check_turn_start(source)
+
+    # -- QueueAdapter: what the prompt queue's bridge needs ---------------------
+
+    def queue_active_turn_id(self) -> str | None:
+        return self._session.active_turn_id
+
+    def queue_compacting(self) -> bool:
+        return self._defer_event_flush
+
+    async def _start_runtime_turn_uninterruptible(self, params: TurnStartParams) -> Any:
+        """Finish the runtime turn-start call once begun, then report cancellation."""
+        task = asyncio.ensure_future(harness_call(self._commands.start_turn(params)))
+        cancelled: asyncio.CancelledError | None = None
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError as error:
+                cancelled = error
+        result = task.result()
+        if cancelled is not None:
+            if result.after_response is not None:
+                result.after_response()
+            raise cancelled
+        return result
+
+    async def start_queued_turn_params(self, params: TurnStartParams) -> str:
+        if self._closed:
+            raise TurnStartRefused
+        result = await self._start_turn(params, prepared=True, source="queue")
+        if result.after_response is not None:
+            result.after_response()
+        if result.runtime_updated:
+            self._runtime_unannounced = True
+            await self._announce_unannounced_runtime()
+        return result.response.turn.id
+
+    async def steer_queued_params(self, params: TurnSteerParams) -> None:
+        self._set_client_message_id(params.client_user_message_id)
+        self._user_request = _text_from_blocks(params.message) or None
+        self._track_turn_attachments(params.message)
+        result = await harness_call(self._commands.steer_turn(params))
+        if result.after_response is not None:
+            result.after_response()
+
+    async def inject_queued_context(self, params: ContextInjectParams) -> None:
+        result = cast(Any, await harness_call(self._session.inject_context(params)))
+        if result.after_response is not None:
+            result.after_response()
+
+    async def history_has_entry(self, entry_id: str) -> bool:
+        api = self._api_path
+        if api is None:
+            return False
+        window = await api.read_window(HISTORY_PAGE_WINDOW)
+        return any(entry.id == entry_id for entry in window.history)
+
+    async def running_turn_entries(self) -> list[PublicHistoryEntry]:
+        api = self._api_path
+        turn_id = self._session.active_turn_id
+        if api is None or turn_id is None:
+            return []
+        window = await api.read_window(HISTORY_PAGE_WINDOW)
+        return [entry for entry in window.history if entry.turn_id == turn_id]
+
+    async def settle_before_queued_turn(self, queue_item_id: str) -> None:
+        await self._settle_configuration()
+        await self._unlock_active_model()
+        self._require_runnable_model_for_session_opened_turn(queued=True)
+        # The user's queued message runs after any question asked meanwhile.
+        try:
+            await self._set_awaiting_answer_from(None)
+        except Exception:
+            logger.warning("Failed to clear the wait for an answer", exc_info=True)
+
+    async def flush_client_events(self) -> None:
+        await self.flush_events()
+
+    def publish_turn_queue(self, queue: PublicTurnQueue) -> None:
+        projected = public_turn_queue(queue)
+        state = self._translated_state
+        if state is not None:
+            self._translated_state = state.model_copy(update={"turn_queue": projected})
+        if not self._events_subscribed:
+            return
+        self._event_id += 1
+        self._host_shell.pending += 1
+        self._host_shell.queue.put_nowait(
+            turn_queue_event_envelope(projected, self._event_id, self.session_id)
+        )
+
+    async def flush_host_events(self) -> None:
+        await self._flush_host_events()
+
+    def note_queued_steer(self) -> None:
+        """A queued prompt the user wrote landed in the running Turn: when the
+        queue steers it on its own, into a Turn that only waits, this is the
+        only place the hops reset.
+        """
+        self._message_hops = 0
+
     def _has_turn_work(self) -> bool:
         """An older Harness has no ``has_turn_work``; its running turn is all
         the archive waits for.
@@ -18270,14 +20157,17 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             )
 
     async def _leave_session_message_for_next_turn(
-        self, entry: TurnUserInputEntry, message_id: str
+        self,
+        entry: TurnUserInputEntry,
+        message_id: str,
+        content_meta: JsonObject | None = None,
     ) -> SessionBackendResult[ContextInjectResponse] | None:
         """The message enters the model's context and public history without
         starting a turn. None when a turn started meanwhile, which the message
         then joins. Refused while the user's queue is paused, as a message
         that would start a turn is.
         """
-        if self._session.turn_queue.paused:
+        if self._queue_view().paused:
             self._refuse_while_paused_and_idle()
             return None
         was_ephemeral = bool(getattr(self._session, "ephemeral", True))
@@ -18288,10 +20178,11 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                 as_message=True,
                 client_user_message_id=message_id,
                 user_display_content=entry.annotations.vibe_user_display_content,
-            )
+            ),
+            content_meta,
         )
         if result is None:
-            if self._session.turn_queue.paused:
+            if self._queue_view().paused:
                 self._refuse_while_paused_and_idle()
             return None
         await self._save_after_injected_message(was_ephemeral=was_ephemeral)
@@ -18302,14 +20193,20 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         )
 
     async def _inject_message_without_turn(
-        self, params: _SessionMessageInjectParams
+        self,
+        params: _SessionMessageInjectParams,
+        content_meta: JsonObject | None = None,
     ) -> Any | None:
         """Into the model's context and public history without starting a
         turn. None when a turn holds the session. The caller saves the session
         after it with ``_save_after_injected_message``.
         """
+        kwargs: dict[str, Any] = {}
+        if content_meta is not None:
+            kwargs["content_meta"] = content_meta
         try:
-            return cast(Any, await harness_call(self._session.inject_context(params)))
+            injected = self._session.inject_context(params, **kwargs)
+            return cast(Any, await harness_call(injected))
         except SessionBackendError as exc:
             if exc.code != ProtocolErrorCode.CONFLICT:
                 raise
@@ -18323,26 +20220,29 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         await self._record_pending_seat()
 
     async def _join_running_turn(
-        self, params: TurnEnqueueParams, entry: TurnUserInputEntry, message_id: str
+        self,
+        params: TurnEnqueueParams,
+        entry: TurnUserInputEntry,
+        message_id: str,
+        content_meta: JsonObject | None = None,
     ) -> CommandResult[Accepted] | None:
         """None when no turn runs, or it ended meanwhile."""
         turn_id = self._session.active_turn_id
         if turn_id is None:
             return None
+        steer = TurnSteerParams(
+            idempotency_key=params.idempotency_key,
+            session_id=self.session_id,
+            expected_turn_id=turn_id,
+            message=vibe_content_blocks(entry.content),
+            client_user_message_id=message_id,
+            user_display_content=entry.annotations.vibe_user_display_content,
+        )
         try:
             result = await harness_call(
-                self._commands.steer_turn(
-                    TurnSteerParams(
-                        idempotency_key=params.idempotency_key,
-                        session_id=self.session_id,
-                        expected_turn_id=turn_id,
-                        message=vibe_content_blocks(entry.content),
-                        client_user_message_id=message_id,
-                        user_display_content=(
-                            entry.annotations.vibe_user_display_content
-                        ),
-                    )
-                )
+                self._commands.steer_turn(steer)
+                if content_meta is None
+                else self._commands.steer_turn(steer, content_meta=content_meta)
             )
         except SessionBackendError as exc:
             if exc.code in {ProtocolErrorCode.STALE_TURN, ProtocolErrorCode.CONFLICT}:
@@ -18413,6 +20313,30 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             self._context.config_orchestrator.config, self._context.agents
         )
 
+    async def leave_unsupported_policy(self) -> None:
+        """Move a target Session that would run Smart Approve to "ask".
+
+        Its approval gate runs no classifier yet: Smart Approve would ask for
+        every call while the client shows it on. A start or reopen in it, from
+        the request, the default or a pin, continues in "ask" with a warning,
+        as a reopen continues when its pinned policy is no longer available.
+        """
+        agents = self._context.agents
+        if (
+            self.runtime_host.runtime_type != "target"
+            or agents.active_policy.name != ApprovalPolicyName.SMART_APPROVE
+        ):
+            return
+        await agents.aswitch_policy(ApprovalPolicyName.ASK)
+        warning = (
+            "Smart Approve is not available on the target runtime yet, so this"
+            " session continues in 'ask'."
+        )
+        if warning not in agents.restore_warnings:
+            agents.restore_warnings.append(warning)
+        await self._apply_agent_derivation()
+        await self._pin_session_selection()
+
     async def pin_started_agent(self) -> None:
         """Record the agent and policy a start chose, so a reopen restores them."""
         await self._pin_session_selection()
@@ -18420,20 +20344,13 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
     async def _pin_session_selection(self) -> None:
         """Save the running agent and approval policy.
 
-        On the default agent only the agent pin is written, and it holds the
-        policy: a build from before agents and policies split reads that back
-        as its mode and rewrites only that pin, so a second pin could disagree
-        with its last pick. A custom agent, which those builds cannot run,
-        names its policy apart.
+        Encoded as ``_selection_pins`` says; the policy pin first.
         """
-        agents = self._context.agents
-        agent = agents.active_agent.name
-        policy = agents.active_policy.name
-        on_default = agent == BuiltinAgentName.DEFAULT
+        pins = _selection_pins(self._context.agents)
         await self._persist_pin(
-            SessionPin.APPROVAL_POLICY, "" if on_default else policy
+            SessionPin.APPROVAL_POLICY, pins[SessionPin.APPROVAL_POLICY]
         )
-        await self._persist_pin(SessionPin.AGENT_NAME, policy if on_default else agent)
+        await self._persist_pin(SessionPin.AGENT_NAME, pins[SessionPin.AGENT_NAME])
 
     async def _persist_pin(self, pin: SessionPin, value: str) -> bool:
         """Save one session pin and, on the Session API path, announce it.
@@ -18470,6 +20387,13 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
 
     async def _persist_session_reasoning_effort(self) -> bool:
         """Record the level this session runs, so a reopen does not read the host's."""
+        level = self._session_reasoning_effort()
+        if (self._session.pin(SessionPin.REASONING_EFFORT) or "") == level:
+            return False
+        return await self._persist_pin(SessionPin.REASONING_EFFORT, level)
+
+    def _session_reasoning_effort(self) -> str:
+        """The level this session runs as its own, empty when it follows the config."""
         orchestrator = self._context.config_orchestrator
         model = orchestrator.config.get_active_model()
         # A model owned above the session has no level the session can call its
@@ -18477,15 +20401,41 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         # pin is how a session says it follows the configuration. So does an
         # unset level: pinning its default "off" would turn it into an explicit
         # off on reopen, which a model that always reasons refuses.
-        level = (
+        return (
             model.thinking
             if model.thinking_is_set
             and model_thinking_is_session_writable(orchestrator, model.alias)
             else ""
         )
-        if (self._session.pin(SessionPin.REASONING_EFFORT) or "") == level:
-            return False
-        return await self._persist_pin(SessionPin.REASONING_EFFORT, level)
+
+    def session_only_pins(self) -> dict[SessionPin, str | None]:
+        """The model, level, agent and approval policy this Session runs, as the
+        pins a reopen restores, read from its context.
+
+        A target Session saves its pins once it starts, so one picked before
+        its first message is only here: a move restores these instead.
+        """
+        return {
+            **dict.fromkeys(SessionPin),
+            SessionPin.ACTIVE_MODEL: override_active_model(
+                self._context.config_orchestrator
+            ),
+            **_selection_pins(self._context.agents),
+            SessionPin.REASONING_EFFORT: self._session_reasoning_effort(),
+        }
+
+    async def _pin_target_reasoning_effort(self, *, settled: bool) -> None:
+        """Record the level a target Session runs once a model write landed:
+        any config write (a typed model pick or a raw ``config/write``), or a
+        parked one at a boundary.
+
+        The target runs a pick from its write, not from the next Turn, and its
+        store pins the model then (``TargetRuntimeSession.pin_model``): the
+        level is pinned with it, so a reopen does not put the earlier model's
+        level on the new one. A local Session pins both at a Turn's start.
+        """
+        if settled and self.runtime_host.runtime_type == "target":
+            await self._persist_session_reasoning_effort()
 
     async def _pin_session_model_choice(self) -> bool:
         """Pin what the turn about to start runs on: the model, and its level.
@@ -18519,7 +20469,8 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                 }
             )
             return True
-        self._adopt_derivation(await self.derive_configuration())
+        # Not pushed: Core keeps the remote values it runs.
+        self._adopt_derivation(await self.derive_configuration(), pushed=False)
         return True
 
     async def _persist_session_catalogue(self) -> None:
@@ -18551,6 +20502,10 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
     async def read_turn_queue(
         self, params: TurnQueueReadParams
     ) -> SessionBackendResult[TurnQueueReadResponse]:
+        if self._prompt_queue is not None:
+            return SessionBackendResult(
+                response=TurnQueueReadResponse(queue=self._public_prompt_queue())
+            )
         result = cast(
             Any,
             await harness_call(
@@ -18571,6 +20526,14 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
     async def remove_queued_turn(
         self, params: TurnQueueRemoveParams
     ) -> SessionBackendResult[TurnQueueRemoveResponse]:
+        if (queue := self._prompt_queue) is not None:
+            removed = await queue.remove(params.queue_item_id)
+            after_change = queue.after_change if removed else None
+            return SessionBackendResult(
+                response=TurnQueueRemoveResponse(),
+                after_response=after_change,
+                on_response_abandoned=after_change,
+            )
         result = cast(
             Any,
             await harness_call(
@@ -18599,6 +20562,21 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             raise SessionBackendError(
                 ProtocolErrorCode.INVALID_PARAMS, str(exc)
             ) from exc
+        if (queue := self._prompt_queue) is not None:
+            self._reject_unsupported_queued_entries(params.entries)
+            item_id, changed = await queue.replace(
+                params.queue_item_id,
+                list(params.entries),
+                idempotency_key=params.idempotency_key,
+                request=params,
+            )
+            self._report_plugin_mention(mention, idempotency_key=params.idempotency_key)
+            after_change = queue.after_change if changed else None
+            return SessionBackendResult(
+                response=TurnQueueReplaceResponse(queue_item_id=item_id),
+                after_response=after_change,
+                on_response_abandoned=after_change,
+            )
         result = cast(
             Any,
             await harness_call(
@@ -18624,6 +20602,11 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
     async def start_queued_turn_edit(
         self, params: TurnQueueEditStartParams
     ) -> SessionBackendResult[TurnQueueEditStartResponse]:
+        if (queue := self._prompt_queue) is not None:
+            item_id = await queue.start_edit(params.queue_item_id, str(params.edit_id))
+            return SessionBackendResult(
+                response=TurnQueueEditStartResponse(queue_item_id=item_id)
+            )
         result = cast(
             Any,
             await harness_call(
@@ -18652,6 +20635,22 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             raise SessionBackendError(
                 ProtocolErrorCode.INVALID_PARAMS, str(exc)
             ) from exc
+        if (queue := self._prompt_queue) is not None:
+            self._reject_unsupported_queued_entries(params.entries)
+            item_id, changed = await queue.save_edit(
+                params.queue_item_id,
+                str(params.edit_id),
+                list(params.entries),
+                idempotency_key=params.idempotency_key,
+                request=params,
+            )
+            self._report_plugin_mention(mention, idempotency_key=params.idempotency_key)
+            drain = queue.drain_after_change if changed else None
+            return SessionBackendResult(
+                response=TurnQueueEditSaveResponse(queue_item_id=item_id),
+                after_response=drain,
+                on_response_abandoned=drain,
+            )
         result = cast(
             Any,
             await harness_call(
@@ -18677,6 +20676,16 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
     async def cancel_queued_turn_edit(
         self, params: TurnQueueEditCancelParams
     ) -> SessionBackendResult[TurnQueueEditCancelResponse]:
+        if (queue := self._prompt_queue) is not None:
+            cancelled = await queue.cancel_edit(
+                params.queue_item_id, str(params.edit_id)
+            )
+            drain = queue.drain_after_change if cancelled else None
+            return SessionBackendResult(
+                response=TurnQueueEditCancelResponse(),
+                after_response=drain,
+                on_response_abandoned=drain,
+            )
         result = cast(
             Any,
             await harness_call(
@@ -18698,6 +20707,9 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
     async def abandon_queued_turn_edit(
         self, params: TurnQueueEditAbandonParams
     ) -> SessionBackendResult[TurnQueueEditAbandonResponse]:
+        if (queue := self._prompt_queue) is not None:
+            await queue.abandon_edit(params.queue_item_id, str(params.edit_id))
+            return SessionBackendResult(response=TurnQueueEditAbandonResponse())
         await harness_call(
             self._session.abandon_queued_turn_edit(
                 HarnessTurnQueueEditAbandonParams(
@@ -18710,11 +20722,22 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         return SessionBackendResult(response=TurnQueueEditAbandonResponse())
 
     async def abandon_active_queued_turn_edit(self) -> None:
+        if (queue := self._prompt_queue) is not None:
+            await queue.abandon_active_edit()
+            return
         await harness_call(self._session.abandon_active_queued_turn_edit())
 
     async def resume_turn_queue(
         self, params: TurnQueueResumeParams
     ) -> SessionBackendResult[TurnQueueResumeResponse]:
+        if (queue := self._prompt_queue) is not None:
+            resumed = await queue.resume()
+            after_change = queue.after_change if resumed else None
+            return SessionBackendResult(
+                response=TurnQueueResumeResponse(),
+                after_response=after_change,
+                on_response_abandoned=after_change,
+            )
         result = cast(
             Any,
             await harness_call(
@@ -18738,6 +20761,19 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
     async def steer_queued_turn(
         self, params: TurnQueueSteerParams
     ) -> SessionBackendResult[TurnQueueSteerResponse]:
+        if (queue := self._prompt_queue) is not None:
+            # The user wrote, as on `steer_turn`, even if the steer then fails.
+            self._message_hops = 0
+            turn_id = await queue.steer(params.queue_item_id, params.expected_turn_id)
+            await self.flush_events()
+            await self._set_awaiting_answer_from(None)
+            return SessionBackendResult(
+                response=TurnQueueSteerResponse(
+                    queue_item_id=params.queue_item_id,
+                    turn_id=turn_id,
+                    last_event_id=self._event_id,
+                )
+            )
         harness_params_type = cast(
             Any, getattr(harness_session_protocol, "TurnQueueSteerParams", None)
         )
@@ -18787,6 +20823,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         result = await harness_call(self._commands.steer_turn(params))
         self._report_plugin_mention(mention, idempotency_key=params.idempotency_key)
         await self._set_awaiting_answer_from(None)
+        self._approval_timeouts.on_user_activity()
         response = result.response
         # Steering injects a message into the running turn; the turn already
         # started, so this is not the start of a new one.
@@ -18801,17 +20838,23 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
     async def interrupt_turn(
         self, params: TurnInterruptParams
     ) -> SessionBackendResult[TurnInterruptResponse]:
-        self._require_model_owned_root(params.session_id)
-        result = await harness_call(self._commands.interrupt_turn(params))
-        # The client's interrupt is the user's (Esc, the stop button): a goal
-        # turn it ends pauses the goal, even if a queued turn starts at once.
-        self._record_interrupt_reason(params.expected_turn_id, CLIENT_INTERRUPT)
+        self._require_known_session(params.session_id)
+        is_root = params.session_id == self.session_id
+        result = await harness_call(
+            self._commands.interrupt_turn(params)
+            if is_root
+            else self._commands.interrupt_turn(params, reason=USER_STOP_INTERRUPT)
+        )
+        if is_root:
+            # The client's interrupt is the user's (Esc, the stop button): a goal
+            # turn it ends pauses the goal, even if a queued turn starts at once.
+            self._record_interrupt_reason(params.expected_turn_id, CLIENT_INTERRUPT)
         response = result.response
         harness_after_response = result.after_response
         harness_on_response_abandoned = result.on_response_abandoned
         after_response = harness_after_response
         on_response_abandoned = harness_on_response_abandoned
-        if self._deferred_turn_claimed:
+        if is_root and self._deferred_turn_claimed:
             response_settled = False
 
             def settle_response(callback: Callable[[], None] | None) -> None:
@@ -18835,17 +20878,78 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         return SessionBackendResult(
             response=TurnInterruptResponse(
                 accepted=response.accepted,
-                last_event_id=self._client_event_id(response),
+                last_event_id=(
+                    self._client_event_id(response) if is_root else self._event_id
+                ),
             ),
             after_response=after_response,
             on_response_abandoned=on_response_abandoned,
         )
 
+    def _admitted_talk_origin(self, session_id: str) -> InputOrigin | None:
+        """The origin a talk call carries, and ADR 0033's gate for a peer.
+
+        A client's own call arrives unmarked and is gated as before. A peer
+        reaches these RPCs only through the steer route, which the app server
+        stamps with the governor origin, so any other marked origin is refused
+        and no other peer path opens a hold.
+        """
+        origin = routed_origin()
+        if origin is not None and not origin.is_governor:
+            raise SessionBackendError(
+                ProtocolErrorCode.FORBIDDEN,
+                "A peer talks to a turn only through a granted steer",
+                {"reason": "steer_grant_required", "sessionId": session_id},
+            )
+        return origin
+
+    def steered_by_governor(self, turn_id: str) -> bool:
+        """Whether a governor's granted steer is holding ``turn_id`` (MTY-1469).
+
+        The projection stamps the origin on the entries of a Turn a steer
+        joined, which is what makes the word show as the governor's. The word's
+        batch outlives the hold: a resume pops it and a turn ending deletes it,
+        so a Turn whose message was sent is remembered past both.
+        """
+        if turn_id in self._governed_turns:
+            return True
+        hold = self._talk_holds.get(turn_id)
+        return hold is not None and hold.origin == "governor"
+
+    @staticmethod
+    def _held_ms(hold: _TalkHold) -> int:
+        started = hold.opened_at if hold.opened_at is not None else hold.requested_at
+        return int((time.monotonic() - started) * 1000)
+
     async def talk_open(
         self, params: TurnTalkOpenParams
     ) -> SessionBackendResult[TurnTalkOpenResponse]:
         self._require_model_owned_root(params.session_id)
+        origin = self._admitted_talk_origin(params.session_id)
+        # The steer route is the only path that carries the governor origin,
+        # and it carries it only for a steer a live grant stood behind (C-18).
+        # A client's own hold is tracked too, so its events fire with origin
+        # `user` and grant `none` (plan 3.5).
+        held_origin: Literal["user", "governor"] = (
+            "governor" if origin is not None and origin.is_governor else "user"
+        )
+        held_grant: Literal["live", "none"] = (
+            "live" if held_origin == "governor" else "none"
+        )
+        requested_at = time.monotonic()
         result = await harness_call(self._commands.talk_open(params))
+        self._talk_holds[params.expected_turn_id] = _TalkHold(
+            turn_id=params.expected_turn_id,
+            requested_at=requested_at,
+            origin=held_origin,
+            grant=held_grant,
+        )
+        self._session_telemetry.record_talk_hold_requested(
+            session_id=self.session_id,
+            turn_id=params.expected_turn_id,
+            origin=held_origin,
+            grant=held_grant,
+        )
         response = result.response
         return SessionBackendResult(
             response=TurnTalkOpenResponse(
@@ -18858,13 +20962,27 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         self, params: TurnTalkMessageParams
     ) -> SessionBackendResult[TurnTalkMessageResponse]:
         self._require_model_owned_root(params.session_id)
-        params = await self._prepared_turn_params(
+        params, mention = await self._prepared_turn_params(
             params, inject_skill=params.inject_invoked_skill
         )
         self._set_client_message_id(params.client_user_message_id)
-        self._user_request = _text_from_blocks(params.message) or None
+        text = _text_from_blocks(params.message) or ""
+        self._user_request = text or None
         self._track_turn_attachments(params.message)
         result = await harness_call(self._commands.talk_message(params))
+        self._report_plugin_mention(mention, idempotency_key=params.idempotency_key)
+        hold = self._talk_holds.get(params.expected_turn_id)
+        if hold is not None:
+            if hold.origin == "governor":
+                # The word's batch can land after the resume pops the hold, so
+                # the Turn is remembered where the origin is still known.
+                self._governed_turns.add(hold.turn_id)
+            self._session_telemetry.record_talk_hold_message(
+                session_id=self.session_id,
+                turn_id=hold.turn_id,
+                origin=hold.origin,
+                chars=len(text),
+            )
         response = result.response
         return SessionBackendResult(
             response=TurnTalkMessageResponse(
@@ -18878,6 +20996,14 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
     ) -> SessionBackendResult[TurnTalkResumeResponse]:
         self._require_model_owned_root(params.session_id)
         result = await harness_call(self._commands.talk_resume(params))
+        hold = self._talk_holds.pop(params.expected_turn_id, None)
+        if hold is not None:
+            self._session_telemetry.record_talk_hold_resumed(
+                session_id=self.session_id,
+                turn_id=hold.turn_id,
+                origin=hold.origin,
+                held_ms=self._held_ms(hold),
+            )
         response = result.response
         return SessionBackendResult(
             response=TurnTalkResumeResponse(
@@ -18936,9 +21062,37 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         On the Session API path, they come from the Session API, so they do
         not depend on the local runtime.
         """
-        if self._api_path is not None:
-            return await self._api_path.read_open_callbacks()
-        return self.open_callbacks()
+        return await self._read_open_callbacks(mark_shown=True)
+
+    async def _read_open_callbacks(
+        self, *, mark_shown: bool
+    ) -> list[PublicCallbackEntry]:
+        callbacks = (
+            await self._api_path.read_open_callbacks()
+            if self._api_path is not None
+            else self.open_callbacks()
+        )
+        if not self._uses_approval_gate():
+            visible: list[PublicCallbackEntry] = []
+            fast_failing = self._approval_timeout_state.fast_failing()
+            for callback in callbacks:
+                if isinstance(callback.detail, ApprovalCallbackDetail):
+                    key = (callback.session_id, callback.id)
+                    self._open_callbacks.setdefault(key, callback)
+                    self._approval_timeouts.watch(
+                        callback.session_id,
+                        callback.callback_id,
+                        opened_at_ms=callback.created_at,
+                    )
+                    if fast_failing and key not in self._shown_callbacks:
+                        self._hidden_fast_fail_callbacks.add(key)
+                        continue
+                    if mark_shown:
+                        self._hidden_fast_fail_callbacks.discard(key)
+                        self._shown_callbacks.add(key)
+                visible.append(callback)
+            return visible
+        return callbacks
 
     def open_callbacks(self) -> list[PublicCallbackEntry]:
         """The open callbacks, read from the local runtime when there is one.
@@ -19004,18 +21158,29 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             callback_id, denied
         ):
             return
-        base = CallbackResultParams(
+        params = CallbackResultParams(
             session_id=session_id,
             result=CallbackResult(callback_id=callback_id, error=error),
         )
-        params = AuthoredCallbackResultParams.model_validate({
-            **base.model_dump(mode="json", by_alias=True),
-            # A delivery rejection is not an answer; it records the
-            # connection's author, and "unclaimed" when none was passed so a
-            # missing value can never read as the user.
-            "answeredBy": answered_by or "unclaimed",
-        })
-        await harness_call(self._send_callback_result(params))
+        await harness_call(self._send_callback_result(params, answered_by=answered_by))
+
+    async def _run_with_approval_timeout_guard[T](
+        self, session_id: str, callback_id: str, action: Callable[[], Awaitable[T]]
+    ) -> T:
+        self._approval_timeouts.cancel(session_id, callback_id)
+        try:
+            return await action()
+        except SessionBackendError as exc:
+            if exc.code not in {
+                ProtocolErrorCode.CALLBACK_CLOSED,
+                ProtocolErrorCode.NOT_FOUND,
+                ProtocolErrorCode.CONFLICT,
+            }:
+                self._rewatch_open_approval(session_id, callback_id)
+            raise
+        except Exception:
+            self._rewatch_open_approval(session_id, callback_id)
+            raise
 
     async def respond_to_callback(
         self,
@@ -19024,15 +21189,29 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         peer_author_session_id: str | None = None,
         answered_by: str | None = None,
     ) -> SessionBackendResult[CallbackResultResponse]:
-        self._refuse_malformed_question_answer(params)
         if peer_author_session_id is not None:
             self._require_peer_answer(params, peer_author_session_id)
+        self._refuse_malformed_question_answer(params)
         answer = self._approval_answer(params)
-        if (
-            answer is not None
-            and self._api_path is not None
-            and self._api_path.answer_approval(answer[0].id, answer[2])
-        ):
+        if answer is not None and answer[2].decision.type not in answer[1].choices:
+            raise SessionBackendError(
+                ProtocolErrorCode.INVALID_PARAMS,
+                "This approval does not offer that answer",
+            )
+        if answer is not None and records_grant(answer[1]):
+            try:
+                approval_grant_permissions(answer[1], answer[2].decision)
+            except ValueError as exc:
+                raise SessionBackendError(
+                    ProtocolErrorCode.INVALID_PARAMS, str(exc)
+                ) from exc
+        if answer is not None and self._uses_approval_gate():
+            assert self._api_path is not None
+            if not self._api_path.answer_approval(answer[0].id, answer[2]):
+                raise SessionBackendError(
+                    ProtocolErrorCode.CALLBACK_CLOSED,
+                    f"Callback closed: {params.callback_id}",
+                )
             # The gate answers the runtime, saves grants and cancels the Turn.
             callback, _, output = answer
             if (
@@ -19053,21 +21232,49 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             answer is not None
             and answer[2].decision.type is ApprovalDecisionType.CANCEL_TURN
         ):
-            return await self._cancel_turn_from_approval(params, *answer)
-        if answer is not None:
-            await self._record_approval_grant(answer[1], answer[2])
-        authored = AuthoredCallbackResultParams.model_validate({
-            **params.model_dump(mode="json", by_alias=True),
-            # The author comes from the connection, never the payload; a
-            # missing value fails closed as "unclaimed", never "user".
-            "answeredBy": answered_by or "unclaimed",
-        })
-        result = await harness_call(self._send_callback_result(authored))
+            result = await self._run_with_approval_timeout_guard(
+                params.session_id,
+                params.callback_id,
+                lambda: self._cancel_turn_from_approval(
+                    params, *answer, answered_by=answered_by
+                ),
+            )
+            self._approval_timeouts.on_user_activity()
+            return result
+        timeout_in_flight = (
+            params.session_id,
+            params.callback_id,
+        ) in self._timed_out_callbacks
+        remembered = None
+
+        async def _deliver() -> CommandResult[Accepted]:
+            nonlocal remembered
+            if answer is not None and not timeout_in_flight:
+                remembered = await self._record_approval_grant(*answer)
+            return await harness_call(
+                self._send_callback_result(params, answered_by=answered_by)
+            )
+
+        result = await self._run_with_approval_timeout_guard(
+            params.session_id, params.callback_id, _deliver
+        )
+        if timeout_in_flight:
+            self._timed_out_callbacks.pop((params.session_id, params.callback_id), None)
+            if answer is not None:
+                tool_call_id = self._approval_tool_call_id(params.session_id, answer[0])
+                if tool_call_id is not None:
+                    self._context.smart_approve_sessions.unmark_timed_out(
+                        params.session_id, tool_call_id
+                    )
+                remembered = await self._record_approval_grant(*answer)
+        self._approval_timeouts.on_user_activity()
         response = result.response
         if answer is not None:
             self._record_tool_approval_resolved(*answer)
         callback_response = CallbackResultResponse(
-            accepted=response.accepted, last_event_id=self._client_event_id(response)
+            accepted=response.accepted,
+            last_event_id=self._client_event_id(response),
+            remembered=remembered,
         )
         # Answering a callback (permission approval, question) continues the
         # running turn; it is not the start of a new one, so it must not move
@@ -19076,8 +21283,33 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             response=callback_response, after_response=result.after_response
         )
 
+    def _require_peer_answer(
+        self, params: CallbackResultParams, peer_author_session_id: str
+    ) -> None:
+        """A peer answer needs a grant with the power the callback kind needs.
+
+        The author comes from the connection handshake, never from a field on
+        the answer, and the grant check runs before the Runtime settles
+        anything.
+        """
+        callback = self._open_callbacks.get((
+            params.session_id,
+            params.result.callback_id,
+        ))
+        kind = callback.detail.kind if callback is not None else ""
+        require_peer_answer_power(
+            self._peer_grants,
+            caller_session_id=peer_author_session_id,
+            target_session_id=params.session_id,
+            kind=kind,
+        )
+        if callback is not None:
+            self._open_callbacks[(params.session_id, params.result.callback_id)] = (
+                callback.model_copy(update={"answered_by": peer_author_session_id})
+            )
+
     async def _send_callback_result(
-        self, params: CallbackResultParams
+        self, params: CallbackResultParams, *, answered_by: str | None
     ) -> CommandResult[Accepted]:
         """Send a client's callback result to the runtime.
 
@@ -19093,9 +21325,15 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             )
             if question_id is not None:
                 return await self._answer_question(
-                    commands, self._api_path, params, question_id
+                    commands,
+                    self._api_path,
+                    params,
+                    question_id,
+                    answered_by=answered_by or "unclaimed",
                 )
-        return await commands.respond_to_callback(params)
+        return await commands.respond_to_callback(
+            _authored_callback_result(params, answered_by)
+        )
 
     @staticmethod
     async def _answer_question(
@@ -19103,6 +21341,8 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         api_path: SessionApiPath,
         params: CallbackResultParams,
         question_id: str,
+        *,
+        answered_by: str,
     ) -> CommandResult[Accepted]:
         """Answer the question to the user ``question_id`` with ``params``.
 
@@ -19120,7 +21360,9 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                     f"Callback {params.callback_id} already has another answer",
                 )
         try:
-            return await harness_call(commands.answer_question(params, question_id))
+            return await harness_call(
+                commands.answer_question(params, question_id, answered_by=answered_by)
+            )
         except Exception as error:
             if answer is not None:
                 api_path.answer_refused(params.session_id, question_id, answer)
@@ -19143,6 +21385,8 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         callback: PublicCallbackEntry,
         detail: ApprovalCallbackDetail,
         output: ApprovalCallbackOutput,
+        *,
+        answered_by: str | None = None,
     ) -> SessionBackendResult[CallbackResultResponse]:
         """Carry out "cancel the Turn": interrupt the Turn, leave the approval unanswered.
 
@@ -19197,7 +21441,11 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                     )
                 }
             )
-            result = await harness_call(self._commands.respond_to_callback(denied))
+            result = await harness_call(
+                self._commands.respond_to_callback(
+                    _authored_callback_result(denied, answered_by)
+                )
+            )
         self._record_tool_approval_resolved(callback, detail, output)
         return SessionBackendResult(
             response=CallbackResultResponse(
@@ -19235,30 +21483,33 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         ):
             _user_input_answer(params)
 
-    def _require_peer_answer(
-        self, params: CallbackResultParams, peer_author_session_id: str
-    ) -> None:
-        """A peer answer needs a grant with the power the callback kind needs.
-
-        The author comes from the connection handshake, never from a field on
-        the answer, and the grant check runs before the Runtime settles
-        anything.
-        """
-        callback = self._open_callbacks.get((
-            params.session_id,
-            params.result.callback_id,
-        ))
-        kind = callback.detail.kind if callback is not None else ""
-        require_peer_answer_power(
-            self._peer_grants,
-            caller_session_id=peer_author_session_id,
-            target_session_id=params.session_id,
-            kind=kind,
+    def _projected_callback(self, raw_callback: dict[str, Any]) -> PublicCallbackEntry:
+        callback = project_history_entry(
+            raw_callback, display_roots_for(self.cwd, self._workspace_roots())
         )
-        if callback is not None:
-            self._open_callbacks[(params.session_id, params.result.callback_id)] = (
-                callback.model_copy(update={"answered_by": peer_author_session_id})
-            )
+        if not isinstance(callback, PublicCallbackEntry):
+            raise_unsupported("a Harness callback event with a non-callback entry")
+        detail = raw_callback.get("detail")
+        effect = detail.get("effect") if isinstance(detail, dict) else None
+        arguments = effect.get("input") if isinstance(effect, dict) else None
+        if isinstance(arguments, dict):
+            key = (callback.session_id, callback.id)
+            if key not in self._callback_inputs and len(self._callback_inputs) >= (
+                _GATE_RECORDS_LIMIT
+            ):
+                del self._callback_inputs[next(iter(self._callback_inputs))]
+            self._callback_inputs[key] = arguments
+        return callback
+
+    def _hold_open_callbacks(self, raw_callbacks: Iterable[dict[str, Any]]) -> None:
+        """Hold exactly the callbacks the Runtime shows open on attach, so an
+        answer to one is checked and recorded like one seen open live, and one
+        closed while detached no longer counts as waiting.
+        """
+        self._open_callbacks.clear()
+        for raw in raw_callbacks:
+            callback = self._projected_callback(raw)
+            self._open_callbacks[(callback.session_id, callback.id)] = callback
 
     def _approval_answer(
         self, params: CallbackResultParams
@@ -19307,6 +21558,15 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         agent_name, policy_name = (
             (None, None) if is_subagent else self._active_selection_names()
         )
+        # A subagent's calls report no ``tool_call_finished`` to keep it for.
+        gate_record = self._gate_record(
+            callback.session_id, detail.related_entry_id, pop=is_subagent
+        )
+        try:
+            scope_kinds = granted_scope_kinds(detail, output.decision)
+        except ValueError:
+            # A scope the prompt did not offer grants nothing.
+            scope_kinds = []
         try:
             self._telemetry.send_tool_approval_resolved(
                 tool_name=_TOOL_NAME_ALIASES.get(raw_tool_name, raw_tool_name),
@@ -19328,33 +21588,495 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                     if callback.turn_id is not None
                     else None
                 ),
+                prompt_source=(
+                    gate_record.approval_reason if gate_record is not None else None
+                ),
+                has_remember_option=any(
+                    choice
+                    in {
+                        ApprovalDecisionType.APPROVE_FOR_SESSION,
+                        ApprovalDecisionType.APPROVE_PERMANENTLY,
+                    }
+                    for choice in detail.choices
+                ),
+                grant_scope_kind=",".join(scope_kinds) or None,
+                classifier_risk_level=(
+                    gate_record.classifier_risk_level
+                    if gate_record is not None
+                    else None
+                ),
+            )
+        except Exception:
+            logger.warning("Failed to send tool approval telemetry", exc_info=True)
+
+    def _uses_approval_gate(self) -> bool:
+        return self._api_path is not None and self._api_path.uses_approval_gate
+
+    def _observe_approval_callbacks(
+        self, event: Mapping[str, object], *, default_session_id: str | None = None
+    ) -> None:
+        if self._closed or self._uses_approval_gate():
+            return
+        session_id = default_session_id or self.session_id
+        event_type = event.get("type")
+        if event_type == "child_session_event":
+            child_id = event.get("sessionId")
+            inner = event.get("event")
+            if isinstance(inner, Mapping):
+                self._observe_approval_callbacks(
+                    inner,
+                    default_session_id=child_id
+                    if isinstance(child_id, str)
+                    else session_id,
+                )
+            return
+        if event_type == "child_session_registered":
+            child_id = event.get("sessionId")
+            snapshot = event.get("snapshot")
+            state = snapshot.get("state") if isinstance(snapshot, Mapping) else None
+            active = (
+                state.get("activeCallbacks") if isinstance(state, Mapping) else None
+            )
+            if isinstance(active, list):
+                resolved_child = child_id if isinstance(child_id, str) else session_id
+                for raw in active:
+                    self._observe_raw_approval_opened(
+                        raw, default_session_id=resolved_child
+                    )
+            return
+        if event_type == "callback_requested":
+            self._observe_raw_approval_opened(
+                event.get("callback"), default_session_id=session_id
+            )
+        elif event_type == "callback_resolved":
+            self._observe_raw_approval_resolved(
+                event.get("callback"), default_session_id=session_id
+            )
+
+    def _observe_raw_approval_opened(
+        self, raw: object, *, default_session_id: str
+    ) -> None:
+        if not isinstance(raw, Mapping):
+            return
+        raw_dict = dict(raw)
+        if not isinstance(raw_dict.get("sessionId"), str):
+            raw_dict["sessionId"] = default_session_id
+        try:
+            callback = project_history_entry(
+                raw_dict, display_roots_for(self.cwd, self._workspace_roots())
+            )
+        except Exception:
+            logger.debug(
+                "Could not project approval callback for timeout watching",
+                exc_info=True,
+            )
+            return
+        if not isinstance(callback, PublicCallbackEntry) or not isinstance(
+            callback.detail, ApprovalCallbackDetail
+        ):
+            return
+        self._open_callbacks.setdefault((callback.session_id, callback.id), callback)
+        self._approval_timeouts.watch(
+            callback.session_id, callback.callback_id, opened_at_ms=callback.created_at
+        )
+
+    def _observe_raw_approval_resolved(
+        self, raw: object, *, default_session_id: str
+    ) -> None:
+        if not isinstance(raw, Mapping):
+            return
+        raw_session_id = raw.get("sessionId")
+        session_id = (
+            raw_session_id if isinstance(raw_session_id, str) else default_session_id
+        )
+        callback_id = raw.get("callbackId") or raw.get("id")
+        if not isinstance(callback_id, str):
+            return
+        self._approval_timeouts.cancel(session_id, callback_id)
+        if not self._events_subscribed:
+            key = (session_id, callback_id)
+            self._open_callbacks.pop(key, None)
+            self._notified_callbacks.discard(key)
+            self._shown_callbacks.discard(key)
+            self._hidden_fast_fail_callbacks.discard(key)
+            self._reported_approval_answers.discard(key)
+            self._timed_out_callbacks.pop(key, None)
+
+    def _seed_open_approval_timeouts(self, snapshot: object) -> None:
+        if self._host is not None:
+            for callback in self.open_callbacks():
+                if isinstance(callback.detail, ApprovalCallbackDetail):
+                    self._open_callbacks.setdefault(
+                        (callback.session_id, callback.id), callback
+                    )
+                    self._approval_timeouts.watch(
+                        callback.session_id,
+                        callback.callback_id,
+                        opened_at_ms=callback.created_at,
+                    )
+            return
+        state = getattr(snapshot, "state", None)
+        active = getattr(state, "active_callbacks", None)
+        if isinstance(active, list):
+            for raw in active:
+                self._observe_raw_approval_opened(
+                    raw, default_session_id=self.session_id
+                )
+
+    def _rewatch_open_approval(self, session_id: str, callback_id: str) -> None:
+        callback = self._open_callbacks.get((session_id, callback_id))
+        if (
+            callback is not None
+            and isinstance(callback.detail, ApprovalCallbackDetail)
+            and not self._uses_approval_gate()
+        ):
+            self._approval_timeouts.watch(
+                callback.session_id,
+                callback.callback_id,
+                opened_at_ms=callback.created_at,
+            )
+
+    def _is_smart_approve_active(self) -> bool:
+        if self._active_selection_names()[1] == ApprovalPolicyName.SMART_APPROVE:
+            return True
+        return (
+            self._adapter_config.provided_tool_mode == "classify"
+            or "classify" in self._adapter_config.tool_modes.values()
+        )
+
+    def _approval_timeout_seconds(self) -> float | None:
+        return resolve_approval_timeout(
+            self._context.config_orchestrator.config.approval_timeout_seconds,
+            smart_approve=self._is_smart_approve_active(),
+        )
+
+    def _approval_tool_call_id(
+        self, session_id: str, callback: PublicCallbackEntry
+    ) -> str | None:
+        if self._api_path is not None:
+            tool_call_id = self._api_path.callback_tool_call_id(
+                session_id, callback.callback_id
+            )
+            if tool_call_id is not None:
+                return tool_call_id
+        prefix = "approval-"
+        suffix_len = 8
+        if callback.callback_id.startswith(prefix):
+            rest = callback.callback_id[len(prefix) :]
+            head, sep, tail = rest.rpartition("-")
+            if (
+                sep
+                and head
+                and len(tail) == suffix_len
+                and all(ch in "0123456789abcdef" for ch in tail)
+            ):
+                return head
+        return None
+
+    async def _expire_open_approval(
+        self, session_id: str, callback_id: str, reason: str, fast_failed: bool
+    ) -> bool:
+        key = (session_id, callback_id)
+        callback = self._open_callbacks.get(key)
+        if (
+            callback is None
+            or not isinstance(callback.detail, ApprovalCallbackDetail)
+            or key in self._reported_approval_answers
+        ):
+            return False
+        tool_call_id = self._approval_tool_call_id(session_id, callback)
+        if tool_call_id is not None:
+            self._context.smart_approve_sessions.mark_timed_out(
+                session_id, tool_call_id
+            )
+        self._timed_out_callbacks[key] = reason
+        params = CallbackResultParams(
+            session_id=session_id,
+            result=CallbackResult(
+                callback_id=callback_id, output={"decision": "deny", "reason": reason}
+            ),
+        )
+        try:
+            await harness_call(
+                self._commands.respond_to_callback(
+                    _authored_callback_result(params, "harness")
+                )
+            )
+        except BaseException as exc:
+            self._timed_out_callbacks.pop(key, None)
+            if tool_call_id is not None:
+                self._context.smart_approve_sessions.unmark_timed_out(
+                    session_id, tool_call_id
+                )
+            if isinstance(exc, SessionBackendError) and exc.code in {
+                ProtocolErrorCode.CALLBACK_CLOSED,
+                ProtocolErrorCode.NOT_FOUND,
+                ProtocolErrorCode.CONFLICT,
+            }:
+                return False
+            raise
+        self._record_tool_approval_timed_out(
+            callback, callback.detail, fast_failed=fast_failed
+        )
+        return True
+
+    def _record_tool_approval_timed_out(
+        self,
+        callback: PublicCallbackEntry,
+        detail: ApprovalCallbackDetail,
+        *,
+        fast_failed: bool,
+    ) -> None:
+        key = (callback.session_id, callback.id)
+        if key in self._reported_approval_answers:
+            return
+        if key in self._open_callbacks:
+            self._reported_approval_answers.add(key)
+        is_subagent = callback.session_id != self.session_id
+        raw_tool_name = detail.effect.tool_name
+        agent_name, policy_name = (
+            (None, None) if is_subagent else self._active_selection_names()
+        )
+        try:
+            self._telemetry.send_tool_approval_resolved(
+                tool_name=_TOOL_NAME_ALIASES.get(raw_tool_name, raw_tool_name),
+                decision="timed_out",
+                path_scope=None,
+                agent_profile_name=agent_name,
+                approval_policy=policy_name,
+                wait_ms=0 if fast_failed else max(0, now_ms() - callback.created_at),
+                is_subagent=is_subagent,
+                has_feedback=False,
+                message_id=(
+                    self._turn_client_message_ids.get(callback.turn_id)
+                    if callback.turn_id is not None
+                    else None
+                ),
+            )
+        except Exception:
+            logger.warning("Failed to send tool approval telemetry", exc_info=True)
+
+    def _record_gate_approval_timed_out(self, approval: Any, fast_failed: bool) -> None:
+        from vibe.app_server.approvals.gate import vibe_tool_name
+
+        is_subagent = approval.session_id != self.session_id
+        raw_tool_name = vibe_tool_name(approval.tool_id)
+        agent_name, policy_name = (
+            (None, None) if is_subagent else self._active_selection_names()
+        )
+        wait_ms = (
+            0
+            if fast_failed or approval.opened_at_ms is None
+            else max(0, now_ms() - approval.opened_at_ms)
+        )
+        try:
+            self._telemetry.send_tool_approval_resolved(
+                tool_name=_TOOL_NAME_ALIASES.get(raw_tool_name, raw_tool_name),
+                decision="timed_out",
+                path_scope=None,
+                agent_profile_name=agent_name,
+                approval_policy=policy_name,
+                wait_ms=wait_ms,
+                is_subagent=is_subagent,
+                has_feedback=False,
+                message_id=self._turn_client_message_ids.get(approval.turn_id),
             )
         except Exception:
             logger.warning("Failed to send tool approval telemetry", exc_info=True)
 
     async def _record_approval_grant(
-        self, detail: ApprovalCallbackDetail, output: ApprovalCallbackOutput
-    ) -> None:
-        """Remember an approval that reaches past the call, before it is acted on."""
+        self,
+        callback: PublicCallbackEntry,
+        detail: ApprovalCallbackDetail,
+        output: ApprovalCallbackOutput,
+    ) -> RememberedApproval | None:
+        """Remember an approval that reaches past the call, before it is acted on.
+
+        The Runtime accepts the same answer again, from a retry or a second
+        attached client, until the callback closes: it is remembered once, a
+        failed attempt is retried, and an answer revoked since remembers nothing.
+        """
         if output.decision.type not in {
             ApprovalDecisionType.APPROVE_FOR_SESSION,
             ApprovalDecisionType.APPROVE_PERMANENTLY,
         }:
-            return
+            return None
+        key = (callback.session_id, callback.callback_id)
+        recorded = self._recorded_approval_grants.get(key)
+        if recorded is None:
+            recorded = asyncio.ensure_future(
+                self._remember_approval_grant(callback, detail, output)
+            )
+            self._recorded_approval_grants[key] = recorded
         try:
-            required_permissions = approval_grant_permissions(detail, output.decision)
-        except ValueError:
-            # The Runtime still owns callback settlement. A stale or malformed
-            # client choice must not prevent it from rejecting or consuming the
-            # callback, and must never create a broader persistent grant.
-            return
-        await self._context.permissions.grant(
+            remembered = await asyncio.shield(recorded)
+        except Exception:
+            if self._recorded_approval_grants.get(key) is recorded:
+                del self._recorded_approval_grants[key]
+            raise
+        finally:
+            # The prompt can settle while this answer is in flight.
+            if key not in self._open_callbacks:
+                self._recorded_approval_grants.pop(key, None)
+        if remembered is not None and self._remembered_approvals.revoked(remembered.id):
+            return None
+        return remembered
+
+    async def _remember_approval_grant(
+        self,
+        callback: PublicCallbackEntry,
+        detail: ApprovalCallbackDetail,
+        output: ApprovalCallbackOutput,
+    ) -> RememberedApproval | None:
+        scopes = detail.grant_scopes.get(output.decision.type, [])
+        if not records_grant(detail):
+            calls = self._remembered_calls(callback, detail, output.decision)
+            if output.decision.type is not ApprovalDecisionType.APPROVE_FOR_SESSION:
+                return None
+            return await self._remembered_approvals.remember(
+                calls, tool_name=detail.effect.tool_name, scopes=scopes
+            )
+        # respond_to_callback refused an answer whose path scope this raises on.
+        required_permissions = approval_grant_permissions(detail, output.decision)
+        calls = self._remembered_calls(callback, detail, output.decision)
+        record = await self._context.permissions.grant(
             detail.effect.tool_name,
             required_permissions,
             permanent=output.decision.type is ApprovalDecisionType.APPROVE_PERMANENTLY,
             expires_at=approval_grant_expires_at(detail, output.decision),
             directory=approval_grant_directory(detail, output.decision),
         )
+        return await self._remembered_approvals.remember(
+            record.merged(calls), tool_name=detail.effect.tool_name, scopes=scopes
+        )
+
+    def _remembered_calls(
+        self,
+        callback: PublicCallbackEntry,
+        detail: ApprovalCallbackDetail,
+        decision: ApprovalDecision,
+    ) -> GrantRecord:
+        """Remember the call a classify or guard answer approved for the
+        session that asked: the runtime reads it through the resolver and
+        remembers nothing itself (ADR 0020).
+        """
+        arguments = self._callback_inputs.get((callback.session_id, callback.id))
+        if (
+            decision.type not in _REMEMBERING_DECISIONS
+            or detail.gate not in _CALL_REMEMBERING_GATES
+            or arguments is None
+        ):
+            return GrantRecord()
+        calls = approved_calls(callback.session_id, detail.effect.tool_name, arguments)
+        store = self._context.permissions.store
+        for call in calls:
+            store.remember_call(call)
+        return GrantRecord(calls=calls)
+
+    async def _adopted_permission_store(self, previous: UnifiedSessionContext) -> None:
+        # A context built anew starts with an empty store: the session answers
+        # it held are gone, so they are forgotten everywhere and unlisted.
+        self._follow_config_reads(self._context)
+        if previous.permissions.store is not self._context.permissions.store:
+            await self._remembered_approvals.store_replaced()
+
+    def _report_revoke(
+        self,
+        revoke: RememberedApprovalsRevokeParams,
+        response: RememberedApprovalsRevokeResponse,
+        touched: list[RememberedApproval],
+    ) -> None:
+        lifetimes = {entry.lifetime.value for entry in touched}
+        self._report_telemetry(
+            lambda: self._telemetry.send_tool_approval_revoked(
+                target="all_session" if revoke.lifetime is not None else "one",
+                lifetime=(
+                    None
+                    if not lifetimes
+                    else lifetimes.pop()
+                    if len(lifetimes) == 1
+                    else "mixed"
+                ),
+                revoked_count=len(response.revoked),
+                failed_count=len(response.failed),
+                scope_kinds=sorted({
+                    scope.kind.value for entry in touched for scope in entry.scopes
+                }),
+                failure_reason=(
+                    response.failed[0].reason.value if response.failed else None
+                ),
+            )
+        )
+
+    def _report_telemetry(self, send: Callable[[], None]) -> None:
+        try:
+            send()
+        except Exception:
+            logger.warning(
+                "Failed to send remembered-approvals telemetry", exc_info=True
+            )
+
+    async def _revoked_in_open_sessions(self, rules: Sequence[SavedGrant]) -> None:
+        if self._config_rules_revoked is None:
+            return
+        try:
+            await self._config_rules_revoked(rules)
+        except Exception:
+            # The file is written; a session that missed it reads it at its
+            # next reload.
+            logger.warning("Failed to revoke rules in the open sessions", exc_info=True)
+
+    async def config_rules_revoked(self, rules: Sequence[SavedGrant]) -> None:
+        """Stop allowing ``rules``, which another session revoked from the
+        config files: the Runtime forgets the calls this session's answers that
+        saved one remembered, and the files are read again.
+        """
+        await self._remembered_approvals.saved_rules_revoked(rules)
+        await self.reload_config_files()
+
+    def _follow_config_reads(self, context: UnifiedSessionContext) -> None:
+        # An "always" rule removed outside the session lets go of what its
+        # answer kept here as soon as a permission check reads the files.
+        on_config_read = getattr(context.permissions, "on_config_read", None)
+        if on_config_read is not None:
+            on_config_read(self._remembered_approvals.config_read)
+
+    async def _dispatch_remembered_approvals(
+        self, method: str, raw_params: dict[str, Any]
+    ) -> ProtocolModel:
+        match method:
+            case "session/rememberedApprovals/list":
+                params = validate_wire(RememberedApprovalsListParams, raw_params)
+                self._require_session(params.session_id)
+                approvals = await self._remembered_approvals.list()
+                self._report_telemetry(
+                    lambda: self._telemetry.send_tool_approval_list_viewed(
+                        session_count=sum(
+                            entry.lifetime is RememberedApprovalLifetime.SESSION
+                            for entry in approvals
+                        ),
+                        permanent_count=sum(
+                            entry.lifetime is RememberedApprovalLifetime.PERMANENT
+                            for entry in approvals
+                        ),
+                    )
+                )
+                return RememberedApprovalsListResponse(approvals=approvals)
+            case "session/rememberedApprovals/revoke":
+                revoke = validate_wire(RememberedApprovalsRevokeParams, raw_params)
+                self._require_session(revoke.session_id)
+                (
+                    response,
+                    targeted,
+                    rules,
+                ) = await self._remembered_approvals.revoke_reporting(
+                    ids=revoke.ids, lifetime=revoke.lifetime
+                )
+                self._report_revoke(revoke, response, targeted)
+                if rules:
+                    await self._revoked_in_open_sessions(rules)
+                return response
+        raise method_not_found(method)
 
     async def compact(
         self, params: SessionCompactParams
@@ -19365,6 +22087,11 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         else:
             result = await self._compact_direct(params)
         return result
+
+    def _wake_prompt_queue(self) -> None:
+        """A compaction ended: no Turn end follows, so the queue drains now."""
+        if (queue := self._prompt_queue) is not None:
+            queue.schedule_drain()
 
     def _hold_events(self) -> None:
         """Hold the event flush while a compaction reply is on its way."""
@@ -19399,6 +22126,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                 on_release()
             if callback is not None:
                 callback()
+            self._wake_prompt_queue()
 
         def released() -> None:
             finish_response(after_response)
@@ -19629,6 +22357,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         )
         if was_ephemeral:
             await self.save_open_options()
+        await self.persist_subscriptions_after_promotion(was_ephemeral=was_ephemeral)
 
     async def _after_server_activity(self, *, was_ephemeral: bool) -> None:
         """What a client's first message does, for work the server starts itself.
@@ -19886,7 +22615,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
 
         A compaction replaces the model's messages with a summary, so the notes go
         back in as user content on the next prepared turn; the digest in the block
-        keeps it to once per change.
+        keeps it to once per change (MTY-1244).
         """
         text = await scratchpad_block_to_restate(
             storage_root=self._storage_root,
@@ -19910,6 +22639,18 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
     def end_with(self, reason: SessionEndReason) -> None:
         """The session_end reason of this session's coming close."""
         self._end_reason = reason
+
+    async def _close_queue_and_follower(self) -> None:
+        await self._follower.close()
+        if self._prompt_queue is not None:
+            await self._prompt_queue.close()
+
+    async def _close_approval_timeouts(self) -> None:
+        if self._observing_approval_callbacks:
+            self._observing_approval_callbacks = False
+            with contextlib.suppress(Exception):
+                self._session.stop_observing_events(_APPROVAL_TIMEOUT_OBSERVER_ID)
+        await self._approval_timeouts.close()
 
     def _close_smart_approve(self) -> None:
         """Drop the Smart Approve counters of this Session and its subagents.
@@ -19945,15 +22686,18 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         # and runs in the background. The app server waits for it on its way out.
         self.end_session_hooks(end_reason or self._end_reason)
         self._closed = True
+        await self._close_approval_timeouts()
         await self._close_titler()
         self._stop_keep_awake()
         self._stop_turn_end_observers()
         # Before anything that can fail: it must not outlive the session.
-        await self._follower.close()
+        await self._close_queue_and_follower()
         await self._stop_tool_bridge()
         # A reply cut short stays owed in metadata; the next open sends it.
         for reply in tuple(self._replies_in_flight.values()):
             reply.cancel()
+        for reading in tuple(self._listed_child_reads.values()):
+            reading.cancel()
         # One metadata write each: it decides whether a reopen hides the error.
         await asyncio.gather(*self._retried_turn_records, return_exceptions=True)
         self._close_org_config()
@@ -20013,6 +22757,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             if pending is not None:
                 with contextlib.suppress(BaseException):
                     await pending
+        await self.stop_subscriptions()
         await self._cancel_deferred_setup_task()
         # A reopen reads the plugin of each earlier tool call from its record.
         with contextlib.suppress(Exception):
@@ -20669,9 +23414,9 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
 
     async def _prepared_turn_params[
         ParamsT: TurnStartParams | TurnSteerParams | TurnTalkMessageParams
-    ](self, params: ParamsT, *, inject_skill: bool) -> tuple[
-        ParamsT, PluginMentionReport | None
-    ]:
+    ](
+        self, params: ParamsT, *, inject_skill: bool
+    ) -> tuple[ParamsT, PluginMentionReport | None]:
         """The input as the agent gets it, and what its plugin mentions reached:
         the caller reports that once Core took the input.
         """
@@ -20685,9 +23430,9 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             if inject_skill
             else []
         )
+        scratchpad = await self._scratchpad_block()
         loaded = {name for name, _block in invoked}
         hints = [TextContentBlock(text=hint) for hint in plugin_hints(plugins, loaded)]
-        scratchpad = await self._scratchpad_block()
         try:
             # Ahead of the mentioned files, so an image description is steered
             # by what the user typed rather than by an inlined file's contents.
@@ -20995,21 +23740,22 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         ).state
 
     async def seed_persisted_child_states(self) -> None:
-        """Seed child summaries from the root's persisted child records.
+        """List the root's persisted children, as of their last write.
 
         A resume never replays ``child_session_registered`` (children bind lazily),
         so without this the subagent list stays empty until each child is used
-        again. Fresh starts and forks have no persisted children and no-op.
+        again. A child is listed, not read: reading one is for whoever opens it.
+        Fresh starts and forks have no persisted children and no-op.
         """
         if self._host is None:
             return
         try:
-            records = [
-                record
+            records = {
+                record.child_session_id: record
                 for record in self._host.child_session_records(self.session_id)
                 if record.state.type in {"running", "idle", "turn_failed"}
                 and record.child_session_id not in self._child_states
-            ]
+            }
         except Exception as exc:
             # List restoration must never fail the resume itself.
             logger.warning(
@@ -21018,20 +23764,50 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                 exc_info=exc,
             )
             return
-        await asyncio.gather(*(self._seed_child_state(record) for record in records))
+        items: Sequence[HarnessSessionListItem] = ()
+        if records:
+            try:
+                items = (
+                    await harness_call(
+                        self._host.list(
+                            limit=len(records),
+                            session_ids=tuple(records),
+                            parent_session_id=self.session_id,
+                        )
+                    )
+                ).items
+            except Exception as exc:
+                logger.warning(
+                    "Could not list the persisted children of %s; reading them",
+                    self.session_id,
+                    exc_info=exc,
+                )
+        # A store the listing leaves out, say one naming no parent, is read.
+        await asyncio.gather(
+            *(
+                self._seed_child_state(records[child_id])
+                for child_id in records.keys() - {item.session.id for item in items}
+            )
+        )
+        for item in items:
+            record = records.get(item.session.id)
+            if record is None or item.session.id in self._child_states:
+                continue
+            session = public_session(item.session, item.cwd, started_by_session_id=None)
+            self._child_listings[session.id] = session
+            self._child_identities[session.id] = _ChildIdentity(
+                name=record.agent_name,
+                agent_type=record.agent_type or "subagent",
+                spawned_at=session.created_at,
+                agent_name=record.agent_name,
+            )
+        # The child's spawn entry, when the history holds it, names it again.
+        self._child_metadata_history = ()
 
     async def _seed_child_state(self, record: ChildSessionRecord) -> None:
         child_id = record.child_session_id
         try:
-            # Reads of the child answer from this state, so it holds a full page.
-            state = (
-                await self._read_child_response(
-                    HarnessSessionReadParams(
-                        session_id=child_id, history_limit=HISTORY_PAGE_WINDOW + 1
-                    ),
-                    probe_limit=HISTORY_PAGE_WINDOW,
-                )
-            ).state
+            state = await self._read_child_page(child_id)
         except Exception as exc:
             logger.warning(
                 "Skipping unreadable persisted child session %s", child_id, exc_info=exc
@@ -21044,8 +23820,53 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             spawned_at=state.session.created_at,
             agent_name=record.agent_name,
         )
-        # The child's spawn entry, when the history holds it, names it again.
-        self._child_metadata_history = ()
+
+    async def _read_child_page(self, child_id: str) -> PublicSessionState:
+        # Reads of the child answer from this state, so it holds a full page.
+        return (
+            await self._read_child_response(
+                HarnessSessionReadParams(
+                    session_id=child_id, history_limit=HISTORY_PAGE_WINDOW + 1
+                ),
+                probe_limit=HISTORY_PAGE_WINDOW,
+            )
+        ).state
+
+    async def _read_listed_child(self, child_id: str) -> PublicSessionState | None:
+        """Read a child the resume only listed, once however many ask, and
+        keep it with the read children, so later reads answer from it.
+        """
+        if child_id not in self._child_listings:
+            return None
+        reading = self._listed_child_reads.get(child_id)
+        if reading is None:
+            reading = asyncio.ensure_future(self._read_child_page(child_id))
+            self._listed_child_reads[child_id] = reading
+
+            def keep(done: asyncio.Task[PublicSessionState]) -> None:
+                self._listed_child_reads.pop(child_id, None)
+                # Every waiter may have been cancelled: keep the state here.
+                if done.cancelled() or done.exception() is not None:
+                    return
+                self._child_states.setdefault(child_id, done.result())
+                self._child_listings.pop(child_id, None)
+
+            reading.add_done_callback(keep)
+        await asyncio.shield(reading)
+        state = self._child_states.get(child_id)
+        # A read found already done can run before ``keep`` has.
+        return state if state is not None else reading.result()
+
+    def _known_child_sessions(self) -> list[PublicSession]:
+        """Every child this root lists: as read, else as last listed."""
+        return [
+            *(state.session for state in self._child_states.values()),
+            *(
+                session
+                for child_id, session in self._child_listings.items()
+                if child_id not in self._child_states
+            ),
+        ]
 
     async def _read_child_response(
         self, params: HarnessSessionReadParams, *, probe_limit: int | None = None
@@ -21115,7 +23936,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         # The Harness carries open callbacks outside persisted history; Vibe's
         # public replica carries them as entries. A resync must retain them.
         state = with_callbacks_in_history(state)
-        # The in-memory copy keeps a head and a tail of large texts;
+        # MTY-1251: the in-memory copy keeps a head and a tail of large texts;
         # the session store keeps the full text.
         state = with_retained_history(state, self._output_retention_limits())
         return response.model_copy(update={"state": state})
@@ -21127,7 +23948,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
     async def _diagnostics_memory_snapshot(
         self, params: DiagnosticsMemorySnapshotParams
     ) -> DiagnosticsMemorySnapshotResponse:
-        # The census walks every gc-tracked object, so it runs off
+        # MTY-1251: the census walks every gc-tracked object, so it runs off
         # the event loop; the session fields read the retained in-memory copy.
         snapshot = await asyncio.to_thread(
             memory_snapshot, params.tracemalloc, params.stop_tracemalloc
@@ -21152,7 +23973,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         projected_history: ProjectedHistory | None = None,
     ) -> SessionReadResponse:
         """The root's read response for ``snapshot``, with this session's metadata."""
-        return read_response(
+        response = read_response(
             snapshot,
             self.cwd,
             event_id=self._event_id if event_id is None else event_id,
@@ -21168,6 +23989,29 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             plugin_owners=self._plugin_owners,
             started_by_session_id=self._session.started_by_session_id,
             uncommitted=self._context.uncommitted_turns.flag_for(self.session_id),
+        )
+        if self._prompt_queue is None:
+            return response
+        return response.model_copy(
+            update={"state": self._with_prompt_queue(response.state)}
+        )
+
+    def _with_prompt_queue(self, state: PublicSessionState) -> PublicSessionState:
+        """The app server's queue, and the queued prompt behind each Turn."""
+        queue = self._prompt_queue
+        if queue is None:
+            return state
+        turns = [
+            turn.model_copy(
+                update={
+                    "queue_item_id": queue.queue_item_for(turn.id, turn.input_entry_id)
+                    or turn.queue_item_id
+                }
+            )
+            for turn in state.turns or []
+        ]
+        return state.model_copy(
+            update={"turn_queue": self._public_prompt_queue(), "turns": turns}
         )
 
     def _public_worktree(self) -> PublicSessionWorktree | None:
@@ -21501,6 +24345,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             state = state.model_copy(update={"event_id": previous.event_id + 1})
             registered.append(replace(snapshot_event(state), child_session=True))
         self._child_states[child_session_id] = state
+        self._child_listings.pop(child_session_id, None)
         current = self._state_with_child_summaries(root_state)
         translated, current = self._child_summary_events(root_state, current)
         return (
@@ -21532,6 +24377,9 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         # events from the parent stream.
         if raw_child_event.get("type") == CLASSIFICATION_EVENT_TYPE:
             self._emit_classification_telemetry(raw_child_event)
+            return [], root_state, _required_event_id(event, "child wrapper")
+        if raw_child_event.get("type") == GATE_EVENT_TYPE:
+            self._record_gate(child_session_id, raw_child_event)
             return [], root_state, _required_event_id(event, "child wrapper")
         authorization = await self._authorization_event(
             raw_child_event, session_id=child_session_id
@@ -21581,7 +24429,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         if active is None or active not in self._goal_clock.turns:
             return [], root_state
         with self._translating_goal_update():
-            tokens = billable_tokens(root_state, self._child_states.values())
+            tokens = billable_tokens(root_state, self._known_child_sessions())
             used, time_ms = self._goal_clock.progress(active, tokens)
             try:
                 await self._goal.turn_progressed(active, tokens=used, time_ms=time_ms)
@@ -21613,10 +24461,8 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         gone = self._gone_child_ids()
         children = sorted(
             (
-                self._child_summary(
-                    child_state.session, gone=child_state.session.id in gone
-                )
-                for child_state in self._child_states.values()
+                self._child_summary(session, gone=session.id in gone)
+                for session in self._known_child_sessions()
             ),
             key=lambda child: (child.created_at, child.id),
         )
@@ -21630,7 +24476,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         return self._workflow_todo_mirror
 
     def _observe_workflow_starts(self, history: Sequence[PublicHistoryEntry]) -> None:
-        """Record which run a session's ``workflows_start`` call began.
+        """Record which run a session's ``workflows_start`` call began (MTY-1241).
 
         The run id rides the tool result, so the feed mirror knows which
         session's todo list a run's phases belong to.
@@ -21718,7 +24564,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             self._entry_dumps.pop(child_id, None)
 
     def _gone_child_ids(self) -> frozenset[str]:
-        if self._host is None or not self._child_states:
+        if self._host is None or not (self._child_states or self._child_listings):
             return frozenset()
         try:
             records = self._host.child_session_records(self.session_id)
@@ -21736,7 +24582,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             record.child_session_id
             for record in records
             if record.state.type in _GONE_CHILD_STATES
-        ) | (self._child_states.keys() - recorded)
+        ) | ((self._child_states.keys() | self._child_listings.keys()) - recorded)
 
     def _child_summary(
         self, session: PublicSession, *, gone: bool = False
@@ -21940,7 +24786,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         self, previous: PublicSessionState, current: PublicSessionState
     ) -> PublicSessionState:
         self._goal_clock.observe_callbacks(bool(self._open_callbacks))
-        tokens = billable_tokens(current, self._child_states.values())
+        tokens = billable_tokens(current, self._known_child_sessions())
         # Every turn is clocked from its start, so a goal the model creates
         # mid-turn is charged the whole turn.
         idle = (
@@ -21996,7 +24842,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         if turn.status is PublicTurnStatus.IN_PROGRESS or turn.id in previous_turns:
             self._goal_clock.start(turn.id, tokens)
             return
-        before = billable_tokens(previous, self._child_states.values())
+        before = billable_tokens(previous, self._known_child_sessions())
         self._goal_clock.start(
             turn.id, min(before, tokens), elapsed_s=_turn_duration_ms(turn) / 1000
         )
@@ -22029,7 +24875,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         }
         if not pending:
             return state
-        tokens = billable_tokens(state, self._child_states.values())
+        tokens = billable_tokens(state, self._known_child_sessions())
         with self._translating_goal_update():
             for turn_id in sorted(pending):
                 turn = shown.get(turn_id)
@@ -22227,9 +25073,46 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                 self._record_interrupt_reason(state.latest_turn.id, reason)
         self._record_tool_telemetry(state)
         self._record_compaction_telemetry(state)
+        self._record_talk_hold_state(state)
         self._collect_pending_shell_effects(state)
         self._forward_request_sent()
         self._forward_malformed_tool_calls()
+
+    def _record_talk_hold_state(self, state: HarnessPublicSessionState) -> None:
+        """Emit the opened and dissolved events the held turn's state reports.
+
+        The hold opens only at a tool boundary, so ``opened`` is read from the
+        state that first reports the turn held, and ``dissolved`` from the
+        state that ends it without a resume (MTY-1469, C-65).
+        """
+        if not self._talk_holds:
+            return
+        latest = state.latest_turn
+        if latest is None:
+            return
+        hold = self._talk_holds.get(latest.id)
+        if hold is None:
+            return
+        if latest.status == "in_progress":
+            # The held flag rides on the running turn only; a runtime without
+            # the talk hold reports none, which reads as not held.
+            if bool(getattr(latest, "held", False)) and hold.opened_at is None:
+                hold.opened_at = time.monotonic()
+                self._session_telemetry.record_talk_hold_opened(
+                    session_id=self.session_id,
+                    turn_id=hold.turn_id,
+                    origin=hold.origin,
+                    waited_ms=int((hold.opened_at - hold.requested_at) * 1000),
+                )
+            return
+        del self._talk_holds[latest.id]
+        self._session_telemetry.record_talk_hold_dissolved(
+            session_id=self.session_id,
+            turn_id=hold.turn_id,
+            origin=hold.origin,
+            held_ms=self._held_ms(hold),
+            cause="interrupt" if latest.status == "interrupted" else "turn_end",
+        )
 
     def _track_context_tokens(self, state: PublicSessionState) -> None:
         """Track the context size so the next compaction can report what it replaced.
@@ -22259,6 +25142,9 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                 if app_event.turn.session_id == self.session_id:
                     self.refresh_pull_requests(full=True)
                     self._schedule_turn_end_pr_discovery()
+                    self.subscription_turn_ended(
+                        completed=app_event.turn.status is PublicTurnStatus.COMPLETED
+                    )
                 self._notify_turn_ended(app_event.turn, current)
                 self._record_turn_failure(app_event.turn)
             if isinstance(app_event, TurnCompleted) and updated:
@@ -22315,6 +25201,40 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             effect = _terminal_shell_effect(raw_entry)
             if effect is not None:
                 self._processed_effect_ids.add(effect.effect_id)
+
+    def _subscriptions_config(self) -> VibeConfigSchema:
+        return self._context.config_orchestrator.config
+
+    def _config_changes(self) -> ConfigChanges:
+        return self._context.config_changes
+
+    def _runs_in_desktop(self) -> bool:
+        return (
+            self._adapter_config.sandbox is None
+            and self._launch_context is not None
+            and self._launch_context.agent_entrypoint == "desktop"
+        )
+
+    def _runs_on_local_runtime(self) -> bool:
+        return self.runtime_host.runtime_type == "local"
+
+    async def _recent_user_messages(
+        self, window: int
+    ) -> tuple[list[Mapping[str, object]], bool]:
+        """The user messages among the latest ``window`` history entries, as on
+        the wire, and whether older history exists.
+        """
+        if self._api_path is not None:
+            read = await self._api_path.read_window(window)
+            history, older = read.history, read.history_before_cursor
+        else:
+            state = await self._read_page_state(self.session_id, window)
+            history, older = state.history or [], state.history_before_cursor
+        return [
+            entry.model_dump(mode="json", by_alias=True)
+            for entry in history
+            if isinstance(entry, PublicMessageEntry) and entry.role == "user"
+        ], older is not None
 
     def _pr_monitoring_enabled(self) -> bool:
         return bool(self._context.config_orchestrator.config.enable_pr_monitoring)
@@ -22475,6 +25395,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             self._watching_pull_requests = True
             cache.own(self, self._pull_request_read, attached=True)
         cache.watch(self, self.session_id, self._artifact_service.watched())
+        self.evaluate_cached_subscriptions()
 
     def _release_pull_requests(self) -> None:
         if self._watching_pull_requests:
@@ -22528,6 +25449,13 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             telemetry.record_artifact_synced(
                 provider=artifact.provider, trigger="poll", changed=True
             )
+        # Every read, not only a changed one: activity never marks a read
+        # changed, and the ledger drops what was already handled.
+        self.subscription_read(read)
+        if update.changed and self.subscriptions_available():
+            # A PR's first read can tell it is a fork's: clients learn which
+            # PRs can be auto-fixed.
+            self._spawn_subscription_task(self._emit_subscriptions_updated())
         if update.changed and read.snapshot.state in {"merged", "closed"}:
             # Discovery skips a branch while its PR is open, and the turn-end
             # pass may have run before this read: a new PR on the branch
@@ -22692,67 +25620,31 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             tool = _terminal_tool_effect(raw_entry)
             if tool is None or not self._session_telemetry.claim(tool.effect_id):
                 continue
+            gate_record = self._gate_record(self.session_id, tool.effect_id, pop=True)
             self._session_telemetry.record_tool_call_finished(
-                tool_name=tool.tool_name,
-                status=tool.status,
+                **tool.properties(),
                 agent_profile_name=agent_profile_name,
                 approval_policy=approval_policy,
-                nb_files_created=tool.nb_files_created,
-                nb_files_modified=tool.nb_files_modified,
-                file_extension=tool.file_extension,
                 message_id=message_id,
-                decision=tool.decision,
-                approval_type=tool.approval_type,
-                approval_source=tool.approval_source,
-                error_code=tool.error_code,
-                error_reason=tool.error_reason,
                 shell_call=self._shell_call_quality(raw_entry),
+                approval_reason=(
+                    gate_record.approval_reason
+                    if gate_record is not None
+                    else _UNGATED_APPROVAL_REASONS.get((
+                        tool.approval_type,
+                        tool.approval_source,
+                    ))
+                ),
+                grant_scope_kind=(
+                    gate_record.grant_scope_kind if gate_record is not None else None
+                ),
             )
 
     def _shell_call_quality(self, raw_entry: object) -> ShellCallQuality | None:
-        """The content-free quality signals of a terminal shell call, else None.
-
-        Called once per effect, in the order effects settle: it remembers the
-        calls of the turn so a later one can tell whether it repeats any of them.
-        """
-        shell = _terminal_shell_effect(raw_entry)
-        if shell is None:
+        if _terminal_shell_effect(raw_entry) is None:
             return None
-        turn_id = _entry_turn_id(raw_entry)
-        folded = _fold_shell_command(shell.command)
-        repeat_kind: ShellRepeatKind | None = None
-        # A call outside any turn repeats nothing and leaves the turn's memory.
-        if turn_id is not None:
-            if self._turn_shell_calls is None or self._turn_shell_calls[0] != turn_id:
-                self._turn_shell_calls = (turn_id, set(), set())
-            _, commands, folded_commands = self._turn_shell_calls
-            if shell.command in commands:
-                repeat_kind = "exact"
-            elif folded in folded_commands:
-                repeat_kind = "path_respelled"
-            commands.add(shell.command)
-            folded_commands.add(folded)
-        skipped = _TOOL_EFFECT_STATUS.get(shell.status) == "skipped"
-        return ShellCallQuality(
-            command_environment=self._context.permissions.command_environment,
-            drive_path_forms=tuple(
-                form
-                for form, pattern in _DRIVE_PATH_FORMS
-                if pattern.search(shell.command)
-            ),
-            is_stderr_discarded=_STDERR_DISCARD.search(shell.command) is not None,
-            # A skipped or cancelled call (the event's ``skipped`` status) may
-            # never have run, and an interrupt cuts its output short: there is
-            # no full output to call empty.
-            is_output_empty=None
-            if skipped
-            else not (shell.stdout.strip() or shell.stderr.strip()),
-            # A timeout reports a non-zero code too (-1, or the signal's);
-            # unknown when the call reported no exit code (a tool error).
-            is_exit_nonzero=None
-            if skipped or shell.returncode is None
-            else shell.returncode != 0,
-            repeat_kind=repeat_kind,
+        return self._shell_telemetry.quality(
+            raw_entry, self._context.permissions.command_environment
         )
 
     def _effect_message_id(self, raw_entry: object) -> str | None:
@@ -23105,13 +25997,55 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
 
         Returns whether the event was a classification (and therefore consumed).
         """
-        if event.get("type") != CLASSIFICATION_EVENT_TYPE:
+        event_type = event.get("type")
+        if event_type == CLASSIFICATION_EVENT_TYPE:
+            self._emit_classification_telemetry(event)
+        elif event_type == GATE_EVENT_TYPE:
+            # A subagent's Runtime names its own session; the root's may not.
+            session_id = event.get("session_id")
+            self._record_gate(
+                session_id if isinstance(session_id, str) else self.session_id, event
+            )
+        else:
             return False
-        self._emit_classification_telemetry(event)
         watermark = event.get("eventId")
         if isinstance(watermark, int):
             await self._mark_harness_event_observed(watermark)
         return True
+
+    def _record_gate(self, session_id: str, event: Mapping[str, object]) -> None:
+        """Keep why the gate decided a call until that call's events report it."""
+        record = _GateRecord.read(event)
+        if record is None:
+            return
+        if session_id != self.session_id and record.approval_reason not in (
+            _PROMPT_SOURCES
+        ):
+            # Only a subagent's prompt answer reads its record: it has no
+            # ``tool_call_finished`` here to take the rest.
+            return
+        key = (session_id, record.effect_id)
+        earlier = self._gate_records.get(key)
+        if (
+            earlier is not None
+            and earlier.approval_reason in _PROMPT_SOURCES
+            and record.approval_reason in _AUTO_RUN_REASONS
+        ):
+            # A hook asked before the gate allowed: the call was still asked about.
+            return
+        if earlier is None and len(self._gate_records) >= _GATE_RECORDS_LIMIT:
+            # Calls whose events never come (a subagent's finished calls, a
+            # prompt the turn abandoned) must not grow this for the session.
+            del self._gate_records[next(iter(self._gate_records))]
+        self._gate_records[key] = record
+
+    def _gate_record(
+        self, session_id: str, entry_id: str | None, *, pop: bool = False
+    ) -> _GateRecord | None:
+        if entry_id is None:
+            return None
+        key = (session_id, entry_id)
+        return self._gate_records.pop(key, None) if pop else self._gate_records.get(key)
 
     def _emit_classification_telemetry(self, event: Mapping[str, object]) -> None:
         """Forward one harness smart-approve classification to product analytics."""
@@ -23162,11 +26096,21 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         raw_callback = event.get("callback")
         if not isinstance(raw_callback, dict):
             raise_unsupported("a Harness callback event without callback data")
-        callback = project_history_entry(
-            raw_callback, display_roots_for(self.cwd, self._workspace_roots())
-        )
-        if not isinstance(callback, PublicCallbackEntry):
-            raise_unsupported("a Harness callback event with a non-callback entry")
+        if event_type == "callback_resolved":
+            raw_session_id = raw_callback.get("sessionId")
+            raw_callback_id = raw_callback.get("callbackId") or raw_callback.get("id")
+            if isinstance(raw_session_id, str) and isinstance(raw_callback_id, str):
+                expired_reason = self._timed_out_callbacks.pop(
+                    (raw_session_id, raw_callback_id), None
+                )
+                if expired_reason is not None and _matches_timeout_denial(
+                    raw_callback, expired_reason
+                ):
+                    raw_callback = {
+                        **raw_callback,
+                        "state": {"status": "expired", "reason": expired_reason},
+                    }
+        callback = self._projected_callback(raw_callback)
         callback_key = (callback.session_id, callback.id)
         # A child registered later has no sequence yet to number its entry on.
         has_sequence = (
@@ -23174,16 +26118,46 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             or callback.session_id in self._child_states
         )
         if event_type == "callback_requested":
-            if callback_key not in self._open_callbacks:
+            is_local_approval = (
+                isinstance(callback.detail, ApprovalCallbackDetail)
+                and not self._uses_approval_gate()
+            )
+            fast_failing = (
+                is_local_approval and self._approval_timeout_state.fast_failing()
+            )
+            if not fast_failing and callback_key not in self._notified_callbacks:
+                self._notified_callbacks.add(callback_key)
                 self._notify_callback_opened(callback)
             self._open_callbacks[callback_key] = callback
+            if is_local_approval:
+                self._approval_timeouts.watch(
+                    callback.session_id,
+                    callback.callback_id,
+                    opened_at_ms=callback.created_at,
+                )
+            if fast_failing and callback_key not in self._shown_callbacks:
+                self._hidden_fast_fail_callbacks.add(callback_key)
+                return []
+            self._hidden_fast_fail_callbacks.discard(callback_key)
+            self._shown_callbacks.add(callback_key)
             requested = SessionBackendEvent(event=CallbackRequested(callback))
-            if not has_sequence:
-                return [requested]
-            return [self._history_event(HistoryEntryAdded(callback)), requested]
+            return (
+                [self._history_event(HistoryEntryAdded(callback)), requested]
+                if has_sequence
+                else [requested]
+            )
         previous_callback = self._open_callbacks.pop(callback_key, callback)
+        self._callback_inputs.pop(callback_key, None)
+        self._approval_timeouts.cancel(callback.session_id, callback.callback_id)
+        self._notified_callbacks.discard(callback_key)
+        self._shown_callbacks.discard(callback_key)
         self._reported_approval_answers.discard(callback_key)
-        if not has_sequence:
+        self._recorded_approval_grants.pop(
+            (callback.session_id, callback.callback_id), None
+        )
+        was_hidden = callback_key in self._hidden_fast_fail_callbacks
+        self._hidden_fast_fail_callbacks.discard(callback_key)
+        if not has_sequence or was_hidden:
             return []
         # The Harness persists a settled question in history; its next state
         # update must read as already delivered, not as a new entry.
@@ -23227,8 +26201,10 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         # A live read serves this state with this event's id as its watermark,
         # so it must show the callback open, or no longer open, already.
         callbacks = [c for c in child.active_callbacks if c.id != event.entry.id]
-        if isinstance(event, HistoryEntryAdded) and isinstance(
-            event.entry, PublicCallbackEntry
+        if (
+            isinstance(event, HistoryEntryAdded)
+            and isinstance(event.entry, PublicCallbackEntry)
+            and isinstance(event.entry.state, OpenCallbackState)
         ):
             callbacks.append(event.entry)
         self._child_states[session_id] = child.model_copy(
@@ -23286,6 +26262,56 @@ class _PendingShellEffect:
     stderr: str
     status: str
     returncode: int | None = None
+
+
+class _ShellTelemetry:
+    def __init__(self) -> None:
+        self.calls: tuple[str, set[str], set[str]] | None = None
+
+    def quality(
+        self,
+        raw_entry: object,
+        command_environment: Literal["unix", "git_bash", "powershell"],
+    ) -> ShellCallQuality | None:
+        shell = _terminal_shell_effect(raw_entry)
+        if shell is None:
+            return None
+        turn_id = _entry_turn_id(raw_entry)
+        folded = _fold_shell_command(shell.command)
+        repeat_kind: ShellRepeatKind | None = None
+        # A call outside any turn repeats nothing and leaves the turn's memory.
+        if turn_id is not None:
+            if self.calls is None or self.calls[0] != turn_id:
+                self.calls = (turn_id, set(), set())
+            _, commands, folded_commands = self.calls
+            if shell.command in commands:
+                repeat_kind = "exact"
+            elif folded in folded_commands:
+                repeat_kind = "path_respelled"
+            commands.add(shell.command)
+            folded_commands.add(folded)
+        skipped = _TOOL_EFFECT_STATUS.get(shell.status) == "skipped"
+        return ShellCallQuality(
+            command_environment=command_environment,
+            drive_path_forms=tuple(
+                form
+                for form, pattern in _DRIVE_PATH_FORMS
+                if pattern.search(shell.command)
+            ),
+            is_stderr_discarded=_STDERR_DISCARD.search(shell.command) is not None,
+            # A skipped or cancelled call (the event's ``skipped`` status) may
+            # never have run, and an interrupt cuts its output short: there is
+            # no full output to call empty.
+            is_output_empty=None
+            if skipped
+            else not (shell.stdout.strip() or shell.stderr.strip()),
+            # A timeout reports a non-zero code too (-1, or the signal's);
+            # unknown when the call reported no exit code (a tool error).
+            is_exit_nonzero=None
+            if skipped or shell.returncode is None
+            else shell.returncode != 0,
+            repeat_kind=repeat_kind,
+        )
 
 
 def _terminal_shell_effect(entry: object) -> _PendingShellEffect | None:
@@ -23406,6 +26432,21 @@ def _shell_effect_output_texts(raw_output: object) -> tuple[str, str]:
         stdout_text = transcript
     stderr_text = stderr if isinstance(stderr, str) else ""
     return stdout_text, stderr_text
+
+
+def _pinned_model_key(schema: VibeConfigSchema, value: str) -> str:
+    """The model key a target Session's model pin names.
+
+    One saved without a model pin names the model its runtime runs by the
+    provider's model name (``TargetRuntimeHost.session_pins``): it is the first
+    model of the config with that name. Any other value is kept. A local
+    Session's pin is restored as saved: one naming no model is dropped.
+    """
+    if schema.resolve_model_name(value) in schema.models:
+        return value
+    return next(
+        (key for key, model in schema.models.items() if model.name == value), value
+    )
 
 
 def _moved_only_active_model(before: VibeConfigSchema, after: VibeConfigSchema) -> bool:
@@ -23536,6 +26577,55 @@ _TOOL_EFFECT_STATUS: Final[dict[str, Literal["success", "failure", "skipped"]]] 
 }
 
 
+_GATE_RECORDS_LIMIT: Final = 1024
+_REMEMBERING_DECISIONS: Final = frozenset({
+    ApprovalDecisionType.APPROVE_FOR_SESSION,
+    ApprovalDecisionType.APPROVE_PERMANENTLY,
+})
+# The gates whose remembered answer covers the exact call: a guard's always,
+# and an unknown gate's, which is held as the guard's.
+_CALL_REMEMBERING_GATES: Final = frozenset({
+    ApprovalGate.CLASSIFY,
+    ApprovalGate.GUARD,
+    ApprovalGate.UNKNOWN,
+})
+_PROMPT_SOURCES: Final = frozenset(get_args(PromptSource.__value__))
+_AUTO_RUN_REASONS: Final = frozenset(get_args(AutoRunReason.__value__))
+
+# A call no gate decided ran on its tool's own policy (a process poll smart
+# approve clears among them) or on the session's bypass.
+_UNGATED_APPROVAL_REASONS: Final[Mapping[tuple[str | None, str | None], str]] = {
+    ("always", "config"): "tool_policy",
+    ("always", "smart"): "tool_policy",
+    ("always", "bypass"): "bypass",
+}
+
+
+def _optional_str(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+@dataclass(frozen=True, slots=True)
+class _GateRecord:
+    effect_id: str
+    approval_reason: str
+    grant_scope_kind: str | None
+    classifier_risk_level: str | None
+
+    @classmethod
+    def read(cls, event: Mapping[str, object]) -> _GateRecord | None:
+        entry_id = event.get("entry_id")
+        reason = event.get("approval_reason")
+        if not isinstance(entry_id, str) or not isinstance(reason, str):
+            return None
+        return cls(
+            effect_id=entry_id,
+            approval_reason=reason,
+            grant_scope_kind=_optional_str(event.get("grant_scope_kind")),
+            classifier_risk_level=_optional_str(event.get("classifier_risk_level")),
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class _ToolCallTelemetry:
     effect_id: str
@@ -23549,6 +26639,19 @@ class _ToolCallTelemetry:
     approval_source: Literal["config", "smart", "user", "bypass", "never"] | None
     error_code: str | None = None
     error_reason: str | None = None
+
+    def properties(self) -> dict[str, Any]:
+        properties = asdict(self)
+        properties.pop("effect_id")
+        return properties
+
+
+@dataclass(frozen=True, slots=True)
+class _CompactionTelemetry:
+    checkpoint_id: str
+    trigger: str
+    succeeded: bool
+    reason: Literal["tool_call", "empty_summary"] | None
 
 
 # `details` is untyped, and a client or MCP failure may put any text there.
@@ -23758,14 +26861,6 @@ def _terminal_tool_effect(  # noqa: PLR0914
     )
 
 
-@dataclass(frozen=True, slots=True)
-class _CompactionTelemetry:
-    checkpoint_id: str
-    trigger: str
-    succeeded: bool
-    reason: Literal["tool_call", "empty_summary"] | None
-
-
 def _terminal_compaction_effect(entry: object) -> _CompactionTelemetry | None:
     """Reconstruct a terminal compaction from its history checkpoint.
 
@@ -23904,11 +26999,15 @@ def _session_cwd(options: SessionOptions) -> str:
 
 
 def _continue_candidates(sessions: list[PublicSession]) -> list[PublicSession]:
-    return [session for session in sessions if session.archived_at is None]
+    return [
+        session
+        for session in sessions
+        if session.archived_at is None and session.read_only_reason is None
+    ]
 
 
 def _terminal_seat(
-    options: SessionOptions, context: UnifiedSessionContext
+    options: SessionOptions, context: UnifiedSessionContext | UnifiedReadContext
 ) -> TerminalSeat | None:
     if options.terminal_key is None or not context.session_logging_enabled:
         return None
@@ -23976,6 +27075,7 @@ async def _config_read_response(
     harness_files: HarnessFilesManager,
     *,
     sandbox: SandboxSessionSkills | None = None,
+    credentials: PlatformCredentialProviderFactory | None = None,
 ) -> ConfigReadResponse:
     """A sandboxed session's skill count includes the project skills its ``sandbox``
     holds.
@@ -23989,6 +27089,7 @@ async def _config_read_response(
             config,
             active_model_pinned=active_model_is_pinned(orchestrator),
             image_fallback=True,
+            credentials=credentials,
         ),
         skills_count=len(skills),
         hooks_count=len(
@@ -24389,6 +27490,23 @@ def _entry_loaded_skill(entry: PublicHistoryEntry, *, name: str, marker: str) ->
     )
 
 
+def _selection_pins(agents: AgentManager) -> dict[SessionPin, str]:
+    """The running agent and approval policy, as their pins.
+
+    On the default agent only the agent pin names something, and it holds the
+    policy: a build from before agents and policies split reads that back as
+    its mode and rewrites only that pin, so a second pin could disagree with
+    its last pick. A custom agent, which those builds cannot run, names its
+    policy apart.
+    """
+    agent, policy = agents.active_agent.name, agents.active_policy.name
+    on_default = agent == BuiltinAgentName.DEFAULT
+    return {
+        SessionPin.APPROVAL_POLICY: "" if on_default else policy,
+        SessionPin.AGENT_NAME: policy if on_default else agent,
+    }
+
+
 class _NamedPolicies:
     """Every name that names a policy, available or not: a saved policy the
     config now leaves out is still a policy, never an agent.
@@ -24661,6 +27779,17 @@ def _excluded_session_projects(
     }
 
 
+def _authored_callback_result(
+    params: CallbackResultParams, answered_by: str | None
+) -> AuthoredCallbackResultParams:
+    return AuthoredCallbackResultParams.model_validate({
+        **params.model_dump(mode="json", by_alias=True),
+        # The author comes from the connection, never the payload; a
+        # missing value fails closed as "unclaimed", never "user".
+        "answeredBy": answered_by or "unclaimed",
+    })
+
+
 def _project_listed_row(
     storage_root: str,
     item: HarnessSessionListItem,
@@ -24668,8 +27797,8 @@ def _project_listed_row(
     *,
     uncommitted: UncommittedTurn | None = None,
 ) -> ListedRow:
-    # Without pins: a listing feeds a session list, not a composer, and reading
-    # one costs a full Harness catalogue parse per row.
+    # The model and reasoning effort come with the item; the agent and approval
+    # policy stay out, since naming them builds the agent catalogue for each row.
     session_dir = unified_session_dir(storage_root, item.session.id)
     metadata_signature = file_signature(session_dir / METADATA_FILENAME)
     loops_path = session_dir / SCHEDULED_LOOPS_FILE
@@ -24683,7 +27812,7 @@ def _project_listed_row(
         and prior.goal_signature == goal_signature
         and prior.item == item
     ):
-        # The flag changes without any file signature changing, so a
+        # MTY-1249: the flag changes without any file signature changing, so a
         # cached row still refreshes it.
         if prior.public.uncommitted == uncommitted:
             return prior
@@ -24699,6 +27828,11 @@ def _project_listed_row(
         goal=read_stored_goal(stored_goal_path),
         started_by_session_id=item.started_by_session_id,
         uncommitted=uncommitted,
+        pins=SessionPins(
+            model=item.active_model or None,
+            reasoning_effort=item.reasoning_effort or None,
+        ),
+        read_only_reason=item.read_only_reason,
     )
     return ListedRow(
         item=item,
@@ -24813,8 +27947,11 @@ def _harness_connector_selection(
 
 
 class _HarnessMCPAuthorizationProviderAdapter(HarnessMCPAuthorizationProvider):
-    def __init__(self, provider: MCPAuthorizationProvider) -> None:
+    def __init__(
+        self, provider: MCPAuthorizationProvider, *, principal_scope: str = ""
+    ) -> None:
         self._provider = provider
+        self._principal_scope = principal_scope
         self._plugin_server_names: frozenset[str] = frozenset()
 
     def update_plugin_server_names(self, catalog: ResolvedMCPCatalog) -> None:
@@ -24826,7 +27963,11 @@ class _HarnessMCPAuthorizationProviderAdapter(HarnessMCPAuthorizationProvider):
         self, reference: HarnessMCPAuthorizationRef
     ) -> HarnessMCPAuthorizationSnapshot | HarnessMCPAuthorizationRequired:
         result = await self._provider.resolve(
-            _app_authorization_ref(reference, self._plugin_server_names)
+            _app_authorization_ref(
+                reference,
+                self._plugin_server_names,
+                principal_scope=self._principal_scope,
+            )
         )
         return _harness_authorization_result(result)
 
@@ -24840,7 +27981,11 @@ class _HarnessMCPAuthorizationProviderAdapter(HarnessMCPAuthorizationProvider):
         if reason not in {"http_unauthorized", "mcp_unauthorized"}:
             raise ValueError("Unsupported MCP authorization rejection reason")
         result = await self._provider.reject(
-            _app_authorization_ref(reference, self._plugin_server_names),
+            _app_authorization_ref(
+                reference,
+                self._plugin_server_names,
+                principal_scope=self._principal_scope,
+            ),
             observed_connection_revision=observed_connection_revision,
             reason=cast(Any, reason),
         )
@@ -24850,6 +27995,8 @@ class _HarnessMCPAuthorizationProviderAdapter(HarnessMCPAuthorizationProvider):
 def _app_authorization_ref(
     reference: HarnessMCPAuthorizationRef,
     plugin_server_names: frozenset[str] = frozenset(),
+    *,
+    principal_scope: str = "",
 ) -> MCPAuthorizationRef:
     owner: MCPCatalogOwner = (
         "plugin" if reference.server_name in plugin_server_names else "config"
@@ -24860,6 +28007,7 @@ def _app_authorization_ref(
         kind=reference.kind,
         descriptor_revision=reference.descriptor_revision,
         owner=owner,
+        principal_scope=principal_scope,
     )
 
 
@@ -24882,7 +28030,7 @@ def _harness_authorization_result(
 
 def _input_command_specs() -> tuple[list[InputCommandSpec], dict[str, list[str]]]:
     """The slash-command registry (aliases, help text, fixed argument value
-    sets), serialized for ``input/resources/read``.
+    sets), serialized for ``input/resources/read`` (MTY-1245, MTY-1252).
     Static, so every read path serves the same lists whether or not the
     session has a live adapter.
     """
@@ -25159,6 +28307,21 @@ def _with_folder_facts(
     if cwd in missing:
         update["cwd_missing"] = True
     return session.model_copy(update=update) if update else session
+
+
+def _matches_timeout_denial(raw_callback: Mapping[str, object], reason: str) -> bool:
+    state = raw_callback.get("state")
+    if not isinstance(state, Mapping) or state.get("status") != "answered":
+        return False
+    output = state.get("output")
+    if not isinstance(output, Mapping):
+        return False
+    decision = output.get("decision")
+    if isinstance(decision, Mapping):
+        decision = decision.get("type")
+    return decision == "deny" and (
+        output.get("reason") == reason or output.get("feedback") == reason
+    )
 
 
 __all__ = [

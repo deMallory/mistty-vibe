@@ -1,5 +1,7 @@
 //! Tool-approval callback wire types.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -23,6 +25,19 @@ pub struct ApprovalDetail {
     pub path_scope_choices: Vec<String>,
     #[serde(default)]
     pub grant_ttl_hours: Option<f64>,
+    #[serde(default)]
+    pub choices: Vec<String>,
+    /// Keyed by the remembering answer's wire name.
+    #[serde(default)]
+    pub grant_scopes: HashMap<String, Vec<GrantScope>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct GrantScope {
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub subject: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

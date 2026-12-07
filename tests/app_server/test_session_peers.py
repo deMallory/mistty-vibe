@@ -17,6 +17,7 @@ from mistralai_vibe_local_harness.protocol import (
     RustToolFailedEvent,
     RustToolSucceededEvent,
 )
+from mistralai_vibe_local_harness.vibe._storage import SessionLease
 from tests.app_server.test_unified_harness_backend_adapter import _BOT_HOSTS
 from tests.conftest import build_test_vibe_config
 from tests.stubs.fake_config_orchestrator import FakeConfigOrchestrator
@@ -53,7 +54,6 @@ from vibe.app_server._session_spawn import MAX_SESSION_HOPS, MAX_TURN_STARTED_SE
 from vibe.app_server._turns_in_flight_peers import HELD_TIMEOUT_S
 from vibe.app_server._unified_permissions import UnifiedPermissionResolver
 from vibe.app_server.protocol import (
-    PEER_SEND_NOT_DELIVERED_IN_TIME,
     CallbackResultParams,
     ClientCapabilities,
     PeerSessionArchived,
@@ -84,7 +84,6 @@ from vibe.app_server.protocol import (
     SessionPeerWaitingParams,
 )
 from vibe.core.config.harness_files import HarnessFilesManager
-from vibe.core.session.session_lease import SessionLease
 from vibe.core.tools.base import ToolPermission
 from vibe.core.tools.manager import ToolManager
 from vibe.core.tools.permissions import PermissionStore
@@ -2282,7 +2281,9 @@ async def test_peer_rename_execution_honors_default_and_explicit_permissions(
     peers = _FakePeers()
     prompts = []
 
-    async def request_approval(action, _reason, _required):
+    async def request_approval(
+        action, _reason, _required, *, can_remember=True, gate="ask"
+    ):
         prompts.append(action)
         return ApprovalGrant.ONCE
 
@@ -2324,6 +2325,184 @@ async def test_peer_rename_execution_honors_default_and_explicit_permissions(
             assert result.result.error.code == "tool_denied"
     finally:
         await process.close()
+
+
+class TestPeerGrantStore:
+    def test_grant_powers_revoke_round_trip(self, tmp_path: Path) -> None:
+        store = _session_peers.PeerGrantStore(tmp_path)
+        assert store.powers_for("holder", "target") == frozenset()
+
+        store.grant("holder", "target", ["answer_question", "approve"])
+
+        assert store.powers_for("holder", "target") == frozenset({
+            "answer_question",
+            "approve",
+        })
+        assert store.powers_for("other", "target") == frozenset()
+        assert store.powers_for("holder", "other-target") == frozenset()
+
+        assert store.revoke("holder", "target") is True
+        assert store.powers_for("holder", "target") == frozenset()
+        assert store.revoke("holder", "target") is False
+
+    def test_regrant_replaces_the_holders_powers(self, tmp_path: Path) -> None:
+        store = _session_peers.PeerGrantStore(tmp_path)
+        store.grant("holder", "target", ["approve"])
+        store.grant("holder", "target", ["answer_question"])
+
+        assert store.powers_for("holder", "target") == frozenset({"answer_question"})
+        grants = store.grants_for("target")
+        assert len(grants) == 1
+        assert grants[0].holder_session_id == "holder"
+
+    def test_unreadable_store_counts_as_empty(self, tmp_path: Path) -> None:
+        store = _session_peers.PeerGrantStore(tmp_path)
+        store.grant("holder", "target", ["approve"])
+        path = store._path("target")
+        path.write_text("not json", encoding="utf-8")
+
+        assert store.grants_for("target") == []
+        assert store.powers_for("holder", "target") == frozenset()
+
+    def test_unknown_power_is_rejected(self, tmp_path: Path) -> None:
+        store = _session_peers.PeerGrantStore(tmp_path)
+        with pytest.raises(ValueError, match="Unknown peer grant powers"):
+            store.grant("holder", "target", ["steer"])
+
+
+class TestRequirePeerAnswerPower:
+    def test_callback_answer_power_mapping(self) -> None:
+        assert _session_peers.callback_answer_power("user_input") == "answer_question"
+        assert _session_peers.callback_answer_power("approval") == "approve"
+        assert _session_peers.callback_answer_power("other") is None
+
+    def test_the_owning_client_needs_no_grant(self, tmp_path: Path) -> None:
+        store = _session_peers.PeerGrantStore(tmp_path)
+        _session_peers.require_peer_answer_power(
+            store,
+            caller_session_id="target",
+            target_session_id="target",
+            kind="approval",
+        )
+
+    def test_no_grant_refuses_with_not_granted(self, tmp_path: Path) -> None:
+        store = _session_peers.PeerGrantStore(tmp_path)
+        with pytest.raises(SessionPeerError) as excinfo:
+            _session_peers.require_peer_answer_power(
+                store,
+                caller_session_id="peer",
+                target_session_id="target",
+                kind="user_input",
+            )
+        assert excinfo.value.reason == "not_granted"
+
+    def test_grant_without_the_power_refuses_with_missing_power(
+        self, tmp_path: Path
+    ) -> None:
+        store = _session_peers.PeerGrantStore(tmp_path)
+        store.grant("peer", "target", ["answer_question"])
+        with pytest.raises(SessionPeerError) as excinfo:
+            _session_peers.require_peer_answer_power(
+                store,
+                caller_session_id="peer",
+                target_session_id="target",
+                kind="approval",
+            )
+        assert excinfo.value.reason == "missing_power"
+
+    def test_grant_with_the_power_passes(self, tmp_path: Path) -> None:
+        store = _session_peers.PeerGrantStore(tmp_path)
+        store.grant("peer", "target", ["answer_question", "approve"])
+        _session_peers.require_peer_answer_power(
+            store, caller_session_id="peer", target_session_id="target", kind="approval"
+        )
+        _session_peers.require_peer_answer_power(
+            store,
+            caller_session_id="peer",
+            target_session_id="target",
+            kind="user_input",
+        )
+
+
+class TestPeerAnswerAuthor:
+    def test_the_wire_params_name_no_author(self) -> None:
+        assert "peer_session_id" not in CallbackResultParams.model_fields
+        with pytest.raises(ValidationError):
+            validate_wire(
+                CallbackResultParams,
+                {
+                    "sessionId": "target",
+                    "result": {"callbackId": "cb-1", "output": {}},
+                    "peerSessionId": "other-peer",
+                },
+            )
+
+    def test_the_owning_client_needs_no_claim(self) -> None:
+        assert _session_peers.peer_answer_author(None, root_session_id="root") is None
+
+    def test_a_live_lease_verifies_the_claim(self, tmp_path: Path) -> None:
+        with SessionLease(tmp_path, "peer-session"):
+            assert (
+                _session_peers.peer_answer_author(
+                    "peer-session", root_session_id="root", lease_root=tmp_path
+                )
+                == "peer-session"
+            )
+
+    def test_an_anonymous_peer_is_refused(self, tmp_path: Path) -> None:
+        with pytest.raises(SessionPeerError) as excinfo:
+            _session_peers.peer_answer_author(
+                "ghost", root_session_id="root", lease_root=tmp_path
+            )
+        assert excinfo.value.reason == "not_granted"
+
+    def test_a_dead_lease_is_refused(self, tmp_path: Path) -> None:
+        lease = SessionLease(tmp_path, "dead-session")
+        lease.path.parent.mkdir(parents=True, exist_ok=True)
+        lease.path.touch()
+        with pytest.raises(SessionPeerError) as excinfo:
+            _session_peers.peer_answer_author(
+                "dead-session", root_session_id="root", lease_root=tmp_path
+            )
+        assert excinfo.value.reason == "not_granted"
+
+    def test_a_claim_of_the_owned_session_is_refused(self, tmp_path: Path) -> None:
+        with SessionLease(tmp_path, "root"):
+            with pytest.raises(SessionPeerError) as excinfo:
+                _session_peers.peer_answer_author(
+                    "root", root_session_id="root", lease_root=tmp_path
+                )
+        assert excinfo.value.reason == "not_granted"
+
+    def test_an_invalid_claim_is_refused(self, tmp_path: Path) -> None:
+        with pytest.raises(SessionPeerError) as excinfo:
+            _session_peers.peer_answer_author(
+                "../escape", root_session_id="root", lease_root=tmp_path
+            )
+        assert excinfo.value.reason == "not_granted"
+
+    def test_a_peer_cannot_borrow_another_sessions_grant(self, tmp_path: Path) -> None:
+        store = _session_peers.PeerGrantStore(tmp_path)
+        store.grant("other-peer", "target", ["answer_question"])
+        with SessionLease(tmp_path, "peer"):
+            author = _session_peers.peer_answer_author(
+                "peer", root_session_id="target", lease_root=tmp_path
+            )
+        assert author == "peer"
+        with pytest.raises(SessionPeerError) as excinfo:
+            _session_peers.require_peer_answer_power(
+                store,
+                caller_session_id=author,
+                target_session_id="target",
+                kind="user_input",
+            )
+        assert excinfo.value.reason == "not_granted"
+        _session_peers.require_peer_answer_power(
+            store,
+            caller_session_id="other-peer",
+            target_session_id="target",
+            kind="user_input",
+        )
 
 
 @pytest.mark.asyncio
@@ -2508,181 +2687,3 @@ async def test_a_cleared_starter_and_child_keep_their_relation(tmp_path: Path) -
             listed.result.structured_content
         ).sessions
     } == {"parent": "started_you", "child": "started_by_you"}
-
-
-class TestPeerGrantStore:
-    def test_grant_powers_revoke_round_trip(self, tmp_path: Path) -> None:
-        store = _session_peers.PeerGrantStore(tmp_path)
-        assert store.powers_for("holder", "target") == frozenset()
-
-        store.grant("holder", "target", ["answer_question", "approve"])
-
-        assert store.powers_for("holder", "target") == frozenset({
-            "answer_question",
-            "approve",
-        })
-        assert store.powers_for("other", "target") == frozenset()
-        assert store.powers_for("holder", "other-target") == frozenset()
-
-        assert store.revoke("holder", "target") is True
-        assert store.powers_for("holder", "target") == frozenset()
-        assert store.revoke("holder", "target") is False
-
-    def test_regrant_replaces_the_holders_powers(self, tmp_path: Path) -> None:
-        store = _session_peers.PeerGrantStore(tmp_path)
-        store.grant("holder", "target", ["approve"])
-        store.grant("holder", "target", ["answer_question"])
-
-        assert store.powers_for("holder", "target") == frozenset({"answer_question"})
-        grants = store.grants_for("target")
-        assert len(grants) == 1
-        assert grants[0].holder_session_id == "holder"
-
-    def test_unreadable_store_counts_as_empty(self, tmp_path: Path) -> None:
-        store = _session_peers.PeerGrantStore(tmp_path)
-        store.grant("holder", "target", ["approve"])
-        path = store._path("target")
-        path.write_text("not json", encoding="utf-8")
-
-        assert store.grants_for("target") == []
-        assert store.powers_for("holder", "target") == frozenset()
-
-    def test_unknown_power_is_rejected(self, tmp_path: Path) -> None:
-        store = _session_peers.PeerGrantStore(tmp_path)
-        with pytest.raises(ValueError, match="Unknown peer grant powers"):
-            store.grant("holder", "target", ["steer"])
-
-
-class TestRequirePeerAnswerPower:
-    def test_callback_answer_power_mapping(self) -> None:
-        assert _session_peers.callback_answer_power("user_input") == "answer_question"
-        assert _session_peers.callback_answer_power("approval") == "approve"
-        assert _session_peers.callback_answer_power("other") is None
-
-    def test_the_owning_client_needs_no_grant(self, tmp_path: Path) -> None:
-        store = _session_peers.PeerGrantStore(tmp_path)
-        _session_peers.require_peer_answer_power(
-            store,
-            caller_session_id="target",
-            target_session_id="target",
-            kind="approval",
-        )
-
-    def test_no_grant_refuses_with_not_granted(self, tmp_path: Path) -> None:
-        store = _session_peers.PeerGrantStore(tmp_path)
-        with pytest.raises(SessionPeerError) as excinfo:
-            _session_peers.require_peer_answer_power(
-                store,
-                caller_session_id="peer",
-                target_session_id="target",
-                kind="user_input",
-            )
-        assert excinfo.value.reason == "not_granted"
-
-    def test_grant_without_the_power_refuses_with_missing_power(
-        self, tmp_path: Path
-    ) -> None:
-        store = _session_peers.PeerGrantStore(tmp_path)
-        store.grant("peer", "target", ["answer_question"])
-        with pytest.raises(SessionPeerError) as excinfo:
-            _session_peers.require_peer_answer_power(
-                store,
-                caller_session_id="peer",
-                target_session_id="target",
-                kind="approval",
-            )
-        assert excinfo.value.reason == "missing_power"
-
-    def test_grant_with_the_power_passes(self, tmp_path: Path) -> None:
-        store = _session_peers.PeerGrantStore(tmp_path)
-        store.grant("peer", "target", ["answer_question", "approve"])
-        _session_peers.require_peer_answer_power(
-            store, caller_session_id="peer", target_session_id="target", kind="approval"
-        )
-        _session_peers.require_peer_answer_power(
-            store,
-            caller_session_id="peer",
-            target_session_id="target",
-            kind="user_input",
-        )
-
-
-class TestPeerAnswerAuthor:
-    def test_the_wire_params_name_no_author(self) -> None:
-        assert "peer_session_id" not in CallbackResultParams.model_fields
-        with pytest.raises(ValidationError):
-            validate_wire(
-                CallbackResultParams,
-                {
-                    "sessionId": "target",
-                    "result": {"callbackId": "cb-1", "output": {}},
-                    "peerSessionId": "other-peer",
-                },
-            )
-
-    def test_the_owning_client_needs_no_claim(self) -> None:
-        assert _session_peers.peer_answer_author(None, root_session_id="root") is None
-
-    def test_a_live_lease_verifies_the_claim(self, tmp_path: Path) -> None:
-        with SessionLease(tmp_path, "peer-session"):
-            assert (
-                _session_peers.peer_answer_author(
-                    "peer-session", root_session_id="root", lease_root=tmp_path
-                )
-                == "peer-session"
-            )
-
-    def test_an_anonymous_peer_is_refused(self, tmp_path: Path) -> None:
-        with pytest.raises(SessionPeerError) as excinfo:
-            _session_peers.peer_answer_author(
-                "ghost", root_session_id="root", lease_root=tmp_path
-            )
-        assert excinfo.value.reason == "not_granted"
-
-    def test_a_dead_lease_is_refused(self, tmp_path: Path) -> None:
-        lease = SessionLease(tmp_path, "dead-session")
-        lease.path.parent.mkdir(parents=True, exist_ok=True)
-        lease.path.touch()
-        with pytest.raises(SessionPeerError) as excinfo:
-            _session_peers.peer_answer_author(
-                "dead-session", root_session_id="root", lease_root=tmp_path
-            )
-        assert excinfo.value.reason == "not_granted"
-
-    def test_a_claim_of_the_owned_session_is_refused(self, tmp_path: Path) -> None:
-        with SessionLease(tmp_path, "root"):
-            with pytest.raises(SessionPeerError) as excinfo:
-                _session_peers.peer_answer_author(
-                    "root", root_session_id="root", lease_root=tmp_path
-                )
-        assert excinfo.value.reason == "not_granted"
-
-    def test_an_invalid_claim_is_refused(self, tmp_path: Path) -> None:
-        with pytest.raises(SessionPeerError) as excinfo:
-            _session_peers.peer_answer_author(
-                "../escape", root_session_id="root", lease_root=tmp_path
-            )
-        assert excinfo.value.reason == "not_granted"
-
-    def test_a_peer_cannot_borrow_another_sessions_grant(self, tmp_path: Path) -> None:
-        store = _session_peers.PeerGrantStore(tmp_path)
-        store.grant("other-peer", "target", ["answer_question"])
-        with SessionLease(tmp_path, "peer"):
-            author = _session_peers.peer_answer_author(
-                "peer", root_session_id="target", lease_root=tmp_path
-            )
-        assert author == "peer"
-        with pytest.raises(SessionPeerError) as excinfo:
-            _session_peers.require_peer_answer_power(
-                store,
-                caller_session_id=author,
-                target_session_id="target",
-                kind="user_input",
-            )
-        assert excinfo.value.reason == "not_granted"
-        _session_peers.require_peer_answer_power(
-            store,
-            caller_session_id="other-peer",
-            target_session_id="target",
-            kind="user_input",
-        )

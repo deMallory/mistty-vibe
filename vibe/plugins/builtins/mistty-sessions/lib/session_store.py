@@ -19,7 +19,13 @@ import sys
 # One store root for the server and any terminal CLI alike: _shared/store_root.py.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 
+from config_tables import config_value  # noqa: E402
 from store_root import store_root  # noqa: E402
+
+PLUGIN_NAME = "mistty-sessions"
+# The config.toml setting this plugin owns, restoring MISTTy 2.x: extra homes
+# whose session stores session search reads beside this home's.
+SEARCH_HOMES = "session_logging.search_homes"
 
 LIST_LIMIT = 20
 SEARCH_LIMIT = 10
@@ -29,12 +35,31 @@ SNIPPET_RADIUS = 60
 
 
 def sessions_root() -> Path:
-    """`<home>/logs/session/unified`, by the store_root home order.
+    """This home's `logs/session/unified`, by the store_root home order.
 
     store_root() returns `<home>/mistty-hub/<name>`, so two levels up is the
     home itself; the session store hangs off it, not off mistty-hub.
     """
     return store_root("sessions").parents[1] / "logs" / "session" / "unified"
+
+
+def session_roots() -> list[Path]:
+    """Every session store searched: this home's, then the homes config.toml adds.
+
+    `session_logging.search_homes` lists home directories whose sessions stay
+    reachable, as 2.x's session search read them, so a person who moved home
+    still finds their older sessions. This home always comes first, and a home
+    named twice is read once.
+    """
+    roots = [sessions_root()]
+    homes = config_value(PLUGIN_NAME, SEARCH_HOMES)
+    if isinstance(homes, list):
+        roots.extend(
+            Path(home).expanduser() / "logs" / "session" / "unified"
+            for home in homes
+            if isinstance(home, str) and home.strip()
+        )
+    return list(dict.fromkeys(roots))
 
 
 def _read_json(path: Path) -> object | None:
@@ -84,28 +109,51 @@ def _row(meta: dict[str, object], matched: str | None = None) -> dict[str, objec
 
 
 def _metas() -> list[dict[str, object]]:
-    """Every session's meta record, newest activity first; unreadable ones skipped."""
-    root = sessions_root()
-    try:
-        paths = list(root.iterdir())
-    except OSError:
-        return []
-    metas = []
-    for path in paths:
-        if not path.is_dir():
+    """Every session's meta record and its home, newest activity first.
+
+    Unreadable sessions are skipped. A session id present in two homes is listed
+    once, from the first home searched.
+    """
+    found: list[tuple[Path, dict[str, object]]] = []
+    seen: set[str] = set()
+    for root in session_roots():
+        try:
+            paths = list(root.iterdir())
+        except OSError:
             continue
-        meta = _read_json(path / "meta.json")
-        if isinstance(meta, dict) and meta.get("session_id"):
-            metas.append(meta)
-    metas.sort(
-        key=lambda m: str(m.get("bumped_at") or m.get("start_time") or ""), reverse=True
+        for path in paths:
+            if not path.is_dir():
+                continue
+            meta = _read_json(path / "meta.json")
+            if not isinstance(meta, dict):
+                continue
+            session_id = meta.get("session_id")
+            if not isinstance(session_id, str) or not session_id:
+                continue
+            if session_id in seen:
+                continue
+            seen.add(session_id)
+            found.append((root, meta))
+    found.sort(
+        key=lambda item: str(
+            item[1].get("bumped_at") or item[1].get("start_time") or ""
+        ),
+        reverse=True,
     )
-    return metas
+    return found
 
 
 def list_sessions(limit: int = LIST_LIMIT) -> list[dict[str, object]]:
     """The newest sessions, by bumped_at then start_time."""
-    return [_row(meta) for meta in _metas()[: max(1, limit)]]
+    return [_row(meta) for _, meta in _metas()[: max(1, limit)]]
+
+
+def _session_dir(session_id: str) -> Path | None:
+    """The home holding a session id; this home first, then the configured ones."""
+    for root in session_roots():
+        if (root / session_id).is_dir():
+            return root / session_id
+    return None
 
 
 def _entries(session: Path) -> list[dict[str, object]]:
@@ -158,7 +206,7 @@ def search_sessions(query: str, limit: int = SEARCH_LIMIT) -> list[dict[str, obj
     if not needle:
         return []
     found: list[dict[str, object]] = []
-    for meta in _metas():
+    for root, meta in _metas():
         if isinstance(meta.get("archived_at"), str):
             continue
         title = str(meta.get("title") or "")
@@ -169,7 +217,7 @@ def search_sessions(query: str, limit: int = SEARCH_LIMIT) -> list[dict[str, obj
         if not isinstance(session_id, str):
             continue
         if matched is None:
-            for entry in _entries(sessions_root() / session_id):
+            for entry in _entries(root / session_id):
                 text = _text(entry).lower()
                 at = text.find(needle)
                 if at >= 0:
@@ -184,7 +232,9 @@ def search_sessions(query: str, limit: int = SEARCH_LIMIT) -> list[dict[str, obj
 
 def read_session(session_id: str, limit: int = ENTRY_LIMIT) -> dict[str, object] | None:
     """One session's transcript, oldest first; None when it cannot be read."""
-    session = sessions_root() / session_id
+    session = _session_dir(session_id)
+    if session is None:
+        return None
     meta = _read_json(session / "meta.json")
     if not isinstance(meta, dict):
         return None

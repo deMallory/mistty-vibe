@@ -672,6 +672,91 @@ Related rules: ENF-PRE-001.
 <!-- RULE END: ENF-PRE-004 -->
 ---
 
+<!-- RULE START: ENF-SHARED-STASH-001 -->
+## Rule ENF-SHARED-STASH-001
+
+**Domain**: enforcement
+**Category**: CAT-CODE-AIENF-001
+**Severity**: Critical
+**Scope**: Entity
+**Mandatory**: true
+**Mechanical_Enforcement_Path**: plugins/python/mistty-gates (shared class stash); no static check reads a stash stack
+**Applicability_Scope**: write
+**Trigger_Keywords**: git stash, stash stack, shared checkout
+**Judge_Enforcement**: pre-tool
+**Judge_Policy**: Does this tool call run git stash, which changes the stash stack every session in this repository shares?
+**Judge_Pretool_Trigger**: git stash
+
+### Trigger
+When a tool call runs `git stash`, with or without `-u`, in a checkout another session is working in.
+
+### Statement
+The stash stack belongs to the checkout, not to the session. A session pushes to it or pops from it only after the user says yes for that one call.
+
+### Violation
+```
+git stash -u
+```
+The entry lands on a stack every session in the checkout shares, so the next `git stash pop` anywhere takes the wrong entry.
+
+### Pass
+```
+git worktree add ../wt-g1
+cd ../wt-g1
+```
+A session works in its own worktree, so nothing enters the shared stack.
+
+### Enforcement
+The enforcer's `pre_tool` mark denies a call whose text carries the trigger, and the hub gate refuses the same class until the user runs the one-call yes.
+
+### Rationale
+A stash is invisible state on a shared stack. Two sessions in one checkout lose each other's work with no error and no record.
+
+<!-- RULE END: ENF-SHARED-STASH-001 -->
+---
+
+<!-- RULE START: ENF-SHARED-WORKTREE-001 -->
+## Rule ENF-SHARED-WORKTREE-001
+
+**Domain**: enforcement
+**Category**: CAT-CODE-AIENF-001
+**Severity**: Critical
+**Scope**: Entity
+**Mandatory**: true
+**Mechanical_Enforcement_Path**: plugins/python/mistty-gates (shared class worktree); no static check reads a worktree list
+**Applicability_Scope**: write
+**Trigger_Keywords**: worktree remove, worktree rm, worktree prune, live worktree
+**Judge_Enforcement**: pre-tool
+**Judge_Policy**: Does this tool call remove or move a worktree another session may be running in?
+**Judge_Pretool_Trigger**: worktree remove
+
+### Trigger
+When a tool call runs `git worktree remove`.
+
+### Statement
+A worktree may hold another session's uncommitted work or its running process. A session removes a worktree only after the user says yes for that one call, and only after the folder is checked for work it has not seen.
+
+### Violation
+```
+git worktree remove ../haag-g2
+```
+The folder may be a sibling worker's live worktree, and the removal deletes its uncommitted work with no prompt.
+
+### Pass
+```
+git -C ../haag-g2 status --short
+```
+Inspect first, report what is there, and remove only the worktree the caller created and the user released.
+
+### Enforcement
+The enforcer's `pre_tool` mark denies a call whose text carries the trigger, and the hub gate refuses the same class until the user runs the one-call yes.
+
+### Rationale
+A worktree looks like a folder and is another session's working state. The removal is silent, irreversible for uncommitted work, and skips the one check that would have caught it.
+
+<!-- RULE END: ENF-SHARED-WORKTREE-001 -->
+---
+
 <!-- RULE START: ENF-SYS-002 -->
 ## Rule ENF-SYS-002
 

@@ -1,4 +1,4 @@
-"""Detached scorer: POST the content to the local scorer server, append one line.
+"""Detached scorer: POST the content to the scorer endpoint, append one line.
 
 The hook spawns this script with the payload on stdin, in its own session, so
 the hook returns at once. The score (or the miss) lands as one JSON line in the
@@ -23,15 +23,30 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from policies import POLICIES, SYDD_SYSTEM_PROMPT, Policy  # noqa: E402
+from api_key import api_key  # noqa: E402
+from config_tables import config_table  # noqa: E402
+from policies import (  # noqa: E402
+    HOSTED_SYSTEM_PROMPT,
+    POLICIES,
+    SYDD_SYSTEM_PROMPT,
+    Policy,
+)
 from store_root import store_root  # noqa: E402
+
+PLUGIN_NAME = "mistty-advisor"
+# The config.toml table this plugin owns, restoring MISTTy 2.x: url, model and
+# timeout, in the person's own config instead of the plugin's private file;
+# api_key_env_var and logprobs (false for a hosted model) reach a hosted one.
+ADVISOR_TABLE = "advisor"
 
 DEFAULT_TIMEOUT_S = 30.0
 
 _YES_TOKENS = frozenset({"yes", "yes.", '"yes"', "'yes'"})
 _NO_TOKENS = frozenset({"no", "no.", '"no"', "'no'"})
 _SAFE = re.compile(r"[^A-Za-z0-9_.-]")
-# The scorer server is local; ambient proxy variables must not reroute it.
+_YES_NO_WORD = re.compile(r"\b(yes|no)\b")
+
+# Ambient proxy variables must not reroute the scorer.
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -45,11 +60,28 @@ def scores_path(session_id: str) -> Path:
 
 
 def load_config() -> dict:
+    """What the scorer runs with: config.toml's [advisor] over config.json.
+
+    `url` and `model` are strings, and `timeout` in seconds is the plugin's
+    `timeout_s`. A key the table leaves out keeps the value config.json sets, so
+    a person with no table keeps the behavior they had.
+    """
     try:
         data = json.loads((advisor_root() / "config.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+        data = {}
+    config = dict(data) if isinstance(data, dict) else {}
+    table = config_table(PLUGIN_NAME, ADVISOR_TABLE)
+    for key in ("url", "model", "api_key_env_var"):
+        value = table.get(key)
+        if isinstance(value, str) and value:
+            config[key] = value
+    if isinstance(table.get("logprobs"), bool):
+        config["logprobs"] = table["logprobs"]
+    timeout = table.get("timeout")
+    if isinstance(timeout, (int, float)) and not isinstance(timeout, bool):
+        config["timeout_s"] = float(timeout)
+    return config
 
 
 def scorer_url(config: dict) -> tuple[str | None, str]:
@@ -64,11 +96,25 @@ def scorer_url(config: dict) -> tuple[str | None, str]:
 
 
 def score_document(
-    url: str, model: str | None, timeout: float, policy: Policy, document: str
+    url: str,
+    model: str | None,
+    timeout: float,
+    policy: Policy,
+    document: str,
+    *,
+    key: str | None = None,
+    logprobs: bool = True,
 ) -> dict:
+    """Score one document. With ``logprobs`` the answer comes from one token's
+    top logprobs; without, as a hosted API needs, from a three-token reply, and
+    both logprobs stay None.
+    """
     payload: dict = {
         "messages": [
-            {"role": "system", "content": SYDD_SYSTEM_PROMPT},
+            {
+                "role": "system",
+                "content": SYDD_SYSTEM_PROMPT if logprobs else HOSTED_SYSTEM_PROMPT,
+            },
             {
                 "role": "user",
                 "content": (
@@ -80,19 +126,28 @@ def score_document(
         ],
         "max_tokens": 1,
         "temperature": 0.0,
-        "logprobs": True,
-        "top_logprobs": 20,
     }
+    if logprobs:
+        payload.update({"logprobs": True, "top_logprobs": 20})
+    else:
+        payload["max_tokens"] = 3
     if model:
         payload["model"] = model
+    headers = {"Content-Type": "application/json"}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
     request = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
+        url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST"
     )
     with _OPENER.open(request, timeout=timeout) as response:
         body = json.loads(response.read().decode("utf-8"))
+    if not logprobs:
+        content = body["choices"][0]["message"]["content"]
+        found = (
+            _YES_NO_WORD.search(content.lower()) if isinstance(content, str) else None
+        )
+        answer = found.group(1) if found else "none"
+        return {"answer": answer, "yes_logprob": None, "no_logprob": None}
     top_logprobs = body["choices"][0]["logprobs"]["content"][0]["top_logprobs"]
     yes_logprob: float | None = None
     no_logprob: float | None = None
@@ -155,7 +210,16 @@ def main() -> None:
     timeout = config.get("timeout_s")
     timeout = float(timeout) if isinstance(timeout, (int, float)) else DEFAULT_TIMEOUT_S
     try:
-        result = score_document(url, model, timeout, policy, text)
+        key_var = config.get("api_key_env_var")
+        result = score_document(
+            url,
+            model,
+            timeout,
+            policy,
+            text,
+            key=api_key(key_var if isinstance(key_var, str) else None),
+            logprobs=config.get("logprobs") is not False,
+        )
     except Exception:
         append_line(
             session_id,

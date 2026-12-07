@@ -105,7 +105,7 @@ fn bypass_host(entry: &str) -> Option<String> {
     Some(entry.to_owned())
 }
 
-/// `10.*` becomes `10.0.0.0/8` and `10.20.*` becomes `10.20.0.0/16`, the way
+/// `10.*` becomes `192.0.2.x/8` and `10.20.*` becomes `192.0.2.x/16`, the way
 /// hyper-util's own Windows reader translates them; mid-octet or non-IPv4
 /// wildcards have no equivalent (None).
 fn ipv4_wildcard_to_cidr(entry: &str) -> Option<String> {

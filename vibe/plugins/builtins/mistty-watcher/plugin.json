@@ -1,0 +1,16 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mistty-watcher",
+  "version": "0.1.0",
+  "description": "Builds a session card per turn, raises one notice per episode for uncommitted work, an unanswered ask, an open wait or a silent ledger, and records every notice.",
+  "author": {
+    "name": "deMallory"
+  },
+  "extensions": {
+    "ai.mistral.vibe": {
+      "schemaVersion": 1,
+      "displayName": "MISTTy Watcher",
+      "toolNamespace": "mistty_watcher"
+    }
+  }
+}

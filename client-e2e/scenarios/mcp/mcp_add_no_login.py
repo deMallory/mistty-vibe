@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from e2e.app_server.scenario import Timeline
 
-handshake = {"mcp/add": {"name": "linear", "url": "https://mcp.linear.app/mcp"}}
+handshake = {"mcp/add": {"name": "linear", "url": ""}}
 request_methods = frozenset({"mcp_catalog/add", "mcp_catalog/login"})
 screen_contains = ("Added OAuth MCP server linear.", "/mcp login linear")
 screen_excludes = ("Starting OAuth login", "authenticated", "MCP and connectors opened")
-timeline: Timeline = ["/mcp add https://mcp.linear.app/mcp --no-login\r"]
+timeline: Timeline = ["/mcp add  --no-login\r"]

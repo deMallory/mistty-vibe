@@ -1,4 +1,4 @@
-"""A long turn posts periodic progress rows between step rows."""
+"""A long turn posts periodic progress rows between step rows (MTY-1250 slice 2)."""
 
 from __future__ import annotations
 

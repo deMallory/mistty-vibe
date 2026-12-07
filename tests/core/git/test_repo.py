@@ -1,4 +1,4 @@
-"""Tests for GitRepo.working_tree_status's status options."""
+"""Tests for GitRepo.working_tree_status's status options (MTY-1255)."""
 
 from __future__ import annotations
 

@@ -13,7 +13,7 @@ from typing import Any, cast, get_args
 from mistralai_vibe_local_harness.vibe._projection import effect_output_text
 from vibe.app_server._approval_permissions import (
     DEFAULT_GRANT_TTL_HOURS,
-    available_path_scopes,
+    with_grant_scope,
 )
 from vibe.app_server._effect_output_cap import capped_effect_entry
 from vibe.app_server._loop_prompt import project_loop_message
@@ -56,6 +56,14 @@ def project_raw_history_entry(
     raw_entry: Mapping[str, Any], display_roots: Sequence[Path]
 ) -> list[PublicHistoryEntry]:
     normalized = dict(raw_entry)
+    if normalized.get("type") == "message" and normalized.get("role") == "context":
+        # Context sent alone that starts a turn, as both runtimes record it
+        # (ADR 0042): clients see the one a host gave display content, such as
+        # an auto-fix event, as a message the user did not type.
+        if normalized.get("userDisplayContent") is None:
+            return []
+        normalized.pop("kind", None)
+        normalized.update(role="user", source="harness")
     if (
         normalized.get("type") == "agent_result"
         and normalized.get("outcome") not in _AGENT_RESULT_OUTCOMES
@@ -170,20 +178,12 @@ def with_available_path_scopes[HistoryEntryT: PublicHistoryEntry](
         entry.detail, ApprovalCallbackDetail
     ):
         return entry
-    choices = available_path_scopes(entry.detail.required_permissions)
-    ttl = entry.detail.grant_ttl_hours or DEFAULT_GRANT_TTL_HOURS
-    if (
-        entry.detail.path_scope_choices == choices
-        and entry.detail.grant_ttl_hours == ttl
-    ):
+    detail = with_grant_scope(entry.detail, home=Path.home())
+    if detail.grant_ttl_hours is None:
+        detail = detail.model_copy(update={"grant_ttl_hours": DEFAULT_GRANT_TTL_HOURS})
+    if detail is entry.detail:
         return entry
-    return entry.model_copy(
-        update={
-            "detail": entry.detail.model_copy(
-                update={"path_scope_choices": choices, "grant_ttl_hours": ttl}
-            )
-        }
-    )
+    return entry.model_copy(update={"detail": detail})
 
 
 def project_history_entries(

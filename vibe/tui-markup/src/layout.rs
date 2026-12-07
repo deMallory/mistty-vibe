@@ -1,4 +1,4 @@
-//! Slice 2: cell-unit flexbox layout (, docs/design/html-to-tui-pipeline.md 7.4).
+//! Slice 2: cell-unit flexbox layout (MTY-715, docs/design/html-to-tui-pipeline.md 7.4).
 //!
 //! Taffy computes in f32 with its own rounding disabled; every node's edges
 //! then round to the nearest cell as absolute coordinates, halves up, minimum

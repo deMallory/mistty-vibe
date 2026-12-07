@@ -1,4 +1,4 @@
-//! Modal text selection: a drag over a modal's rows copies them on release.
+//! Modal text selection: a drag over a modal's rows copies them on release (MTY-1252).
 
 use crossterm::event::MouseEventKind;
 use ratatui::buffer::Buffer;

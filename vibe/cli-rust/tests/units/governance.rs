@@ -1,4 +1,4 @@
-//! the governance status feed the client watches and renders.
+//! MTY-1234: the governance status feed the client watches and renders.
 
 use serde_json::json;
 

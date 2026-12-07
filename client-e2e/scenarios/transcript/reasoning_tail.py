@@ -1,4 +1,4 @@
-"""While a turn thinks with reasoning rows hidden, the loading line shows the reasoning tail's last line."""
+"""While a turn thinks with reasoning rows hidden, the loading line shows the reasoning tail's last line (MTY-1252)."""
 
 from __future__ import annotations
 

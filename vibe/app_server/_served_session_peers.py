@@ -18,10 +18,14 @@ import asyncio
 import base64
 import binascii
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 import json
+import os
+from pathlib import Path
 import re
+import time
 from typing import Any, Final, Protocol
 
 from vibe.app_server._dispatch import RequestFailure
@@ -39,6 +43,7 @@ from vibe.app_server.models import (
     PublicSession,
     PublicSessionProject,
     PublicSessionState,
+    PublicTurn,
     RunningSessionStatus,
     SessionContentBlock,
     SessionTextContentBlock,
@@ -101,6 +106,27 @@ _TOOL_CALL_LINE_CHARS: Final = 200
 _LISTING_LIMIT: Final = 500
 _HELD_ELSEWHERE: Final = "Open in another process"
 _WHITESPACE: Final = re.compile(r"\s+")
+# MTY-1469: a steer joins a turn that has already taken a tool boundary, and
+# the Core's `step` on the running turn is what counts them (C-66).
+_STEER_FIRST_STEP: Final = 2
+_STEER_TURNS_LIMIT: Final = 4
+_STEER_RECORDED: Final = "recorded_only"
+_STEER_BEFORE_STEP_TWO: Final = "refused_before_step_2"
+_STEER_NO_COUNTER: Final = "no_step_counter"
+_QUEUE_DELIVERY: Final = "queue"
+# An open only records the request: Core opens the hold at the turn's next tool
+# boundary, so the message waits for the state to report it, bounded, rather
+# than sending into a turn that would refuse it (ADR 0033).
+_STEER_HOLD_POLL_S: Final = 0.05
+_STEER_HOLD_WAIT_S: Final = 10.0
+# The grant file the hub's mistty-steer plugin writes. A queued word with a live
+# grant for its target is the steer `SendToSessionArgs` has no field for
+# (ADR 0014), so the served send infers the marker here.
+_GRANT_SCHEMA: Final = 1
+_GRANT_LIVE: Final = "live"
+_GRANT_MISSING: Final = "no_grant"
+_GRANT_EXPIRED: Final = "grant_expired"
+_GRANT_UNREADABLE: Final = "grant_unreadable"
 
 
 class PeerHeldElsewhere(Exception):
@@ -341,6 +367,19 @@ class ServedSessionPeers:
         session = await self._peer(target)
         if session.id == self._routing.caller_session_id:
             raise SessionPeerError("This is the current session. Do the work here.")
+        if params.steer:
+            return await self._steer(session, params)
+        if params.delivery == _QUEUE_DELIVERY and _live_grant(session.id):
+            # The tool schema cannot carry the marker (ADR 0014), so a queued
+            # word with a live grant for its target is the steer the plugin's
+            # pre_tool already let through (MTY-1469).
+            return await self._steer(session, params.model_copy(update={"steer": True}))
+        return await self._enqueue(session, params)
+
+    async def _enqueue(
+        self, session: PublicSession, params: SessionPeerSendParams
+    ) -> SessionPeerSendResponse:
+        """The word waits in the session's queue, as it always has."""
         current = session.id
         content: list[SessionContentBlock] = [SessionTextContentBlock(text=params.text)]
         entries: list[TurnInputEntry] = [
@@ -367,6 +406,149 @@ class ServedSessionPeers:
             session_id=current,
             title=_title(session),
             queued=TurnEnqueueResponse.model_validate(answer).waits,
+        )
+
+    async def _steer(
+        self, session: PublicSession, params: SessionPeerSendParams
+    ) -> SessionPeerSendResponse:
+        """A governor's word joins the target's running turn at its next tool
+        boundary, over the talk hold (ADR 0033), and never cancels a tool call
+        already in flight (MTY-1469).
+
+        The Core's step on the running turn decides: below step two the turn has
+        done nothing the governor could answer, so the steer is refused and one
+        line is recorded, as the lab's gate did. A turn whose step is not
+        readable is refused the same way rather than delivered blind. A session
+        with no running turn takes the word through its queue instead, where it
+        waits for the next turn.
+        """
+        current = session.id
+        holder = params.sender.session_id
+        granted, grant_reason = _grant_status(current)
+        turn = await self._running_turn(current)
+        if turn is None:
+            return await self._enqueue(session, params)
+        step = turn.step if turn.step > 0 else None
+        if step is None:
+            _record_steer(
+                holder=holder,
+                target=current,
+                turn_id=turn.id,
+                step=None,
+                outcome=_STEER_NO_COUNTER,
+                granted=granted,
+                grant_reason=grant_reason,
+            )
+            raise SessionPeerError(
+                "That session's running turn reports no step, so a steer cannot "
+                "tell where it would land. Nothing was delivered; send it as a "
+                "queued message instead."
+            )
+        if step < _STEER_FIRST_STEP:
+            _record_steer(
+                holder=holder,
+                target=current,
+                turn_id=turn.id,
+                step=step,
+                outcome=_STEER_BEFORE_STEP_TWO,
+                granted=granted,
+                grant_reason=grant_reason,
+            )
+            raise SessionPeerError(
+                f"That turn is at step {step}, so a steer would answer nothing it "
+                "has done yet. It joins from its second step: say it then, or "
+                "send it as a queued message."
+            )
+        talk = {"sessionId": current, "expectedTurnId": turn.id}
+        await self._at(current, "turn/talk/open", talk)
+        waited_ms = await self._wait_for_hold(current, turn.id)
+        if waited_ms is None:
+            with suppress(Exception):
+                await self._at(current, "turn/talk/resume", talk)
+            _record_steer(
+                holder=holder,
+                target=current,
+                turn_id=turn.id,
+                step=step,
+                outcome=_STEER_RECORDED,
+                granted=granted,
+                grant_reason=grant_reason,
+            )
+            raise SessionPeerError(
+                "That turn's hold did not open within "
+                f"{_STEER_HOLD_WAIT_S:.0f} s, so the steer was recorded and not "
+                "delivered. Send it as a queued message instead."
+            )
+        try:
+            await self._at(
+                current,
+                "turn/talk/message",
+                talk | {"message": [{"type": "text", "text": params.text}]},
+            )
+        except (RequestFailure, SessionBackendError) as exc:
+            with suppress(Exception):
+                await self._at(current, "turn/talk/resume", talk)
+            _record_steer(
+                holder=holder,
+                target=current,
+                turn_id=turn.id,
+                step=step,
+                outcome=_STEER_RECORDED,
+                granted=granted,
+                grant_reason=grant_reason,
+            )
+            raise _refused(exc) from exc
+        await self._at(current, "turn/talk/resume", talk)
+        return SessionPeerSendResponse(
+            session_id=current, title=_title(session), queued=False
+        )
+
+    async def _wait_for_hold(self, session_id: str, turn_id: str) -> int | None:
+        """Wait until the target reports the turn held; None past the bound.
+
+        The open only records the request: the Core opens the hold at the
+        turn's next tool boundary, so a message sent before it is refused. The
+        state is read the way a client reads it, and ``vibe.talk_hold.opened``
+        carries the wait it measured (MTY-1469, ADR 0033).
+        """
+        started = time.monotonic()
+        while True:
+            try:
+                turn = await self._running_turn(session_id)
+            except SessionPeerError:
+                # A read that fails mid-hold is retried to the bound, not
+                # raised: the open is already out and the resume below still
+                # runs, so a transient read loses no hold.
+                turn = None
+            if turn is not None and turn.id == turn_id and turn.held:
+                return int((time.monotonic() - started) * 1000)
+            if time.monotonic() - started >= _STEER_HOLD_WAIT_S:
+                return None
+            await asyncio.sleep(_STEER_HOLD_POLL_S)
+
+    async def _running_turn(self, session_id: str) -> PublicTurn | None:
+        """The turn the target runs, with the step its Core reports; None when
+        it runs none. A turn that cannot be read raises instead, so the caller
+        refuses rather than delivering blind.
+        """
+        params = {
+            "sessionId": session_id,
+            "history": None,
+            "turns": {"limit": _STEER_TURNS_LIMIT},
+        }
+        try:
+            answer = await self._routing.held(session_id, "session/read", params)
+            if answer is None:
+                answer = await self._routing.stored("session/read", params)
+        except (RequestFailure, SessionBackendError) as exc:
+            raise _refused(exc) from exc
+        state = PublicSessionState.model_validate(answer["state"])
+        status = state.session.status
+        if not isinstance(status, RunningSessionStatus):
+            return None
+        return next(
+            (turn for turn in state.turns or () if turn.id == status.active_turn_id),
+            None,
         )
 
     async def archive(
@@ -757,6 +939,94 @@ class ServedSessionPeers:
         return {
             session.id: result for session, result in zip(sessions, found, strict=True)
         }
+
+
+def _grant_path() -> Path:
+    """The hub plugin's grant file, under the same home as the record."""
+    home = Path(os.environ.get("VIBE_HOME") or "~/.vibe").expanduser()
+    return home / "mistty-hub" / "mistty-steer" / "grants.json"
+
+
+def _grant_status(session_id: str) -> tuple[bool, str]:
+    """Whether a live grant stands behind ``session_id``, and which case it is.
+
+    The file is the hub plugin's: one record per target, eight hours long. A
+    missing, unreadable or malformed file is no grant at all, as the plugin
+    reads it.
+    """
+    try:
+        raw = json.loads(_grant_path().read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return False, _GRANT_MISSING
+    except (OSError, ValueError):
+        return False, _GRANT_UNREADABLE
+    if not isinstance(raw, dict) or raw.get("schema") != _GRANT_SCHEMA:
+        return False, _GRANT_UNREADABLE
+    entries = raw.get("grants")
+    if not isinstance(entries, dict):
+        return False, _GRANT_UNREADABLE
+    expires = _grant_expiry(entries.get(session_id))
+    if expires is None:
+        reason = _GRANT_MISSING if session_id not in entries else _GRANT_UNREADABLE
+        return False, reason
+    live = expires > int(time.time() * 1000)
+    return (True, _GRANT_LIVE) if live else (False, _GRANT_EXPIRED)
+
+
+def _grant_expiry(entry: object) -> int | None:
+    """The expiry of one grant record, or None when the record is malformed."""
+    if not isinstance(entry, dict):
+        return None
+    expires = entry.get("expires_ms")
+    if not isinstance(expires, int) or isinstance(expires, bool):
+        return None
+    return expires
+
+
+def _live_grant(session_id: str) -> bool:
+    """Whether the hub's grant file holds a live grant for ``session_id``."""
+    return _grant_status(session_id)[0]
+
+
+def _record_steer(
+    *,
+    holder: str,
+    target: str,
+    turn_id: str | None,
+    step: int | None,
+    outcome: str,
+    granted: bool,
+    grant_reason: str,
+) -> None:
+    """One line in the hub's steer record, for a refusal this layer decides.
+
+    The plugin writes the lines for the steers it lets through and for the ones
+    it refuses before the call leaves the session. The step comparison lives
+    here, where the running turn is known, so the refusal it decides is written
+    here too, in the plugin's own shape: ``granted`` is a boolean, and
+    ``grant_reason`` names which grant case this layer found. A record that
+    cannot be written never fails a send.
+    """
+    home = Path(os.environ.get("VIBE_HOME") or "~/.vibe").expanduser()
+    path = home / "mistty-hub" / "mistty-steer" / "steers.jsonl"
+    line = {
+        "ts": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "kind": "steer",
+        "holder_session_id": holder or None,
+        "target_session_id": target,
+        "grant_id": None,
+        "granted": granted,
+        "grant_reason": grant_reason,
+        "step": step,
+        "outcome": outcome,
+        "turn_id": turn_id,
+    }
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(line) + "\n")
+    except OSError:
+        return
 
 
 def _is_held(exc: RequestFailure | SessionBackendError) -> bool:

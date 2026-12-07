@@ -6,8 +6,11 @@ worktree's share of the git dir, temp dirs and the configured paths. Network is
 allowed unless the config denies it. A missing binary runs the command
 unsandboxed and says so.
 
-The wrap is off until the user sets `enabled = true` in
-$VIBE_HOME/mistty-hub/sandbox/config.toml (default ~/.vibe/mistty-hub/sandbox/).
+The person turns the wrap on with the `[sandbox]` table in config.toml, which
+this plugin owns as MISTTy 2.x did: the table's presence is the signal, and
+`enabled = false` turns it back off. Keys the table leaves out come from
+$VIBE_HOME/mistty-hub/sandbox/config.toml (default ~/.vibe/mistty-hub/sandbox/),
+which stays the fallback for a config that sets no table.
 """
 
 from __future__ import annotations
@@ -26,8 +29,17 @@ import sys
 import tempfile
 import tomllib
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+
+from config_tables import config_table  # noqa: E402
+
 ALLOW = "allow"
 DENY = "deny"
+
+PLUGIN_NAME = "mistty-sandbox"
+# The config.toml table this plugin owns, restoring MISTTy 2.x: enabled,
+# writable_paths and network, in the person's own config.
+SANDBOX_TABLE = "sandbox"
 
 WINDOWS_NOTICE = "Windows has no shell sandbox; the command ran unsandboxed"
 MISSING_SEATBELT = "sandbox-exec is not installed; the command ran unsandboxed"
@@ -92,7 +104,45 @@ def state_dir() -> Path:
 
 
 def load_config(path: Path | None = None) -> Config:
-    """The user's config. A missing or unreadable file keeps the wrap off."""
+    """The user's config: config.toml's [sandbox] table over the plugin's file.
+
+    The table's presence turns the wrap on, and its keys win, `enabled`
+    included; a key it leaves out keeps the private file's value. No table keeps
+    the file's own `enabled`, and a missing or unreadable file keeps the wrap
+    off.
+    """
+    file_config = _file_config(path)
+    table = config_table(PLUGIN_NAME, SANDBOX_TABLE)
+    if not table:
+        return file_config
+    enabled = table.get("enabled")
+    writable = table.get("writable_paths")
+    network = table.get("network")
+    return Config(
+        enabled=enabled if isinstance(enabled, bool) else True,
+        writable_paths=_string_items(writable)
+        if isinstance(writable, list)
+        else file_config.writable_paths,
+        network=DENY
+        if (network if isinstance(network, str) else file_config.network) == DENY
+        else ALLOW,
+    )
+
+
+def has_config_table() -> bool:
+    """Whether the person configured the sandbox in config.toml."""
+    return bool(config_table(PLUGIN_NAME, SANDBOX_TABLE))
+
+
+def config_source() -> str:
+    """Where the person changes the sandbox: config.toml when they set the table."""
+    if has_config_table():
+        return "the [sandbox] table of your config.toml"
+    return str(state_dir() / "config.toml")
+
+
+def _file_config(path: Path | None = None) -> Config:
+    """The plugin's own config.toml. A missing or unreadable file is off."""
     try:
         raw = tomllib.loads(
             (path or state_dir() / "config.toml").read_text(encoding="utf-8")

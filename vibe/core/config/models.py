@@ -139,7 +139,7 @@ class SessionLoggingConfig(BaseSettings):
 
 
 class SessionPeersConfig(BaseSettings):
-    """The client's session-peer capability : the Rust TUI reads
+    """The client's session-peer capability (MTY-1219): the Rust TUI reads
     ``enabled`` to decide whether to advertise ``capabilities.sessionPeers``
     at ``initialize``. Off by default; the server only stores it.
     """
@@ -151,7 +151,7 @@ class SessionPeersConfig(BaseSettings):
 
 class OutputRetentionConfig(BaseSettings):
     """The in-memory retention caps for large tool outputs
-   , ported from the 2.x ``[output_retention]`` table.
+    (MTY-1251), ported from the 2.x ``[output_retention]`` table.
 
     An entry whose text passes ``retained_output_chars`` keeps only a
     ``retained_head_chars`` + ``retained_tail_chars`` slice in the app
@@ -684,6 +684,21 @@ def _default_alias_to_name(data: Any) -> Any:
     return data
 
 
+def _context_window_to_max_context_length(data: Any) -> Any:
+    """Read ``context_window`` on a model entry as ``max_context_length``.
+
+    MISTTy configs spell the field ``context_window``. When an entry carries
+    both spellings, ``max_context_length`` wins.
+    """
+    if (
+        isinstance(data, Mapping)
+        and "context_window" in data
+        and data.get("max_context_length") is None
+    ):
+        return {**data, "max_context_length": data["context_window"]}
+    return data
+
+
 def refuse_zero_auto_compact_threshold(value: Any) -> Any:
     """Refuse ``auto_compact_threshold = 0`` with an error that says why.
 
@@ -760,6 +775,9 @@ class ModelConfig(BaseModel):
     # the model catalog and GrowthBook set it (``VibeConfigSchema.prepare_layers``).
     requires: ModelRequirement | None = None
     _default_alias_to_name = model_validator(mode="before")(_default_alias_to_name)
+    _context_window_alias = model_validator(mode="before")(
+        _context_window_to_max_context_length
+    )
     _refuse_zero_threshold = field_validator("auto_compact_threshold", mode="before")(
         refuse_zero_auto_compact_threshold
     )
@@ -791,11 +809,28 @@ class ModelConfig(BaseModel):
         return self.thinking_levels[-1]
 
     @property
+    def levels_default(self) -> ThinkingLevel | None:
+        """The level a narrowed set starts on, wherever the model is defined.
+
+        None for the default five: they say nothing about the model, so there
+        is no default to start on.
+        """
+        return self.default_thinking if self.thinking_levels_curated else None
+
+    @property
+    def route_thinking(self) -> ThinkingLevel | None:
+        """The level a session asks for: the configured one, else the narrowed
+        set's default. None leaves it to the model's lowest setting.
+        """
+        return self.thinking if self.thinking_is_set else self.levels_default
+
+    @property
     def thinking_is_set(self) -> bool:
         """Whether the config chose a thinking level.
 
-        An unset level is not a request for off: the session thinks at the
-        model's lowest setting, which is off only where the model can stop.
+        An unset level is not a request for off: the session starts on a
+        narrowed set's default (``route_thinking``), else on the model's lowest
+        setting, which is off only where the model can stop.
         """
         return "thinking" in self.model_fields_set
 
@@ -954,3 +989,4 @@ class OtelSpanExporterConfig(BaseModel):
 
     endpoint: str
     headers: dict[str, str] | None = None
+    use_cli_oidc: bool = False

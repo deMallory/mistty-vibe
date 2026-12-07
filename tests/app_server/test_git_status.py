@@ -1,4 +1,4 @@
-"""Tests for GitStatusWatcher, lookup_pull_request and the watch protocol."""
+"""Tests for GitStatusWatcher, lookup_pull_request and the watch protocol (MTY-1255)."""
 
 from __future__ import annotations
 

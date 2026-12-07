@@ -9,8 +9,9 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0}"
-      }
+        "record": "{\"untested_edits\": [], \"ran_tests\": false, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
+      },
+      "now": 1796000000000
     },
     {
       "event": {
@@ -29,7 +30,7 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": true, \"last_test_failed\": false, \"retries\": 0}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": true, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -46,7 +47,7 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [\"src/lib.rs\"], \"ran_tests\": true, \"last_test_failed\": false, \"retries\": 0}"
+        "record": "{\"untested_edits\": [\"src/lib.rs\"], \"ran_tests\": true, \"last_test_failed\": false, \"retries\": 0, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -62,7 +63,7 @@
           "decision": "deny",
           "reason": "These files changed after the last test run in this turn: src/lib.rs. Run the tests that cover them before you finish, or say why they cannot run."
         },
-        "record": "{\"untested_edits\": [], \"ran_tests\": true, \"last_test_failed\": false, \"retries\": 1}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": true, \"last_test_failed\": false, \"retries\": 1, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     },
     {
@@ -75,7 +76,7 @@
       "expect": {
         "exit_code": 0,
         "reply": null,
-        "record": "{\"untested_edits\": [], \"ran_tests\": true, \"last_test_failed\": false, \"retries\": 1}"
+        "record": "{\"untested_edits\": [], \"ran_tests\": true, \"last_test_failed\": false, \"retries\": 1, \"turn_started_at\": 1796000000000, \"asks\": 0, \"claimed_numbers\": [], \"claimed_shas\": [], \"seen_numbers\": [], \"seen_shas\": [], \"mutation\": null, \"mutation_asked\": false, \"read_bytes\": 0, \"reads_truncated\": 0, \"causal_claim\": null, \"causal_asked\": false, \"reviewer_pass\": false}"
       }
     }
   ]

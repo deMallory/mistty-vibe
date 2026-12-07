@@ -227,7 +227,7 @@ class PythonIndex:
         """The full build for a background thread: the lock is taken per file.
 
         A refresh() holds ``lock`` for the whole walk, so a scoped first
-        answer would queue behind a 6.6k-file build. This walk
+        answer (MTY-1221) would queue behind a 6.6k-file build. This walk
         absorbs one file per lock take and never blocks a caller for long.
         It prunes only at the end, in one cheap pass, and its ``seen`` set
         can miss a file a concurrent scoped parse just added; that entry

@@ -23,7 +23,6 @@ pub enum CommandEvent {
     Skills(Box<crate::skills_browser::Event>),
     /// The `/context` breakdown read, with the generation it was requested at.
     Context(Box<(u64, crate::context_app::Event)>),
-    Leanstall(Box<super::leanstall::Event>),
     /// A content command's markdown body.
     Result(String),
     /// An action outcome, mounted as a `✓` row.
@@ -72,7 +71,10 @@ pub enum CommandEvent {
     TaskOutput(Box<crate::tasks_panel::Page>),
     /// One `workflows/control` answer: the dock's notice line, plus the ✓ or
     /// ✕ transcript row that records the same outcome.
-    WorkflowControl { ok: bool, text: String },
+    WorkflowControl {
+        ok: bool,
+        text: String,
+    },
     /// The untrusted-config read answered; the warning body, or `None` when the
     /// folders are all acknowledged.
     UntrustedConfig(Option<String>),
@@ -100,7 +102,7 @@ pub enum CommandEvent {
     RetryFailed {
         error: String,
     },
-    /// The `/tools` hub's module read.
+    /// The `/tools` hub's module read (MTY-1253).
     ToolsHub(Result<Vec<crate::tools_hub::Module>, String>),
 }
 

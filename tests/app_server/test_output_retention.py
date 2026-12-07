@@ -1,4 +1,4 @@
-"""In-memory retention of large tool outputs."""
+"""In-memory retention of large tool outputs (MTY-1251)."""
 
 from __future__ import annotations
 

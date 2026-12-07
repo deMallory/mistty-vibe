@@ -1,4 +1,4 @@
-"""`/tools` from home opens the hub; enter opens a module, the pantry last, down to the banner-cat leaf."""
+"""`/tools` from home opens the hub; enter opens a module, the pantry last, down to the banner-cat, braille-grid, copy-wave and markdown-leaf leaves (MTY-1253)."""
 
 from __future__ import annotations
 
@@ -33,6 +33,26 @@ timeline: Timeline = [
     "\x1b[B",
     "\r",
     take_snapshot(),
+    "\x1b[B",
+    "\x1b[B",
+    take_snapshot(),
+    "\x1b[B",
+    "\x1b[B",
+    take_snapshot(),
+    "\x1b[B",
+    "\x1b[B",
+    "\x1b[B",
+    "\x1b[B",
+    "\x1b[B",
+    "\x1b[B",
+    take_snapshot(),
+    "\x1b[B",
+    "\x1b[B",
+    "\x1b[B",
+    "\x1b[B",
+    "\x1b[B",
+    "\x1b[B",
+    "\x1b[B",
     "\x1b[B",
     "\x1b[B",
     take_snapshot(),

@@ -27,7 +27,7 @@ DEFAULT_API_STREAM_IDLE_TIMEOUT = 300.0
 # the standalone one, which runs without reasoning.
 DEFAULT_COMPACTION_REASONING_LIMIT_TOKENS = 32_000
 # The auto-compact threshold never exceeds this share of the model's context
-# window, so the summary request always has room (, ported from 2.x).
+# window, so the summary request always has room (MTY-1244, ported from 2.x).
 AUTO_COMPACT_CONTEXT_WINDOW_FRACTION = 0.8
 # Answers cut off at the output limit that a turn discards and asks again for.
 DEFAULT_OUTPUT_LIMIT_RETRIES = 6

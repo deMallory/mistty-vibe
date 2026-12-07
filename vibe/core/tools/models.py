@@ -44,3 +44,6 @@ class ApprovedRule(BaseModel):
     A rule with a directory or an expiry persists in the per-workspace grant
     file under the Vibe home; a plain session or call grant stays in memory.
     """
+    literal: bool = False
+    # A command grant earned by a read covers only later reads.
+    reads_only: bool = False

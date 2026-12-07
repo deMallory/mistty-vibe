@@ -36,14 +36,14 @@ pub mod method {
     pub const CONFIG_READ: &str = "config/read";
     /// The typed `@session:`/`@agent:`/`@skill:`/`@tool:` lists, in one read.
     pub const INPUT_RESOURCES_READ: &str = "input/resources/read";
-    /// experimental watch of one session's governance status.
+    /// MTY-1234: experimental watch of one session's governance status.
     pub const GOVERNANCE_STATUS_WATCH: &str = "governance/status/watch";
     /// The JSON schema of the user config, each builtin tool's settings included.
     pub const CONFIG_SCHEMA: &str = "config/schema";
     pub const WORKSPACE_PROMPT_PREPARE: &str = "workspace/prompt/prepare";
     /// Whether the cwd is trusted, plus what the gate must show when it is not.
     pub const WORKSPACE_TRUST_STATUS: &str = "workspace/trust/status";
-    /// internal tool modules for the `/tools` hub. The app-server method lands in a later PR; the client tolerates its absence.
+    /// MTY-1253: internal tool modules for the `/tools` hub. The app-server method lands in a later PR; the client tolerates its absence.
     pub const INTERNAL_TOOLS_READ: &str = "internal_tools/read";
     /// The answer the user gave the gate.
     pub const WORKSPACE_TRUST_DECISION: &str = "workspace/trust/decision";
@@ -186,9 +186,6 @@ pub mod method {
     pub const SKILLS_SET_ENABLED: &str = "skills/setEnabled";
     /// Delete the folder of a local skill `skills/installed` lists.
     pub const SKILLS_DELETE_LOCAL: &str = "skills/deleteLocal";
-    /// Install or uninstall an `install_required` agent such as `lean`.
-    pub const AGENTS_INSTALL: &str = "agents/install";
-    pub const AGENTS_UNINSTALL: &str = "agents/uninstall";
     /// Client -> server: the semantic answer to a `callback/call` request.
     pub const CALLBACK_RESULT: &str = "callback/result";
     /// Ask the server-owned feedback resource whether the prompt is eligible.
@@ -219,9 +216,9 @@ pub mod method {
     pub const STORAGE_SESSIONS_DELETE: &str = "storage/sessions/delete";
     /// Watch the process's workflow runs; changes arrive as `workflows/runs/updated`.
     pub const WORKFLOWS_RUNS_WATCH: &str = "workflows/runs/watch";
-    /// Pause, stop or resume a run; a gate answer is a `resume`.
+    /// Pause, stop or resume a run; a gate answer is a `resume` (MTY-1232).
     pub const WORKFLOWS_CONTROL: &str = "workflows/control";
-    /// Watch the attached session's git status; changes arrive as `workspace/git/statusUpdated`.
+    /// Watch the attached session's git status; changes arrive as `workspace/git/statusUpdated` (MTY-1256).
     pub const WORKSPACE_GIT_STATUS_WATCH: &str = "workspace/git/status/watch";
 }
 
@@ -232,11 +229,11 @@ pub const CALLBACK_KINDS: [&str; 2] = ["approval", "user_input"];
 pub mod server_method {
     /// The server asks the client to resolve an open callback (e.g. approval).
     pub const CALLBACK_CALL: &str = "callback/call";
-    /// the server's session tools ask for the other live sessions.
+    /// MTY-1219: the server's session tools ask for the other live sessions.
     pub const SESSION_PEER_LIST: &str = "session/peer/list";
-    /// one peer session's saved transcript, paged from the end.
+    /// MTY-1219: one peer session's saved transcript, paged from the end.
     pub const SESSION_PEER_READ: &str = "session/peer/read";
-    /// steering another session; the client refuses until a later
+    /// MTY-1219: steering another session; the client refuses until a later
     /// slice ships the opt-in and the delivery channel.
     pub const SESSION_PEER_SEND: &str = "session/peer/send";
 }
@@ -290,11 +287,11 @@ pub mod notification {
     pub const ARTIFACTS_CREATED: &str = "artifacts/created";
     /// A session artifact changed (markViewed, provider sync).
     pub const ARTIFACTS_UPDATED: &str = "artifacts/updated";
-    /// The watched workflow runs changed.
+    /// The watched workflow runs changed (MTY-1232).
     pub const WORKFLOWS_RUNS_UPDATED: &str = "workflows/runs/updated";
-    /// the watched session's governance providers changed.
+    /// MTY-1234: the watched session's governance providers changed.
     pub const GOVERNANCE_STATUS_UPDATED: &str = "governance/statusUpdated";
-    /// the watched session's git status changed; `git` null when not a repo.
+    /// MTY-1256: the watched session's git status changed; `git` null when not a repo.
     pub const WORKSPACE_GIT_STATUS_UPDATED: &str = "workspace/git/statusUpdated";
 }
 
@@ -418,7 +415,7 @@ impl RpcError {
 pub struct InitializeParams {
     pub client_info: ClientInfo,
     pub capabilities: ClientCapabilities,
-    /// base64 of the per-launch secret the spawner wrote to the
+    /// MTY-1257: base64 of the per-launch secret the spawner wrote to the
     /// app-server's fd 3. Presented once here as the launch claim; absent on
     /// Windows and on older servers, which then see no claim (ADR 0014).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -451,12 +448,14 @@ pub struct ClientCapabilities {
     pub callback_kinds: Vec<String>,
     pub client_tools: Vec<String>,
     pub disabled_notifications: Vec<String>,
-    /// the client answers `session/peer/list` and `session/peer/read`
+    /// MTY-1219: the client answers `session/peer/list` and `session/peer/read`
     /// from the session store; `send` stays refused until steering ships. Off
     /// unless `[sessionPeers] enabled` is set in `$VIBE_HOME/config.toml`, so
     /// the wire is unchanged by default.
     #[serde(skip_serializing_if = "skip_default_bool")]
     pub session_peers: bool,
+    #[serde(skip_serializing_if = "skip_default_bool")]
+    pub child_session_events: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -776,6 +775,8 @@ pub struct PublicSessionState {
     /// The session's background processes.
     #[serde(default, deserialize_with = "crate::utils::json::lenient")]
     pub background_processes: Vec<crate::server::PublicBackgroundProcess>,
+    #[serde(default)]
+    pub active_callbacks: Option<Vec<Value>>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -871,8 +872,9 @@ pub enum HistoryEntry {
 }
 
 /// Whether a stored entry `Value` is a user message steered into the running turn.
+/// A governor word steered in renders as a steer too.
 pub fn is_steer(entry: &Value) -> bool {
-    entry["source"] == "turn_steer"
+    entry["source"] == "turn_steer" || entry["source"] == "governor"
 }
 
 /// Whether a stored entry `Value` is a draft that never became the answer: one a
@@ -913,7 +915,7 @@ pub struct MessageEntry {
     pub role: String,
     #[serde(default)]
     pub source: Option<String>,
-    /// a harness-derived step entry's shape: plan, step, or recap.
+    /// MTY-1250: a harness-derived step entry's shape: plan, step, or recap.
     #[serde(default)]
     pub step_kind: Option<String>,
     #[serde(default, deserialize_with = "crate::utils::json::lenient")]

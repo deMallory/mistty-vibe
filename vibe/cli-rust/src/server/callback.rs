@@ -39,7 +39,7 @@ pub async fn handle_server_request(
         active_session,
     } = wiring;
     if method_name != server_method::CALLBACK_CALL {
-        // session tools route through here too; answer them from the
+        // MTY-1219: session tools route through here too; answer them from the
         // session store (send is refused) before treating the request as
         // unsupported, or the server would block on it forever.
         if matches!(

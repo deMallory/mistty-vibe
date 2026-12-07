@@ -1,4 +1,4 @@
-//! tui-markup: the curated sheet-markup pipeline, slices 1-3: the
+//! tui-markup: the curated sheet-markup pipeline (MTY-710), slices 1-3: the
 //! strict parser, cell-unit flexbox layout, and the paint pass.
 //!
 //! A leaf crate with no dependency on vibe-rs. This crate holds the dialect's

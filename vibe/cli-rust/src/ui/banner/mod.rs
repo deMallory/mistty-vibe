@@ -31,6 +31,10 @@ pub struct Banner {
 }
 
 impl Banner {
+    pub fn animating(&self) -> bool {
+        self.chat.animating()
+    }
+
     /// Advance the cat animation, returning whether its visible dots changed.
     pub fn tick(&mut self) -> bool {
         self.chat.tick()
@@ -87,7 +91,7 @@ impl Banner {
         lines
     }
 
-    /// The info block: brand and version, the model line, the help line.
+    /// The info block: brand and version, the model line, the help line (MTY-1252).
     pub fn info_lines(&self, config: &StartupConfig, model: Option<&str>) -> Vec<Line<'static>> {
         let meta = Style::default().fg(theme::foreground());
         let brand = Style::default()

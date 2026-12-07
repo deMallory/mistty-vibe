@@ -35,6 +35,7 @@ pub mod key {
     pub const BACKSPACE_CTRL_C: &str = "Backspace/Ctrl+C";
     pub const CTRL_C: &str = "Ctrl+C";
     pub const CTRL_J: &str = "Ctrl+J";
+    pub const CTRL_O: &str = "Ctrl+O";
     pub const CTRL_L: &str = "Ctrl+L";
     pub const CTRL_P: &str = "Ctrl+P";
     pub const ALT_G: &str = "Alt+G";
@@ -89,7 +90,6 @@ pub mod action {
     pub const SAVE_EXIT: &str = "save & exit";
     pub const CHANGE_LAYER: &str = "change layer";
     pub const LAYER: &str = "layer";
-    pub const QUESTIONS: &str = "questions";
     pub const NEWLINE: &str = "newline";
     pub const REJECT: &str = "reject";
     pub const PICK_OPTION: &str = "pick option";

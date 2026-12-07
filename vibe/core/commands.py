@@ -1,8 +1,8 @@
 """The slash-command registry the app server serves to every client.
 
 The app server serializes ``COMMAND_SPECS`` and ``STATIC_VALUE_LISTS`` into
-``input/resources/read`` so no client keeps its own display copy (,
-). Each spec carries the command's aliases, its help text and the fixed
+``input/resources/read`` so no client keeps its own display copy (MTY-1245,
+MTY-1252). Each spec carries the command's aliases, its help text and the fixed
 value set its first argument slot completes from. Clients still dispatch the
 commands themselves; this module owns what they are called and how they read.
 """
@@ -143,8 +143,6 @@ COMMAND_SPECS: dict[str, CommandSpec] = {
     ),
     "voice": _spec(["/voice"], "Configure voice settings"),
     "agent": _spec(["/agent"], "List agents, or switch the session to one"),
-    "leanstall": _spec(["/leanstall"], "Install the Lean 4 agent (leanstral)"),
-    "unleanstall": _spec(["/unleanstall"], "Uninstall the Lean 4 agent"),
     "rewind": _spec(["/rewind"], "Rewind to a previous message (or press Esc twice)"),
     "branch": _spec(
         ["/branch", "/fork"],

@@ -25,6 +25,14 @@ CI gates cold-start module count via `vibe/scripts/check_startup_import_cost.py`
 - Reconciling with the upstream of the current branch (e.g. push rejected because `origin/<current-branch>` advanced): rebase the current branch onto its upstream — do not merge the upstream branch into the current one, never force-push.
 - Reconciling with the base branch (e.g. `origin/main`) once the PR is open: merge the base branch into the current branch — do not rebase, since rebasing rewrites already-pushed history and would require a force-push.
 - Run git commands through `uv run` (e.g. `uv run git commit`, `uv run git push`) so pre-commit hooks resolve the project's venv — bare `git commit` fails pre-commit with `reportMissingImports` because pyright can't find third-party packages.
+- After every merge into `main`, clean the merged branch everywhere: delete the local branch, delete its remote counterpart on GitHub, run `git fetch --prune`, and remove every worktree still holding it (`git worktree list`, and `$VIBE_HOME/worktrees` for Vibe-managed worktrees). Run the cleanup once the merge is visible on `main`, never while the PR is still open, and never a branch another session still works in.
+- Create a worktree by hand only inside the repository: `.worktrees/<name>` for a branch, `tmp/wt-<sha>` for a throwaway build of another commit; both are git-ignored. Never under `~/.mistty`, `~/.vibe` or any other path outside the repo. Worktrees scattered outside the clone break tools that assume one tree per repo and leave stale copies behind. Worktrees Vibe creates itself stay in `$VIBE_HOME/worktrees`.
+
+## Pull requests
+
+- Title format: `type(scope): lowercase description`, Conventional-Commits style, matching the merged PR history (`feat(governance): ...`, `fix(governance): ...`, `docs(...)`, `ci(...)`, `chore`). No issue key in the title; the issue goes in the PR body and the branch name.
+- Branch name: `<user>/mty-<number>-<kebab-case-slug>`, which Linear proposes when you create the issue.
+- Before naming a PR, list the repo's merged titles (`gh pr list --state merged`) and follow the same pattern.
 
 ## CI / GitHub Actions
 

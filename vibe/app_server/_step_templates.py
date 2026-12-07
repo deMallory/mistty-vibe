@@ -1,4 +1,4 @@
-"""The step narration language templates (, slice 1).
+"""The step narration language templates (MTY-1250, slice 1).
 
 One small module beside the projection holds every word the step rows show,
 so every client inherits the wording (ADR 0002: the app server words the
@@ -86,5 +86,5 @@ def recap_text(completed: list[str], pending: list[str]) -> str:
 
 
 def progress_text(tool_calls: int, seconds: int) -> str:
-    """The periodic progress line : one line, numbers only."""
+    """The periodic progress line (MTY-1250 slice 2): one line, numbers only."""
     return f"Turn running: {tool_calls} tool calls, {seconds // 60} min"
