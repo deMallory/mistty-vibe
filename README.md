@@ -1,84 +1,69 @@
-# Mistral Vibe
+# MISTTy
 
-[![PyPI Version](https://img.shields.io/pypi/v/mistral-vibe)](https://pypi.org/project/mistral-vibe)
+[![CI Status](https://github.com/deMallory/mistty-vibe/actions/workflows/ci.yml/badge.svg)](https://github.com/deMallory/mistty-vibe/actions/workflows/ci.yml)
 [![Python Version](https://img.shields.io/badge/python-3.12%2B-blue)](https://www.python.org/downloads/release/python-3120/)
-[![CI Status](https://github.com/mistralai/mistral-vibe/actions/workflows/ci.yml/badge.svg)](https://github.com/mistralai/mistral-vibe/actions/workflows/ci.yml)
-[![License](https://img.shields.io/github/license/mistralai/mistral-vibe)](https://github.com/mistralai/mistral-vibe/blob/main/LICENSE)
+[![License](https://img.shields.io/github/license/deMallory/mistty-vibe)](https://github.com/deMallory/mistty-vibe/blob/main/LICENSE)
 
 ```
-██████████████████░░
-██████████████████░░
-████  ██████  ████░░
-████    ██    ████░░
-████          ████░░
-████  ██  ██  ████░░
-██      ██      ██░░
-██████████████████░░
-██████████████████░░
+█   █ █████ █████ █████ █████ █   █
+██ ██   █   █     █     █      █ █
+█ █ █   █   █████ █     █       █
+█   █   █       █ █     █       █
+█   █ █████ █████ █████ █████   █
 ```
 
-Mistral Vibe is an open-source coding agent for your terminal. Describe what you want, and it reads your code, edits files and runs commands, asking before it does anything risky.
+MISTTy is a fork of [Mistral Vibe](https://github.com/mistralai/mistral-vibe), the open-source coding agent for your terminal. Describe what you want, and it reads your code, edits files and runs commands, asking before it does anything risky.
 
-**Read the [documentation](https://docs.mistral.ai/vibe/code/overview) to learn more.**
+On top of upstream Vibe, MISTTy ships a plugin stack that governs and observes every session: edit gates with a governor and its off switch, a session watcher, a per-turn context ledger, a rules corpus with an enforcer, Starlark workflows, an OS sandbox for shell commands, and cross-session peers. [MISTTY.md](MISTTY.md) is the divergence ledger: one row per file the fork changes, with the reason.
 
 ## Get started
 
-Install Vibe on macOS or Linux:
+Prerequisites on macOS or Linux: [uv](https://docs.astral.sh/uv/) and Python 3.12 or higher (uv downloads a suitable Python when needed). Building the terminal UI from source also needs [Rust](https://rustup.rs).
 
 ```bash
-curl -LsSf https://mistral.ai/vibe/install.sh | bash
+git clone https://github.com/deMallory/mistty-vibe.git
+cd mistty-vibe
+uv sync --all-extras
+uv run mistty3
 ```
 
-On Windows, install [uv](https://docs.astral.sh/uv/) first:
+The distribution name is still `mistral-vibe` (see [MISTTY.md](MISTTY.md)), so the console scripts land as `vibe`, `vibe-acp` and the fork's `mistty3`. `mistty3` runs the agent with `~/.mistty3` as its home; `vibe` keeps the upstream `~/.vibe` home.
 
-```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
-```
+Once installed, run the agent in your project and sign in with your Mistral account or an API key. Type `/help` to see every command.
 
-Then, in a new terminal:
-
-```powershell
-uv tool install --python 3.14 mistral-vibe
-```
-
-If you already use uv, `uv tool install --python 3.14 mistral-vibe` works on any platform.
-
-Once installed, run `vibe` in your project and sign in with your Mistral account or an API key. Type `/help` to see every command.
-
-<details>
-<summary>Install troubleshooting</summary>
-
-If a new terminal says `vibe` is not found, run `uv tool update-shell` and open a new terminal.
-
-`--python 3.14` keeps uv off Python versions some of Vibe's dependencies don't ship wheels for yet, such as 3.15. uv downloads Python 3.14 if you don't have it. If an existing install hangs or fails while upgrading, the install is likely running on such a Python version; reinstall it on 3.14 with `uv tool install --force --python 3.14 mistral-vibe`.
-
-Vibe needs a GIL-enabled build of Python 3.12 or later. If uv still picks a free-threaded (no-GIL) Python and the install fails, use the GIL build of Python 3.14:
+## Hacking on MISTTy
 
 ```bash
-uv python install cpython-3.14
-uv tool install --python cpython-3.14+gil mistral-vibe
+uv run pytest                              # full test suite, parallel via pytest-xdist
+uv run ruff check --fix . && uv run ruff format .
+uv run pyright                             # strict type check
+uv run pre-commit run --all-files          # full lint pass
 ```
 
-</details>
+Read [AGENTS.md](AGENTS.md) for module conventions and the ADR index, and [MISTTY.md](MISTTY.md) before editing an upstream file: every divergence gets a row there. [CONTRIBUTING.md](CONTRIBUTING.md) describes the upstream development setup this fork inherits.
 
 ## Documentation
 
-- [Work with the CLI](https://docs.mistral.ai/vibe/code/cli/work-with-cli)
-- [Configuration](https://docs.mistral.ai/vibe/code/cli/configuration)
-- [Commands and shortcuts](https://docs.mistral.ai/vibe/code/cli/commands-shortcuts)
-- [Safety, approvals and permissions](https://docs.mistral.ai/vibe/code/safety-approvals-permissions)
-- [Use Vibe in other IDEs](https://docs.mistral.ai/vibe/code/use-vibe-in-other-ides)
-- [Programmatic mode, managed shell tools and proxy setup](https://github.com/mistralai/mistral-vibe/blob/main/docs/README.md)
-- [Changelog](https://github.com/mistralai/mistral-vibe/blob/main/CHANGELOG.md)
+- [Repository docs](docs/README.md): programmatic mode, managed shell tools, proxy setup, ACP setup
+- [Divergence ledger](MISTTY.md)
+- [Changelog](CHANGELOG.md)
+- Upstream documentation: [docs.mistral.ai/vibe](https://docs.mistral.ai/vibe/code/overview)
 
 ## Feedback
 
-Bug reports and feature requests are welcome; we do not accept pull requests. See [CONTRIBUTING](https://github.com/mistralai/mistral-vibe/blob/main/CONTRIBUTING.md).
+Bug reports, feature requests and pull requests are welcome on [this fork's issue tracker](https://github.com/deMallory/mistty-vibe/issues). Upstream Mistral Vibe does not accept pull requests; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Data collection and usage
 
-Use of Vibe is subject to our [Privacy Policy](https://legal.mistral.ai/terms/privacy-policy). Set `enable_telemetry = false` in `config.toml` to turn off telemetry and crash reporting.
+Use of MISTTy is subject to Mistral's [Privacy Policy](https://legal.mistral.ai/terms/privacy-policy). Set `enable_telemetry = false` in `~/.mistty3/config.toml` to turn off telemetry and crash reporting.
+
+## Credits
+
+| Contributor | Role | Link |
+| --- | --- | --- |
+| Mistral AI | Upstream project (Mistral Vibe) | [mistralai/mistral-vibe](https://github.com/mistralai/mistral-vibe) |
+| deMallory | MISTTy fork maintainer | [github.com/deMallory](https://github.com/deMallory) |
 
 ## License
 
-Copyright 2025 Mistral AI. Licensed under the [Apache License, Version 2.0](https://github.com/mistralai/mistral-vibe/blob/main/LICENSE).
+Copyright 2025 Mistral AI. MISTTy fork additions copyright the MISTTy contributors. Licensed under the [Apache License, Version 2.0](LICENSE).
