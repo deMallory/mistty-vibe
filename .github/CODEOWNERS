@@ -1,9 +1,5 @@
 # CODEOWNERS
 
-# Default owners for everything in the repo
-# No default owner: the vibe/ tree is deliberately left without a codeowner.
-
-# Owners for specific directories
-# The CLI team keeps ownership of this file so it can be edited (and a default
-# owner restored) later.
-/.github/CODEOWNERS @mistralai/engineering-vibe-code-local
+# MISTTy fork: the maintainer owns the whole tree. Upstream's
+# @mistralai/engineering-vibe-code-local team does not exist on this fork.
+* @deMallory

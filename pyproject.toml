@@ -133,10 +133,11 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/mistralai/mistral-vibe"
-Repository = "https://github.com/mistralai/mistral-vibe"
-Issues = "https://github.com/mistralai/mistral-vibe/issues"
-Documentation = "https://github.com/mistralai/mistral-vibe#readme"
+Homepage = "https://github.com/deMallory/mistty-vibe"
+Repository = "https://github.com/deMallory/mistty-vibe"
+Issues = "https://github.com/deMallory/mistty-vibe/issues"
+Documentation = "https://github.com/deMallory/mistty-vibe#readme"
+Upstream = "https://github.com/mistralai/mistral-vibe"
 
 [build-system]
 requires = ["maturin==1.14.1"]
