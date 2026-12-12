@@ -151,7 +151,7 @@ fn custom_domain_validation_accepts_valid_urls() {
         "http://localhost:8080",
         "localhost",
         "my-company.internal",
-        "192.0.2.x",
+        "192.168.1.10",
         "http://[::1]:8080",
     ] {
         assert!(is_valid_custom_domain(value), "{value}");

@@ -586,7 +586,7 @@ async def test_device_flow_auto_selected_over_ssh_and_overridable_to_browser(
     harness: DeviceFlowHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("VIBE_CLI_OIDC_FLOW", raising=False)
-    monkeypatch.setenv("SSH_CONNECTION", "192.0.2.x 12345 192.0.2.x 22")
+    monkeypatch.setenv("SSH_CONNECTION", "10.0.0.1 12345 10.0.0.2 22")
 
     attempt = await harness.service.start()
     assert attempt.flow == "device"
@@ -623,7 +623,7 @@ async def test_device_flow_auto_falls_back_to_browser_when_unsupported(
     monkeypatch.delenv("VIBE_CLI_OIDC_FLOW", raising=False)
     monkeypatch.delenv("DISPLAY", raising=False)
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
-    monkeypatch.setenv("SSH_CONNECTION", "192.0.2.x 12345 192.0.2.x 22")
+    monkeypatch.setenv("SSH_CONNECTION", "10.0.0.1 12345 10.0.0.2 22")
     if reason == "missing_endpoint":
         harness.issuer.metadata.pop("device_authorization_endpoint")
     else:
@@ -700,7 +700,7 @@ async def test_device_flow_explicit_request_does_not_fall_back_and_hints_browser
 ) -> None:
     monkeypatch.delenv("DISPLAY", raising=False)
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
-    monkeypatch.setenv("SSH_CONNECTION", "192.0.2.x 12345 192.0.2.x 22")
+    monkeypatch.setenv("SSH_CONNECTION", "10.0.0.1 12345 10.0.0.2 22")
     if via == "rpc":
         monkeypatch.delenv("VIBE_CLI_OIDC_FLOW", raising=False)
     else:
@@ -783,7 +783,7 @@ async def test_device_flow_auto_does_not_fall_back_on_invalid_client_or_scope(
     monkeypatch.delenv("VIBE_CLI_OIDC_FLOW", raising=False)
     monkeypatch.delenv("DISPLAY", raising=False)
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
-    monkeypatch.setenv("SSH_CONNECTION", "192.0.2.x 12345 192.0.2.x 22")
+    monkeypatch.setenv("SSH_CONNECTION", "10.0.0.1 12345 10.0.0.2 22")
     harness.issuer.device_status = 400
     harness.issuer.device_response = {"error": oauth_error}
 
@@ -844,7 +844,7 @@ async def test_device_flow_auto_fallback_survives_session_teardown_error(
     monkeypatch.delenv("VIBE_CLI_OIDC_FLOW", raising=False)
     monkeypatch.delenv("DISPLAY", raising=False)
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
-    monkeypatch.setenv("SSH_CONNECTION", "192.0.2.x 12345 192.0.2.x 22")
+    monkeypatch.setenv("SSH_CONNECTION", "10.0.0.1 12345 10.0.0.2 22")
     harness.issuer.metadata.pop("device_authorization_endpoint")
 
     original_session = harness.service.client.session
@@ -914,7 +914,7 @@ async def test_device_flow_auto_fallback_bind_error_omits_device_hint(
     monkeypatch.delenv("VIBE_CLI_OIDC_FLOW", raising=False)
     monkeypatch.delenv("DISPLAY", raising=False)
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
-    monkeypatch.setenv("SSH_CONNECTION", "192.0.2.x 12345 192.0.2.x 22")
+    monkeypatch.setenv("SSH_CONNECTION", "10.0.0.1 12345 10.0.0.2 22")
     harness.issuer.metadata.pop("device_authorization_endpoint")
 
     class _FailingBindCallback(_FakeLoopbackCallback):

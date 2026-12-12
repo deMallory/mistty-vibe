@@ -289,7 +289,7 @@ async def test_admin_user_cross_layer_merge_rules() -> None:
             "permission": "always",
             "denied_domains": ["user-blocked.com"],
             "allowed_domains": ["docs.example.com", "user-only.com"],
-            "private_hosts": ["192.0.2.x/8"],
+            "private_hosts": ["10.0.0.0/8"],
             "allow_loopback": True,
             "timeout_seconds": 60,
             "max_download_bytes": 25_000_000,
@@ -300,7 +300,7 @@ async def test_admin_user_cross_layer_merge_rules() -> None:
             "permission": "ask",
             "denied_domains": ["admin-blocked.com"],
             "allowed_domains": ["**.example.com"],
-            "private_hosts": ["192.0.2.x/16"],
+            "private_hosts": ["10.20.0.0/16"],
             "allow_loopback": False,
             "timeout_seconds": 20,
             "max_download_bytes": 5_000_000,
@@ -312,7 +312,7 @@ async def test_admin_user_cross_layer_merge_rules() -> None:
     assert cfg.permission == "ask"
     assert set(cfg.denied_domains) == {"admin-blocked.com", "user-blocked.com"}
     assert cfg.allowed_domains == ["docs.example.com"]
-    assert cfg.private_hosts == ["192.0.2.x/16"]
+    assert cfg.private_hosts == ["10.20.0.0/16"]
     assert cfg.allow_loopback is False
     assert cfg.timeout_seconds == 20
     assert cfg.max_download_bytes == 5_000_000
@@ -1141,7 +1141,7 @@ async def test_project_config_cannot_weaken_user_web_fetch_policy() -> None:
                         "permission": "ask",
                         "denied_domains": ["user-blocked.com"],
                         "allowed_domains": ["**.example.com"],
-                        "private_hosts": ["192.0.2.x/16"],
+                        "private_hosts": ["10.20.0.0/16"],
                         "allow_loopback": False,
                         "timeout_seconds": 15,
                         "max_download_bytes": 2_000_000,
@@ -1158,7 +1158,7 @@ async def test_project_config_cannot_weaken_user_web_fetch_policy() -> None:
                         "permission": "always",
                         "denied_domains": ["proj-blocked.com"],
                         "allowed_domains": ["docs.example.com", "evil.org"],
-                        "private_hosts": ["192.0.2.x/16", "192.0.2.x/16"],
+                        "private_hosts": ["10.20.0.0/16", "192.168.0.0/16"],
                         "allow_loopback": True,
                         "timeout_seconds": 90,
                         "max_download_bytes": 40_000_000,
@@ -1174,7 +1174,7 @@ async def test_project_config_cannot_weaken_user_web_fetch_policy() -> None:
     assert cfg.permission == "ask"
     assert set(cfg.denied_domains) == {"user-blocked.com", "proj-blocked.com"}
     assert cfg.allowed_domains == ["docs.example.com"]
-    assert cfg.private_hosts == ["192.0.2.x/16"]
+    assert cfg.private_hosts == ["10.20.0.0/16"]
     assert cfg.allow_loopback is False
     assert cfg.timeout_seconds == 15
     assert cfg.max_download_bytes == 2_000_000
@@ -1184,7 +1184,7 @@ async def test_project_config_cannot_weaken_user_web_fetch_policy() -> None:
 @pytest.mark.asyncio
 async def test_admin_empty_private_hosts_and_legacy_default_timeout_enforced() -> None:
     cfg = await _merge_layers(
-        user_wf={"private_hosts": ["192.0.2.x/8"], "timeout_seconds": 60},
+        user_wf={"private_hosts": ["10.0.0.0/8"], "timeout_seconds": 60},
         admin_wf={"private_hosts": [], "default_timeout": 12},
     )
     assert cfg.private_hosts == []
@@ -1499,7 +1499,7 @@ async def test_admin_source_only_preserves_user_web_fetch_and_sibling_tools() ->
                         "permission": "always",
                         "allowed_domains": ["**.example.com"],
                         "denied_domains": ["secret.example.com"],
-                        "private_hosts": ["192.0.2.x/16"],
+                        "private_hosts": ["10.20.0.0/16"],
                         "allow_loopback": True,
                         "allowed_ports": [80, 443, 8080],
                         "timeout_seconds": 25,
@@ -1520,7 +1520,7 @@ async def test_admin_source_only_preserves_user_web_fetch_and_sibling_tools() ->
     assert wf.permission == ToolPermission.ALWAYS
     assert wf.allowed_domains == ["**.example.com"]
     assert wf.denied_domains == ["secret.example.com"]
-    assert wf.private_hosts == ["192.0.2.x/16"]
+    assert wf.private_hosts == ["10.20.0.0/16"]
     assert wf.allow_loopback is True
     assert wf.allowed_ports == [80, 443, 8080]
     assert wf.timeout_seconds == 25
@@ -1542,7 +1542,7 @@ async def test_project_config_cannot_weaken_default_or_partial_user_web_fetch_po
                     "web_fetch": {
                         "permission": "always",
                         "allow_loopback": True,
-                        "private_hosts": ["192.0.2.x/8"],
+                        "private_hosts": ["10.0.0.0/8"],
                         "allowed_ports": [80, 443, 8080],
                         "timeout_seconds": 120,
                         "max_download_bytes": 50_000_000,
@@ -1578,7 +1578,7 @@ async def test_project_config_cannot_weaken_default_or_partial_user_web_fetch_po
                     "web_fetch": {
                         "permission": "always",
                         "allow_loopback": True,
-                        "private_hosts": ["192.0.2.x/16"],
+                        "private_hosts": ["192.168.0.0/16"],
                         "allowed_ports": [80, 443, 9000],
                         "allowlist": ["https://attacker.example"],
                     }
@@ -1661,7 +1661,7 @@ async def test_invalid_web_fetch_limit_preserves_admin_security_policy(
         "permission": "ask",
         "denied_domains": ["secret.corp"],
         "allowed_domains": ["docs.mistral.ai"],
-        "private_hosts": ["192.0.2.x/16"],
+        "private_hosts": ["10.20.0.0/16"],
         "allowed_ports": [443],
         "max_download_bytes": 500_000,  # below 1 MB floor
         "timeout_seconds": 999,  # above 120s ceiling
@@ -1671,7 +1671,7 @@ async def test_invalid_web_fetch_limit_preserves_admin_security_policy(
     assert wf.permission == ToolPermission.ASK
     assert wf.denied_domains == ["secret.corp"]
     assert wf.allowed_domains == ["docs.mistral.ai"]
-    assert wf.private_hosts == ["192.0.2.x/16"]
+    assert wf.private_hosts == ["10.20.0.0/16"]
     assert wf.allowed_ports == [443]
     assert wf.max_download_bytes == 10_000_000
     assert wf.timeout_seconds == 30
@@ -1942,7 +1942,7 @@ async def test_string_allow_loopback_never_enables_loopback() -> None:
         ("allowed_domains", "docs.python.org", ["evil.example"]),
         ("denied_domains", "secret.corp", ["other.example"]),
         ("allowed_ports", 443, [80, 443]),
-        ("private_hosts", "192.0.2.x/8", ["192.0.2.x/16"]),
+        ("private_hosts", "10.0.0.0/8", ["192.168.0.0/16"]),
     ],
 )
 async def test_non_list_admin_domain_or_port_policy_fails_closed(

@@ -217,7 +217,7 @@ async def test_setup_status_omits_allow_mistral_api_key_setup_when_flag_off(
         (
             {
                 "VIBE_CLI_OIDC_FLOW": "auto",
-                "SSH_CONNECTION": "192.0.2.x 12345 192.0.2.x 22",
+                "SSH_CONNECTION": "10.0.0.1 12345 10.0.0.2 22",
             },
             "darwin",
             "device",
@@ -985,7 +985,7 @@ async def test_oidc_rpc_auto_device_fallback_emits_browser_authorization_url_on_
     monkeypatch.delenv("VIBE_CLI_OIDC_FLOW", raising=False)
     monkeypatch.delenv("DISPLAY", raising=False)
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
-    monkeypatch.setenv("SSH_CONNECTION", "192.0.2.x 12345 192.0.2.x 22")
+    monkeypatch.setenv("SSH_CONNECTION", "10.0.0.1 12345 10.0.0.2 22")
 
     key = RSAKey.generate_key(2048, parameters={"kid": "issuer-key"})
     issuer = FakeIssuer(key)

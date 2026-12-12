@@ -626,7 +626,7 @@ vibe mcp add mistralai \
   --api-key-env MISTRAL_API_KEY
 
 vibe mcp add linear \
-  --url 
+  --url https://mcp.linear.app/mcp
 
 vibe mcp remove mistralai
 ```
@@ -655,7 +655,7 @@ Shell `add` and `remove NAME` update user config without a chat session;
 Hosted OAuth MCP servers can also be added from inside Vibe:
 
 ```text
-/mcp add 
+/mcp add https://mcp.linear.app/mcp
 /mcp add https://mcp.example.com/mcp --name docs --scope read --transport http --no-login
 ```
 
@@ -686,7 +686,7 @@ api_key_format = "Bearer {token}"
 [[mcp_servers]]
 name = "linear"
 transport = "streamable-http"
-url = ""
+url = "https://mcp.linear.app/mcp"
 
 [mcp_servers.auth]
 type = "oauth"

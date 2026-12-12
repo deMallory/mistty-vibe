@@ -108,14 +108,14 @@ async def test_localhost_hostname_respects_allow_loopback(host: str) -> None:
 @pytest.mark.parametrize(
     "ip_str",
     [
-        "192.0.2.x",
-        "192.0.2.x",
-        "192.0.2.x",
+        "10.0.0.1",
+        "172.16.0.1",
+        "192.168.1.5",
         "100.64.0.1",
         "fc00::1",
         "fd12:3456::1",
-        "::ffff:192.0.2.x",
-        "::ffff:192.0.2.x",
+        "::ffff:10.0.0.1",
+        "::ffff:192.168.1.5",
     ],
 )
 def test_private_ips_blocked_by_default(ip_str: str) -> None:
@@ -127,21 +127,21 @@ def test_private_ips_blocked_by_default(ip_str: str) -> None:
 @pytest.mark.asyncio
 async def test_private_ips_allowed_by_private_hosts_glob_and_cidr() -> None:
     async def fake_dns(_host: str, _port: int) -> list[str]:
-        return ["192.0.2.x"]
+        return ["10.20.3.4"]
 
     cfg_glob = WebFetchConfig(private_hosts=["*.corp.example.com"])
     assert await resolve_and_validate_host(
         "wiki.corp.example.com", 443, cfg_glob, resolver=fake_dns
-    ) == ("192.0.2.x",)
+    ) == ("10.20.3.4",)
     with pytest.raises(SSRFError, match="private"):
         await resolve_and_validate_host(
             "corp.example.com", 443, cfg_glob, resolver=fake_dns
         )
 
-    cfg_cidr = WebFetchConfig(private_hosts=["192.0.2.x/16"])
+    cfg_cidr = WebFetchConfig(private_hosts=["10.20.0.0/16"])
     assert await resolve_and_validate_host(
         "anything.example.org", 443, cfg_cidr, resolver=fake_dns
-    ) == ("192.0.2.x",)
+    ) == ("10.20.3.4",)
 
 
 @pytest.mark.parametrize(
@@ -331,7 +331,7 @@ async def test_proxy_prechecks_block_internal_suffixes_and_private_dns(
 
     # 2. Local DNS returning a private IP is blocked even via proxy.
     async def private_dns(_host: str, _port: int) -> list[str]:
-        return ["192.0.2.x"]
+        return ["10.0.0.5"]
 
     with pytest.raises(SSRFError, match="private"):
         await resolve_and_validate_host(
@@ -346,7 +346,7 @@ async def test_proxy_prechecks_block_internal_suffixes_and_private_dns(
     cfg = WebFetchConfig(private_hosts=["*.corp.internal"])
     assert await resolve_and_validate_host(
         "docs.corp.internal", 443, cfg, resolver=private_dns, via_proxy=True
-    ) == ("192.0.2.x",)
+    ) == ("10.0.0.5",)
 
 
 @pytest.mark.asyncio
@@ -374,26 +374,26 @@ async def test_proxy_blocks_single_label_and_expanded_internal_suffixes(
     # Explicitly allowlisting the host in private_hosts permits proxy resolution
     # (subject to DNS IP checks).
     async def private_dns(_h: str, _p: int) -> list[str]:
-        return ["192.0.2.x"]
+        return ["10.20.0.5"]
 
-    cfg = WebFetchConfig(private_hosts=[host, "192.0.2.x/16"])
+    cfg = WebFetchConfig(private_hosts=[host, "10.20.0.0/16"])
     assert await resolve_and_validate_host(
         host, 443, cfg, resolver=private_dns, via_proxy=True
-    ) == ("192.0.2.x",)
+    ) == ("10.20.0.5",)
 
 
 def test_no_proxy_normalizes_trailing_dot_and_noncanonical_ips() -> None:
     from vibe.utils.http import _should_bypass_proxy
 
-    no_proxy = ("corp.example.com", "192.0.2.x/8")
+    no_proxy = ("corp.example.com", "10.0.0.0/8")
     assert _should_bypass_proxy(
         httpx2.URL("https://corp.example.com./secret"), no_proxy
     )
     assert _should_bypass_proxy(
         httpx2.URL("https://CORP.EXAMPLE.COM./secret"), no_proxy
     )
-    assert _should_bypass_proxy(httpx2.URL("http://[::ffff:192.0.2.x]/"), no_proxy)
-    # 167772165 == 192.0.2.x in decimal IPv4.
+    assert _should_bypass_proxy(httpx2.URL("http://[::ffff:10.0.0.5]/"), no_proxy)
+    # 167772165 == 10.0.0.5 in decimal IPv4.
     assert _should_bypass_proxy(httpx2.URL("http://167772165/"), no_proxy)
     assert not _should_bypass_proxy(httpx2.URL("https://public.example.org/"), no_proxy)
 
@@ -406,7 +406,7 @@ def test_no_proxy_normalizes_trailing_dot_and_noncanonical_ips() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "ip_literal", ["169.254.169.254", "127.0.0.1", "192.0.2.x", "2130706433"]
+    "ip_literal", ["169.254.169.254", "127.0.0.1", "10.0.0.1", "2130706433"]
 )
 async def test_proxy_mode_blocks_ip_literals_before_dns_even_if_dns_errors(
     ip_literal: str,
