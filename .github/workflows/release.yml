@@ -82,7 +82,7 @@ jobs:
         env:
           CLI_SENTRY_DSN: ${{ secrets.CLI_SENTRY_DSN }}
           ACP_SENTRY_DSN: ${{ secrets.ACP_SENTRY_DSN }}
-          REQUIRE_SENTRY_DSN: "true"
+          REQUIRE_SENTRY_DSN: ${{ github.repository == 'mistralai/mistral-vibe' && 'true' || 'false' }}
         run: bash ./scripts/ci/inject-sentry-dsn.sh
 
       - name: Build wheel
@@ -128,7 +128,7 @@ jobs:
         env:
           CLI_SENTRY_DSN: ${{ secrets.CLI_SENTRY_DSN }}
           ACP_SENTRY_DSN: ${{ secrets.ACP_SENTRY_DSN }}
-          REQUIRE_SENTRY_DSN: "true"
+          REQUIRE_SENTRY_DSN: ${{ github.repository == 'mistralai/mistral-vibe' && 'true' || 'false' }}
         run: bash ./scripts/ci/inject-sentry-dsn.sh
 
       - name: Build and validate musl wheel
