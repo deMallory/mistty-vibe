@@ -166,7 +166,7 @@ def test_oauth_auth_parses(
     srv = cls.model_validate({
         "name": "linear",
         "transport": transport,
-        "url": "",
+        "url": "https://mcp.linear.app/mcp",
         "auth": {"type": "oauth", "scopes": ["read", "write"]},
     })
 
@@ -325,7 +325,7 @@ def test_registry_sync_preserves_resolved_oauth_state_without_guessing(
     oauth = cls.model_validate({
         "name": "linear",
         "transport": transport,
-        "url": "",
+        "url": "https://mcp.linear.app/mcp",
         "auth": {"type": "oauth", "scopes": ["read"]},
     })
     registry = MCPRegistry()
@@ -354,7 +354,7 @@ async def test_unconfigured_registry_marks_oauth_servers_as_needing_auth(
     srv = cls.model_validate({
         "name": "linear",
         "transport": transport,
-        "url": "",
+        "url": "https://mcp.linear.app/mcp",
         "auth": {"type": "oauth", "scopes": ["read"]},
     })
     registry = MCPRegistry()

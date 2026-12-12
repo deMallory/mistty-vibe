@@ -70,9 +70,9 @@ _INTERNAL_PROXY_SUFFIXES: tuple[str, ...] = (
 # Address networks classified explicitly beyond stdlib flags.
 _CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
 _RFC1918_NETS = (
-    ipaddress.ip_network("192.0.2.x/8"),
-    ipaddress.ip_network("192.0.2.x/12"),
-    ipaddress.ip_network("192.0.2.x/16"),
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
 )
 _ULA_NET = ipaddress.ip_network("fc00::/7")
 _LINK_LOCAL_V4 = ipaddress.ip_network("169.254.0.0/16")

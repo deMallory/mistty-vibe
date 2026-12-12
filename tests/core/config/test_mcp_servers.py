@@ -103,7 +103,7 @@ async def test_add_oauth_mcp_server_rejects_invalid_urls(
 @pytest.mark.parametrize(
     ("url", "expected_name"),
     [
-        ("", "linear"),
+        ("https://mcp.linear.app/mcp", "linear"),
         ("https://example.com/mcp", "example"),
         ("https://mcp.example.com/notion/mcp", "example"),
         ("https://mcp.localhost/notion/mcp", "notion"),
@@ -140,7 +140,7 @@ async def test_add_oauth_mcp_server_suffixes_generated_alias_collision(
     )
 
     result = await persist_oauth_mcp_server(
-        orchestrator, url=""
+        orchestrator, url="https://mcp.linear.app/mcp"
     )
 
     assert result.server.name == "linear_2"
@@ -154,7 +154,7 @@ async def test_add_oauth_mcp_server_is_idempotent_for_existing_url(
     load_orchestrator: OrchestratorLoader[VibeConfigSchema],
 ) -> None:
     first = await persist_oauth_mcp_server(
-        load_orchestrator(build_config()), url=""
+        load_orchestrator(build_config()), url="https://mcp.linear.app/mcp"
     )
     second = await persist_oauth_mcp_server(
         await build_default_orchestrator(), url="https://mcp.linear.app:443/mcp/"
@@ -214,13 +214,13 @@ async def test_add_oauth_mcp_server_rejects_existing_url_with_different_name(
     build_config: ConfigBuilder, load_orchestrator: OrchestratorLoader[VibeConfigSchema]
 ) -> None:
     await persist_oauth_mcp_server(
-        load_orchestrator(build_config()), url=""
+        load_orchestrator(build_config()), url="https://mcp.linear.app/mcp"
     )
 
     with pytest.raises(MCPServerAddError, match="already configured as `linear`"):
         await persist_oauth_mcp_server(
             await build_default_orchestrator(),
-            url="",
+            url="https://mcp.linear.app/mcp",
             name="other",
         )
 
@@ -319,7 +319,7 @@ async def test_persist_remote_mcp_server_rejects_lan_http_by_default(
     build_config: ConfigBuilder, load_orchestrator: OrchestratorLoader[VibeConfigSchema]
 ) -> None:
     server = MCPStreamableHttp(
-        name="lan", transport="streamable-http", url="http://192.0.2.x:3002/"
+        name="lan", transport="streamable-http", url="http://192.168.0.8:3002/"
     )
 
     with pytest.raises(MCPServerAddError, match="unless it points to localhost"):
@@ -333,7 +333,7 @@ async def test_persist_remote_mcp_server_allows_lan_http_with_flag(
     load_orchestrator: OrchestratorLoader[VibeConfigSchema],
 ) -> None:
     server = MCPStreamableHttp(
-        name="lan", transport="streamable-http", url="http://192.0.2.x:3002/"
+        name="lan", transport="streamable-http", url="http://192.168.0.8:3002/"
     )
 
     result = await persist_remote_mcp_server(
@@ -341,8 +341,8 @@ async def test_persist_remote_mcp_server_allows_lan_http_with_flag(
     )
 
     assert result.created is True
-    assert result.server.url == "http://192.0.2.x:3002/"
-    assert _persisted_servers(config_dir)[0]["url"] == "http://192.0.2.x:3002/"
+    assert result.server.url == "http://192.168.0.8:3002/"
+    assert _persisted_servers(config_dir)[0]["url"] == "http://192.168.0.8:3002/"
 
 
 @pytest.mark.asyncio
@@ -434,7 +434,7 @@ async def test_persist_remote_mcp_server_validates_persistence_not_merged_config
 @pytest.mark.parametrize(
     "legacy_url",
     [
-        "http://192.0.2.x:8000/mcp",
+        "http://192.168.1.10:8000/mcp",
         "https://user:secret@legacy.example.com/mcp",
         "https://legacy.example.com/mcp#section",
     ],
@@ -678,7 +678,7 @@ async def test_remove_mcp_server_blocked_when_mcp_disabled(
                 MCPStreamableHttp(
                     name="linear",
                     transport="streamable-http",
-                    url="",
+                    url="https://mcp.linear.app/mcp",
                 )
             ],
         )

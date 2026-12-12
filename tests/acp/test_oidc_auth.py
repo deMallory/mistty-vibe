@@ -2208,7 +2208,7 @@ async def test_delegated_device_flow_end_to_end_without_keyring(
     then reports signed-in status and signs out cleanly without an OS keyring.
     """
     monkeypatch.setenv("VIBE_CLI_OIDC_ENABLED", "1")
-    monkeypatch.setenv("SSH_CONNECTION", "192.0.2.x 50000 192.0.2.x 22")
+    monkeypatch.setenv("SSH_CONNECTION", "10.0.0.1 50000 10.0.0.2 22")
     monkeypatch.delenv("DISPLAY", raising=False)
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
     monkeypatch.delenv("VIBE_CLI_OIDC_FLOW", raising=False)
@@ -2427,7 +2427,7 @@ async def test_delegated_remote_with_display_falls_back_to_browser_when_device_u
     browser fallback.
     """
     monkeypatch.setenv("VIBE_CLI_OIDC_ENABLED", "1")
-    monkeypatch.setenv("SSH_CONNECTION", "192.0.2.x 50000 192.0.2.x 22")
+    monkeypatch.setenv("SSH_CONNECTION", "10.0.0.1 50000 10.0.0.2 22")
     monkeypatch.setenv("DISPLAY", ":10")
     monkeypatch.delenv("VIBE_CLI_OIDC_FLOW", raising=False)
     monkeypatch.delenv("MISTRAL_API_KEY", raising=False)

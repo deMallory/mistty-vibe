@@ -1136,7 +1136,7 @@ async def test_probe_uses_shared_proxy_aware_platform_transport(
 
     monkeypatch.setattr(
         "vibe.utils.http.getproxies",
-        lambda: {"https": "http://proxy.local:8080", "no": "192.0.2.x/8"},
+        lambda: {"https": "http://proxy.local:8080", "no": "10.0.0.0/8"},
     )
     http.configure_ssl_context(enable_system_trust_store=True)
     async with MistralPlatformHTTPClient(
@@ -1147,7 +1147,7 @@ async def test_probe_uses_shared_proxy_aware_platform_transport(
     ) as client:
         assert client._trust_env is False
         assert isinstance(client._transport, http._EnvProxyTransport)
-        assert client._transport._no_proxy == ("192.0.2.x/8",)
+        assert client._transport._no_proxy == ("10.0.0.0/8",)
         assert client._transport._direct._pool._ssl_context is http.build_ssl_context()
         assert (
             client._transport._proxies["https"]._pool._ssl_context

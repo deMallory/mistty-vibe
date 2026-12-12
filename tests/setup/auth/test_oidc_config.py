@@ -333,7 +333,7 @@ def test_oidc_non_disabled_values_enable_oidc_on_windows(
         ({"DISPLAY": ":0"}, "linux", "browser"),
         ({"WAYLAND_DISPLAY": "wayland-0"}, "linux", "browser"),
         ({}, "linux", "device"),
-        ({"SSH_CONNECTION": "192.0.2.x 1234 192.0.2.x 22"}, "darwin", "device"),
+        ({"SSH_CONNECTION": "10.0.0.1 1234 10.0.0.2 22"}, "darwin", "device"),
         ({"SSH_TTY": "/dev/pts/0"}, "darwin", "device"),
         ({"SSH_TTY": "/dev/pts/0", "DISPLAY": ":0"}, "linux", "browser"),
         (
@@ -394,19 +394,19 @@ def test_resolve_oidc_flow_explicit_argument_wins_over_env() -> None:
         ({"DISPLAY": ":0"}, "linux", "browser"),
         ({}, "linux", "device"),
         (
-            {"SSH_CONNECTION": "192.0.2.x 1234 192.0.2.x 22", "DISPLAY": ":10"},
+            {"SSH_CONNECTION": "10.0.0.1 1234 10.0.0.2 22", "DISPLAY": ":10"},
             "linux",
             "device",
         ),
         ({"SSH_TTY": "/dev/pts/0", "WAYLAND_DISPLAY": "wayland-0"}, "linux", "device"),
-        ({"SSH_CLIENT": "192.0.2.x 1234 22", "DISPLAY": ":0"}, "darwin", "device"),
+        ({"SSH_CLIENT": "10.0.0.1 1234 22", "DISPLAY": ":0"}, "darwin", "device"),
         ({"REMOTE_CONTAINERS": "true", "DISPLAY": ":0"}, "linux", "device"),
         ({"CODESPACES": "true", "DISPLAY": ":0"}, "linux", "device"),
         ({"REMOTE_CONTAINERS": "false", "DISPLAY": ":0"}, "linux", "browser"),
         ({"CODESPACES": "0", "DISPLAY": ":0"}, "linux", "browser"),
         (
             {
-                "SSH_CONNECTION": "192.0.2.x 1234 192.0.2.x 22",
+                "SSH_CONNECTION": "10.0.0.1 1234 10.0.0.2 22",
                 "DISPLAY": ":10",
                 "VIBE_CLI_OIDC_FLOW": "browser",
             },
