@@ -28,6 +28,7 @@ from vibe.app_server._harness_errors import harness_call
 from vibe.app_server._model import validate_wire
 from vibe.app_server._session_backend_port import SessionMCPControl
 from vibe.app_server.protocol import (
+    ProtocolModel,
     WorkflowControlParams,
     WorkflowControlResponse,
     WorkflowGateView,
@@ -56,7 +57,8 @@ TERMINAL_RUN_STATUSES = frozenset({
     "interrupted",
 })
 
-type Notify = Callable[[str, Any], Awaitable[None]]
+# The server's notification router, which serializes the model itself.
+type Notify = Callable[[str, ProtocolModel], Awaitable[None]]
 type RunsObserver = Callable[[list[WorkflowRunView]], Awaitable[None]]
 
 
@@ -359,10 +361,7 @@ class WorkflowsFeedService:
         params = WorkflowRunsUpdatedParams(runs=runs)
         for notify in list(self._listeners.values()):
             with contextlib.suppress(Exception):
-                await notify(
-                    "workflows/runs/updated",
-                    params.model_dump(mode="json", by_alias=True),
-                )
+                await notify("workflows/runs/updated", params)
         for observer in list(self._observers):
             with contextlib.suppress(Exception):
                 await observer(runs)

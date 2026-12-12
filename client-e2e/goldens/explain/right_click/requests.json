@@ -64,7 +64,7 @@
    "name": "vibe.tool_explain_completed",
    "properties": {
     "kind": "shell",
-    "latency_ms": 0,
+    "latency_ms": "<latency-ms>",
     "outcome": "succeeded"
    },
    "sessionId": "00000000-0000-4000-8000-000000000001"

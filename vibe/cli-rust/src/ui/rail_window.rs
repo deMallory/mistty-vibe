@@ -28,10 +28,14 @@ fn shown(app: &App) -> Option<Item> {
     })
 }
 
-/// The window's rows in the box's slot: at least `box_height`, so opening one never moves the rail; up to `room` expanded.
+/// The window's rows in the box's slot: at least `box_height` (capped for Search on short screens), up to `room` expanded.
 pub fn slot_height(app: &App, screen: Rect, box_height: u16, room: u16) -> u16 {
     match height(app, screen, room) {
         0 => 0,
+        rows if shown(app) == Some(Item::Search) && !rail::expanded(app) => {
+            let cap = super::transcript_search::max_window_height(screen.height);
+            rows.max(box_height.min(cap))
+        }
         rows => rows.max(box_height),
     }
 }
@@ -41,15 +45,24 @@ fn height(app: &App, screen: Rect, room: u16) -> u16 {
     let Some(item) = shown(app) else {
         return 0;
     };
-    let cap = match rail::expanded(app) {
-        true => room.saturating_sub(2).max(1),
+    let most = room.saturating_sub(2).max(1);
+    let cap = match (rail::expanded(app), item) {
+        (true, _) => most,
+        (false, Item::Search) => super::transcript_search::max_window_height(screen.height)
+            .saturating_sub(2)
+            .max(1),
         // A third of the screen, never fewer than ten rows unless half the screen is fewer.
-        false => (screen.height / 3)
+        (false, _) => (screen.height / 3)
             .saturating_sub(2)
             .max(MAX_ROWS)
             .min((screen.height / 2).saturating_sub(2)),
     };
-    match content_rows(app, item, screen.width.saturating_sub(4), cap).min(cap) {
+    // A task's whole command shows above its output, so the output window may outgrow `cap` up to the room.
+    let max = match item {
+        Item::Tasks if app.tasks_panel.shown().is_some() => cap.max(most),
+        _ => cap,
+    };
+    match content_rows(app, item, screen.width.saturating_sub(4), cap).min(max) {
         0 => 0,
         rows => rows + 2,
     }
@@ -66,6 +79,7 @@ fn content_rows(app: &App, item: Item, width: u16, cap: u16) -> u16 {
         Item::Prs => crate::artifacts_modal::option_count(app) as u16,
         Item::Goal => goal_lines(app, width).len() as u16,
         Item::Plan => plan_lines(app, width).len() as u16,
+        Item::Search => super::transcript_search::content_rows(app, cap),
     }
 }
 
@@ -114,6 +128,7 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
             subagent_list::draw(app, f, list);
         }
         Item::Prs => artifacts_modal::draw_rows(app, f, content),
+        Item::Search => super::transcript_search::draw(app, f, content),
         Item::Loops | Item::Tasks | Item::Workflows => {}
         Item::Goal | Item::Plan => {
             let top = match app.rail.scroll {
@@ -208,6 +223,7 @@ fn title(app: &App, item: Item) -> Vec<Span<'static>> {
             }
         },
         Item::Prs => return artifacts_modal::title(app),
+        Item::Search => return super::transcript_search::title(app),
         Item::Goal => {
             let Some(goal) = &app.goal.goal else {
                 return Vec::new();
@@ -231,6 +247,9 @@ fn title(app: &App, item: Item) -> Vec<Span<'static>> {
 }
 
 fn hints(app: &App, item: Item, scrolls: bool) -> Vec<Hint> {
+    if item == Item::Search {
+        return super::transcript_search::hints(app);
+    }
     let expanded = app.rail.expanded;
     let mut hints = match item {
         Item::Agents if app.subagents.viewed_subagent_id.is_some() => vec![hints::BACK],
@@ -240,7 +259,9 @@ fn hints(app: &App, item: Item, scrolls: bool) -> Vec<Hint> {
             Some(goal) => goal_panel::detail_hints(goal),
             None => vec![hints::CLOSE],
         },
-        Item::Loops | Item::Plan | Item::Tasks | Item::Workflows => vec![hints::CLOSE],
+        Item::Loops | Item::Plan | Item::Tasks | Item::Workflows | Item::Search => {
+            vec![hints::CLOSE]
+        }
     };
     if scrolls {
         hints.insert(0, (key::NAV, action::SCROLL));

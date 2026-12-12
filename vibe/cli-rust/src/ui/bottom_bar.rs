@@ -1,7 +1,8 @@
 //! Bottom bar: four rows under the input: model, session with cwd, context
 //! with cost (plus the usage gauge on the right), and the git row fed by the
 //! app server's `workspace/git/statusUpdated` (MTY-1256). No git call runs in
-//! the client.
+//! the client. The sessions hint is a clickable button opening the Sessions
+//! page, as Left does; the cwd's copy icon copies the whole path.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -10,7 +11,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use super::bottom_bar_parts::{sessions_hint, spans};
+use super::bottom_bar_parts::{self, sessions_hint, spans};
 use super::footer_fit::{self, Form, COPY_ICON, CWD_FLOOR, GAUGE_SEP};
 use super::footer_gauge;
 use super::theme;
@@ -31,6 +32,8 @@ const WORKTREE_GLYPH: char = '\u{16830}';
 /// What a click on a painted bar link does.
 #[derive(Clone)]
 pub enum BarLinkAction {
+    /// Open the Sessions page, as Left does.
+    OpenSessions,
     /// Copy the whole working directory.
     CopyPath(String),
 }
@@ -59,6 +62,9 @@ struct BarRow {
     icon: Option<(usize, usize)>,
     /// Session row: the cwd's span range (with its letter) within `left`.
     cwd: Option<(usize, usize)>,
+    /// Session row: the sessions button's span range within `left` (the hint's
+    /// trailing separator excluded), clickable as Left.
+    sessions: Option<(usize, usize)>,
     /// Context row: the context gauge's width within `left`.
     ctx_width: usize,
 }
@@ -103,6 +109,7 @@ fn model_row(app: &App, width: usize) -> Option<BarRow> {
         right: Vec::new(),
         icon: None,
         cwd: None,
+        sessions: None,
         ctx_width: 0,
     })
 }
@@ -148,7 +155,14 @@ fn session_row(app: &App, width: usize) -> BarRow {
         left.push(Span::styled(SEP, muted));
         budget = budget.saturating_sub(w + SEP.width());
     }
-    left.extend(lead);
+    // The sessions hint is a button: its span range, trailing separator excluded.
+    let sessions_range = if lead.is_empty() {
+        None
+    } else {
+        let from = left.len();
+        left.extend(lead);
+        Some((from, left.len().saturating_sub(1)))
+    };
     let cwd_full = cwd.width();
     let shortened = cwd_full > budget.saturating_sub(icon_cost);
     let cwd_w = budget.saturating_sub(usize::from(shortened) * icon_cost);
@@ -164,6 +178,7 @@ fn session_row(app: &App, width: usize) -> BarRow {
     } else {
         None
     };
+
     // MTY-1234: the session's governance status, muted like the rest of the row.
     if let Some(segment) = crate::governance::segment(&app.governance) {
         left.push(Span::styled(" ", muted));
@@ -175,6 +190,7 @@ fn session_row(app: &App, width: usize) -> BarRow {
         right: Vec::new(),
         icon: icon_range,
         cwd: cwd_range,
+        sessions: sessions_range,
         ctx_width: 0,
     }
 }
@@ -187,7 +203,10 @@ fn context_row(app: &App, width: usize) -> Option<BarRow> {
     let cost = stats.cost();
     let show_cost = stats.steps > 0 || stats.total_tokens() > 0 || cost > 0.0;
     let usage_forms = footer_gauge::usage_forms(crate::usage_gauge::footer_usage(app));
-    let context_forms = footer_gauge::context_forms(app.session.tokens);
+    let context_forms = footer_gauge::context_forms(
+        app.session.tokens,
+        app.session.context_unmeasured && app.subagents.viewed_subagent_id.is_none(),
+    );
     let cost_label = show_cost.then(|| format!("cost ${cost:.2}"));
     if context_forms.is_empty() && usage_forms.is_empty() && cost_label.is_none() {
         return None;
@@ -231,6 +250,7 @@ fn context_row(app: &App, width: usize) -> Option<BarRow> {
         right: spans(usage),
         icon: None,
         cwd: None,
+        sessions: None,
         ctx_width,
     })
 }
@@ -292,6 +312,7 @@ fn git_row(git: &crate::server::GitStatusView, width: usize) -> Option<BarRow> {
         right: Vec::new(),
         icon: None,
         cwd: None,
+        sessions: None,
         ctx_width: 0,
     })
 }
@@ -337,11 +358,13 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
             ])
         })
         .or_else(|| super::reverse_search::line(app, bar.width));
+    let status_shown = status_line.is_some();
     if let Some(line) = status_line {
         if let Some(last) = rows.last_mut() {
             last.left = line.spans;
             last.icon = None;
             last.cwd = None;
+            last.sessions = None;
             last.ctx_width = 0;
         }
     }
@@ -370,30 +393,23 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
                 footer_cwd_area = Rect::new(x, row_area.y, width.min(row_area.right() - x), 1);
             }
         }
+        // The row's links as span ranges, turned into screen areas once the row is laid out.
+        let mut row_links = Vec::new();
         if row.kind == RowKind::Session {
+            if let Some((from, to)) = row.sessions {
+                if to > from {
+                    row_links.push((from, to, BarLinkAction::OpenSessions, false));
+                }
+            }
             if let (Some((from, len)), Some(path)) = (
                 row.icon,
                 app.session.cwd.clone().map(crate::replay::footer_cwd),
             ) {
-                let start: usize = left.spans[..from].iter().map(Span::width).sum();
-                // Many fonts draw the copy icon over the blank cell after it, so that cell clicks too.
-                let width = left.spans[from..from + len]
-                    .iter()
-                    .map(Span::width)
-                    .sum::<usize>()
-                    + 1;
-                links.push(BarLink {
-                    area: Rect {
-                        x: row_area.x + start as u16,
-                        width: (width as u16)
-                            .min(row_area.right().saturating_sub(row_area.x + start as u16)),
-                        height: 1,
-                        ..row_area
-                    },
-                    action: BarLinkAction::CopyPath(path),
-                });
+                // The icon flag widens the button over the blank cell fonts draw it on.
+                row_links.push((from, from + len, BarLinkAction::CopyPath(path), true));
             }
         }
+        links.extend(bottom_bar_parts::link_areas(&left, row_area, row_links));
         if row.kind == RowKind::Context && row.ctx_width > 0 {
             // The context gauge starts the row's left side; a click on it opens `/context`.
             footer_tokens_area = Rect {
@@ -418,6 +434,10 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
                 ..row_area
             },
         );
+    }
+    // The quit confirm or history search line takes the bar's slot: no links while it shows.
+    if status_shown {
+        links.clear();
     }
     app.view.bottom_bar_links = links;
     app.view.footer_cwd_area = footer_cwd_area;
@@ -456,7 +476,7 @@ pub fn clickable_at(app: &App, at: (u16, u16)) -> bool {
     tokens_at(app, at) || link_at(app, at).is_some()
 }
 
-/// The painted link at `at` (the cwd's copy icon), unless an overlay drawn over the footer blocks it.
+/// The painted link at `at` (the sessions button or the cwd's copy button), unless an overlay drawn over the footer blocks it.
 pub fn link_at(app: &App, at: (u16, u16)) -> Option<&BarLink> {
     use crate::focus::Focus;
     if matches!(app.focus(), Focus::Config | Focus::ReleaseNotes) {

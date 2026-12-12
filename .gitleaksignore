@@ -1,0 +1,2 @@
+# Upstream Vibe's public OIDC client id in a test, carried by the v3.2.1 merge commit (identical in v3.2.1-v3.2.3).
+f757b563640d7940e63fec1636b8cb27f30621c8:tests/app_server/test_provider_credentials.py:generic-api-key:1516

@@ -13,6 +13,11 @@ def right_click(column: int, row: int) -> str:
     return f"\x1b[<2;{column};{row}M"
 
 
+def hover(column: int, row: int) -> str:
+    """A pointer move with no button held to a 1-based terminal `column` and `row`."""
+    return f"\x1b[<35;{column};{row}M"
+
+
 def wheel_down(column: int, row: int) -> str:
     """One wheel step down at a 1-based terminal `column` and `row`."""
     return f"\x1b[<65;{column};{row}M"

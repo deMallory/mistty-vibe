@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import builtins
-from collections import OrderedDict
 from collections.abc import (
     AsyncIterator,
     Awaitable,
     Callable,
     Collection,
     Iterable,
+    Iterator,
     Mapping,
     Sequence,
 )
@@ -29,10 +29,11 @@ from types import CoroutineType
 from typing import Any, Concatenate, Literal, assert_never, cast
 from weakref import WeakKeyDictionary, WeakValueDictionary
 
-from pydantic import JsonValue, TypeAdapter
+from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from mistralai_vibe_local_harness import HarnessSession
 from mistralai_vibe_local_harness.protocol import (
+    RustBackgroundProcessNotificationSource,
     RustBlobResourceContents,
     RustContextSettings,
     RustDisabledCompactionPolicy,
@@ -44,6 +45,7 @@ from mistralai_vibe_local_harness.protocol import (
     RustHarnessCapabilitySet,
     RustHarnessConfig,
     RustHarnessHookBinding,
+    RustHarnessNotification,
     RustHarnessSettings,
     RustImageContentBlock,
     RustModelFacts,
@@ -118,8 +120,10 @@ from mistralai_vibe_local_harness.vibe._errors import (
     HarnessSessionBusyError,
     HarnessSessionDeleteError,
     HarnessSessionError,
+    HarnessSessionExistsError,
     HarnessSessionNotFoundError,
     HarnessStoreRequiresNewerWriterError,
+    HarnessSummaryConflictError,
     HarnessUnfinishedMigrationError,
     ReadOnlyReason,
 )
@@ -136,6 +140,9 @@ from mistralai_vibe_local_harness.vibe._fork import (
     history_user_anchor,
     holds_user_entry,
     imported_entry_id,
+    injected_turn_public_anchor,
+    injected_turn_public_cut,
+    injected_turn_start,
     processes_started_before,
     public_fork_cut,
     skipped_user_anchor,
@@ -193,9 +200,11 @@ from mistralai_vibe_local_harness.vibe._processes._output import (
 from mistralai_vibe_local_harness.vibe._projection import (
     HOOK_CONTEXT_META_KEY,
     HOOK_ORIGINAL_TEXT_META_KEY,
+    INJECTED_META_KEY,
     LOOP_INSTRUCTIONS_META_KEY,
     OMIT_FROM_CUT_META_KEY,
     SessionProjector,
+    content_is_injected,
     displayed_user_content,
     preserve_resuming_projection,
     renamed_session_state,
@@ -228,12 +237,14 @@ from mistralai_vibe_local_harness.vibe._session import (
 )
 from mistralai_vibe_local_harness.vibe._session_catalog import (
     SessionCatalogEntryV1,
+    SharedReadStores,
     UnifiedSessionCatalog,
     shared_session_catalog_cache,
 )
 from mistralai_vibe_local_harness.vibe._session_id import (
     generate_fork_session_id,
     generate_session_id,
+    is_canonical_uuid,
 )
 from mistralai_vibe_local_harness.vibe._session_owner import read_owner, write_owner
 from mistralai_vibe_local_harness.vibe._shell_tools import BASH_TIMEOUT
@@ -247,6 +258,7 @@ from mistralai_vibe_local_harness.vibe._storage import (
     InteropHistoryMessageV1,
     InteropImageContentBlockV1,
     InteropToolMessageV1,
+    InteropUserMessageV1,
     JournalRecordV1,
     LegacyInteropSourceV1,
     ManagedProcessV1,
@@ -267,6 +279,7 @@ from mistralai_vibe_local_harness.vibe._storage import (
     compute_projection_delta,
     empty_runtime_state,
     history_fingerprint,
+    history_from_checkpoint,
     session_is_live,
 )
 from mistralai_vibe_local_harness.vibe._subagents._closed_log import (
@@ -290,6 +303,7 @@ from mistralai_vibe_local_harness.vibe._subagents._controller import (
 )
 from mistralai_vibe_local_harness.vibe._subagents._host import (
     ChildCommandAdmission,
+    ChildHostClosedError,
     ChildSessionHandle,
     ResolvedChildSessionBinding,
 )
@@ -310,6 +324,12 @@ from mistralai_vibe_local_harness.vibe._subagents._models import (
     SubagentRuntimeState,
     SubagentSessionIdentity,
     running_child_turn_ids,
+)
+from mistralai_vibe_local_harness.vibe._summary_checkpoint import (
+    SUMMARY_CHECKPOINT_KIND,
+    SummaryCheck,
+    SummaryCheckpointDetails,
+    SummaryScope,
 )
 from mistralai_vibe_local_harness.vibe._tool_schemas import (
     TOOL_SCHEMA_NOT_OBJECT,
@@ -377,9 +397,6 @@ _INTEROP_HISTORY_ADAPTER = TypeAdapter(list[InteropHistoryMessageV1])
 logger = logging.getLogger(__name__)
 _SHORT_SESSION_ID_LENGTH = 8
 _UNSETTLED_REASONS_BUDGET = 120
-# Room for the children a root's resume reads and clients then read again.
-_READ_STORE_CACHE_SIZE = 32
-_READ_STORE_CACHE_BYTES = 32 * 1024 * 1024
 # A page past the first reuses any sweep that started or finished at most this
 # long ago, while the set of stored sessions is unchanged, so a listing paged at
 # once costs one sweep however many pages it has, however long that sweep took.
@@ -447,6 +464,8 @@ class HarnessSessionReadResult:
     cwd: str | None
     started_by_session_id: str | None
     read_only_reason: ReadOnlyReason | None = None
+    child_records: tuple[ChildSessionRecord, ...] = ()
+    """The subagents of a stored Session read closed; none for an open one."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -919,14 +938,13 @@ class UnifiedHarnessSessionBackendHost:  # noqa: PLR0904 - implements the app-se
         self._http_transport_pool = http_transport_pool
         self._plugin_store_policy = plugin_store_policy
         self._catalog_cache = shared_session_catalog_cache(self._storage_root)
+        self._read_store_owner = object()
         self._sessions: dict[str, _LoadedSessionEntry] = {}
-        self._read_stores: OrderedDict[str, UnifiedSessionStore] = OrderedDict()
         # By root Session: the owner its next store write stamps.
         self._owners: dict[str, JsonValue] = {}
         # By root Session opened for another owner: the plugins its held turn
         # carries on with once its owner opens it.
         self._held_plugins: dict[str, SessionPluginBinding | None] = {}
-        self._read_store_retirements = 0
         self._loading_sessions: dict[str, _LoadingSession] = {}
         self._maintenance_sessions: dict[str, asyncio.Event] = {}
         self._registry_lock = asyncio.Lock()
@@ -1328,14 +1346,36 @@ class UnifiedHarnessSessionBackendHost:  # noqa: PLR0904 - implements the app-se
         hook_handlers: HookHandlers | None = None,
         plugin_lock: PluginLockV1 | None = None,
         started_by_session_id: str | None = None,
+        session_id: str | None = None,
     ) -> UnifiedHarnessSessionBackend:
+        """Start a new Session, under ``session_id`` when given.
+
+        ``session_id`` must be a UUID in its lowercase hyphenated form. One
+        whose Session folder exists (anything saved under it) is refused with
+        ``HarnessSessionExistsError``, and one another open holds with
+        ``HarnessSessionBusyError``.
+        """
         started_at = time.perf_counter()
         self._guard_open()
         self._bind_loop()
-        session_id = generate_session_id()
-        lease = await asyncio.to_thread(
-            SessionLease(self._storage_root, session_id).acquire
-        )
+        requested_id = session_id
+        if requested_id is not None and not is_canonical_uuid(requested_id):
+            raise ValueError(
+                f"session ID must be a lowercase hyphenated UUID: {requested_id!r}"
+            )
+        session_id = requested_id or generate_session_id()
+
+        def acquire_start_lease() -> SessionLease:
+            lease = SessionLease(self._storage_root, session_id).acquire()
+            if (
+                requested_id is None
+                or not self._store(session_id).session_root.exists()
+            ):
+                return lease
+            lease.release()
+            raise HarnessSessionExistsError(session_id)
+
+        lease = await asyncio.to_thread(acquire_start_lease)
         session: UnifiedHarnessSessionBackend | None = None
         workspace, adapter_config = self._resolve_local_config(
             cwd, self._adapter_config()
@@ -1917,8 +1957,13 @@ class UnifiedHarnessSessionBackendHost:  # noqa: PLR0904 - implements the app-se
         hook_bindings: Sequence[RustHarnessHookBinding] | None = None,
         hook_handlers: HookHandlers | None = None,
         running_processes: Literal["keep", "refuse", "stop"] = "keep",
+        turn_id: str | None = None,
+        before_entry_id: str | None = None,
     ) -> HarnessSessionForkResult:
         """Copy a session into a new one, optionally cut at a user entry.
+
+        With ``turn_id``, ``entry_id`` names the host-injected message that
+        opened that Turn, as for ``rewind``.
 
         ``include_entry=False`` cuts the copy where ``rewind`` would: the anchor
         turn is dropped rather than kept, so the fork starts from the state the
@@ -1967,6 +2012,8 @@ class UnifiedHarnessSessionBackendHost:  # noqa: PLR0904 - implements the app-se
                 entry_id,
                 include_entry=include_entry,
                 running_processes=running_processes,
+                turn_id=turn_id,
+                before_entry_id=before_entry_id,
             )
             source_snapshot = await runtime.snapshot_for_fork(
                 entry_id, include_entry=include_entry
@@ -1995,6 +2042,7 @@ class UnifiedHarnessSessionBackendHost:  # noqa: PLR0904 - implements the app-se
                             entry_id,
                             include_entry=include_entry,
                             public_entries=source.projection_state.snapshot.history.entries,
+                            checkpoint=source.checkpoint,
                         )
                     ),
                     session_metadata=source.runtime_state.session_metadata.model_copy(
@@ -2093,20 +2141,172 @@ class UnifiedHarnessSessionBackendHost:  # noqa: PLR0904 - implements the app-se
                 await asyncio.to_thread(temporary_lease.release)
 
     @_changes_stored_sessions(None)
-    async def rewind(  # noqa: PLR0914 - one cohesive rewind path
+    async def rewind(
         self,
         session_id: str,
         entry_id: str,
         *,
+        turn_id: str | None = None,
+        before_entry_id: str | None = None,
         running_processes: Literal["refuse", "stop"] = "refuse",
     ) -> UnifiedHarnessSessionBackend:
         """Cut the session back to before the user entry ``entry_id``, in place.
+
+        ``entry_id`` names a user message by its client message id. With
+        ``turn_id``, it names the host-injected message that opened that Turn:
+        such a Turn has no user entry, so its own entries start it, or, when it
+        published none, the public entry ``before_entry_id`` that followed it.
 
         A rewind replaces the context the session's background processes are
         tracked in, so running ones either refuse the rewind or are stopped
         first. The model is told about each stopped process whose start the
         rewound history keeps.
         """
+        session, runtime = await self._quiescent_root_session(session_id, "rewound")
+        stopped = await _stop_or_refuse_running_processes(
+            session,
+            "rewind",
+            entry_id,
+            stop=running_processes == "stop",
+            turn_id=turn_id,
+            before_entry_id=before_entry_id,
+        )
+        await self._cut_at_user_entry(
+            session,
+            runtime,
+            entry_id,
+            None,
+            stopped=stopped,
+            turn_id=turn_id,
+            before_entry_id=before_entry_id,
+        )
+        return session
+
+    async def check_summarizable(
+        self,
+        session_id: str,
+        entry_id: str,
+        *,
+        scope: SummaryScope,
+        running_processes: Literal["refuse", "stop"] = "refuse",
+    ) -> SummaryCheck:
+        """Refuse a summary of the Session around the user entry ``entry_id`` early.
+
+        Run before the summary is written, so a summary that ``summarize``
+        would refuse costs no model call: a turn on its way refuses it as a
+        conflict (``HarnessSummaryConflictError``). Running background
+        processes refuse it unless ``running_processes`` is ``"stop"``; the
+        check itself stops none, ``summarize`` does. Returns the public
+        history's last entry, which ``summarize`` expects to find unchanged,
+        and the model context the summary replaces that the public history
+        does not show.
+
+        A process left running here can end on its own while the summary is
+        written, and its notification can wake a turn: ``summarize`` then
+        refuses the summary as written from another conversation
+        (``HarnessSummaryConflictError``), and the caller retries after
+        paying for one summary in vain. This is rare and leaves the Session
+        whole.
+        """
+        session, runtime = await self._quiescent_root_session(session_id, "summarized")
+        _refuse_a_turn_on_its_way(session, runtime)
+        if running_processes == "stop" and _running_processes(runtime.runtime_state):
+            # The store folds nothing while a process runs: read the Core.
+            _refuse_what_stopping_would_not_lift(runtime, "summarize", entry_id)
+            checkpoint = await runtime.committed_checkpoint()
+            history = history_from_checkpoint(checkpoint)
+        else:
+            await _stop_or_refuse_running_processes(
+                session, "summarize", entry_id, stop=False
+            )
+            stored = await runtime.fold_idle_journal()
+            history = self._importable_history(stored, "summarize")
+            checkpoint = stored.checkpoint
+        anchor = self._user_anchor(history, entry_id, runtime.projection)
+        messages = checkpoint_messages(checkpoint)
+        _refuse_empty_summary(messages, anchor, scope)
+        replaced = messages[anchor:] if scope == "from_here" else messages[:anchor]
+        return SummaryCheck(
+            last_entry_id=_last_entry_id(runtime.projection),
+            model_context=tuple(_unpublished_context(replaced)),
+        )
+
+    @_changes_stored_sessions(None)
+    async def summarize(
+        self,
+        session_id: str,
+        entry_id: str,
+        *,
+        scope: SummaryScope,
+        summary: str,
+        message: str,
+        expected_last_entry_id: str | None,
+        running_processes: Literal["refuse", "stop"] = "refuse",
+    ) -> UnifiedHarnessSessionBackend:
+        """Replace part of the conversation with a summary written by the caller.
+
+        ``from_here`` replaces the user entry ``entry_id`` and everything after
+        it, keeping the conversation before it; the public history ends with a
+        ``summary`` checkpoint. ``up_to_here`` replaces everything before the
+        entry's turn, keeping the entry and what follows; the public history
+        starts with the checkpoint. ``summary`` is the text the checkpoint
+        shows, ``message`` the user message the model reads in place of the
+        replaced part. Files are left as they are.
+
+        The summary was written from the conversation ``check_summarizable``
+        saw: a pending turn, a turn being started, input that would start
+        one, or a public history whose last entry is no longer
+        ``expected_last_entry_id``, refuses it rather than cut a conversation
+        the summary does not describe.
+
+        A summary replaces the context the session's background processes are
+        tracked in, so running ones either refuse it or, with
+        ``running_processes`` ``"stop"``, are stopped right before the cut;
+        the model is told about each, as after a rewind. Notifications still
+        waiting for the next turn are delivered again to the new context,
+        starting no turn of their own; a process ending during the summary
+        still wakes an idle agent once the summary is done.
+        """
+        self._guard_open()
+        live = self._live_session(
+            self._resolve_unified_session_id(session_id) or session_id
+        )
+        if live is not None and live._has_pending_turns():
+            raise HarnessSummaryConflictError()
+        session, runtime = await self._quiescent_root_session(session_id, "summarized")
+        # Stopping cannot be undone: nothing stops for a summary the cut would
+        # refuse as written from another conversation, nor while a Turn is on
+        # its way. A Turn start may wait for this summary's caller: refuse it,
+        # not wait for it.
+        _refuse_a_turn_on_its_way(session, runtime)
+        if _last_entry_id(runtime.projection) != expected_last_entry_id:
+            raise HarnessSummaryConflictError()
+        # No Turn starts from here to the cut, while the processes stop.
+        async with session.turn_start_boundary():
+            # One may have come on its way while the boundary waited for the
+            # lifecycle lock.
+            _refuse_a_turn_on_its_way(session, runtime)
+            stopped = await _stop_or_refuse_running_processes(
+                session, "summarize", entry_id, stop=running_processes == "stop"
+            )
+            await self._cut_at_user_entry(
+                session,
+                runtime,
+                entry_id,
+                _Summary(
+                    details=SummaryCheckpointDetails(
+                        entry_id=entry_id, summary=summary, scope=scope
+                    ),
+                    message=message,
+                    expected_last_entry_id=expected_last_entry_id,
+                ),
+                stopped=stopped,
+            )
+        return session
+
+    async def _quiescent_root_session(
+        self, session_id: str, operation: str
+    ) -> tuple[UnifiedHarnessSessionBackend, DurableSessionRuntime]:
         self._guard_open()
         session_id = self._resolve_unified_session_id(session_id) or session_id
         session = self._live_session(session_id)
@@ -2115,82 +2315,168 @@ class UnifiedHarnessSessionBackendHost:  # noqa: PLR0904 - implements the app-se
         await session._wait_for_pending_turns()
         runtime = session._runtime_for_host()
         if isinstance(runtime.identity, SubagentSessionIdentity):
-            raise HarnessChildSessionRequiresParentError(session_id, "rewound")
-        stopped = await _stop_or_refuse_running_processes(
-            session, "rewind", entry_id, stop=running_processes == "stop"
-        )
-        stored = await runtime.fold_idle_journal()
-        history = self._importable_history(stored, "rewind")
-        public = runtime.projection.model_copy(deep=True)
-        # A rewind cuts the public history anywhere: it reads it whole.
-        public_entries = materialized_history(public.history.entries)
+            raise HarnessChildSessionRequiresParentError(session_id, operation)
+        return session, runtime
+
+    @staticmethod
+    def _user_anchor(
+        history: list[InteropHistoryMessageV1],
+        entry_id: str,
+        public: PublicSessionState,
+        *,
+        injected: bool = False,
+    ) -> int:
+        """The index in ``history`` of the user message ``entry_id``.
+
+        ``injected`` when ``entry_id`` names a host-injected message, which is
+        always in ``history``.
+        """
         try:
-            anchor = history_user_anchor(history, entry_id)
+            return history_user_anchor(history, entry_id)
         except ValueError:
-            # A message a pre_agent hook blocked is only in the public history.
-            skipped = skipped_user_anchor(history, entry_id, public_entries)
+            if injected:
+                raise
+            # A message a pre_agent hook blocked is only in the public history,
+            # which this reads whole only then.
+            skipped = skipped_user_anchor(
+                history, entry_id, materialized_history(public.history.entries)
+            )
             if skipped is None:
                 raise
-            anchor = skipped
-        rewound_history = history[:anchor]
-        public_anchor = next(
-            (
-                index
-                for index, entry in enumerate(public_entries)
-                if entry.get("id") == entry_id
-            ),
-            None,
+            return skipped
+
+    async def _cut_at_user_entry(  # noqa: PLR0914 - one cohesive cut path
+        self,
+        session: UnifiedHarnessSessionBackend,
+        runtime: DurableSessionRuntime,
+        entry_id: str,
+        summary: _Summary | None,
+        *,
+        stopped: Sequence[ManagedProcessV1] = (),
+        turn_id: str | None = None,
+        before_entry_id: str | None = None,
+    ) -> None:
+        """Drop the user entry ``entry_id`` and everything after it, or summarize.
+
+        Without a ``summary`` this is a rewind. With one, the summary stands
+        for the part its scope names, and the Session keeps the other part. A
+        conversation that changed since the summary was written is refused
+        rather than cut unsummarized. The model is told about the ``stopped``
+        processes, and those an earlier rewind stopped without it hearing of
+        it yet, whose start the session keeps.
+
+        With ``turn_id``, ``entry_id`` names the host-injected message that
+        opened that Turn, as for ``rewind``: the cut lands before the Turn's
+        whole Core group, and in the public history at the Turn's first entry
+        or ``before_entry_id``.
+        """
+        session_id = session.session_id
+        operation: Literal["rewind", "summarize"] = (
+            "rewind" if summary is None else "summarize"
         )
+        stored = await runtime.fold_idle_journal()
+        history = self._importable_history(stored, operation)
+        public = runtime.projection.model_copy(deep=True)
+        # A cut falls anywhere in the public history: it reads it whole.
+        public_entries = materialized_history(public.history.entries)
+        if (
+            summary is not None
+            and _last_entry_id(public) != summary.expected_last_entry_id
+        ):
+            raise HarnessSummaryConflictError()
+        anchor = self._user_anchor(
+            history, entry_id, public, injected=turn_id is not None
+        )
+        messages = checkpoint_messages(stored.checkpoint)
+        if summary is not None:
+            _refuse_empty_summary(messages, anchor, summary.details.scope)
+        public_anchor = (
+            next(
+                (
+                    index
+                    for index, entry in enumerate(public_entries)
+                    if entry.get("id") == entry_id
+                ),
+                None,
+            )
+            if turn_id is None
+            else injected_turn_public_anchor(
+                history, anchor, public_entries, turn_id, before_entry_id
+            )
+        )
+        if turn_id is not None:
+            anchor = injected_turn_start(stored.checkpoint, history, anchor)
         if public_anchor is None:
-            raise ValueError(f"Cannot rewind from unknown user entry: {entry_id}")
+            if turn_id is not None:
+                raise ValueError(
+                    f"Cannot place the start of host-injected turn {turn_id} "
+                    "in public history"
+                )
+            raise ValueError(f"Cannot {operation} from unknown user entry: {entry_id}")
         now = _now_milliseconds()
-        cut = turn_public_start(public_entries, public_anchor)
-        # An earlier rewind's notification still waiting for a Turn goes with
-        # the replaced context: announce it again when the cut keeps the start.
-        stopped_before_cut = processes_started_before(
-            _unique_processes([*stopped, *runtime.rewind_stops_awaiting_model()]),
-            public_entries,
-            cut,
+        # Notifications still waiting for a Turn go with the replaced context:
+        # announce them again. A rewind keeps only the starts before its cut;
+        # a summary still stands for the part it replaces.
+        pending = _unique_processes([*stopped, *runtime.rewind_stops_awaiting_model()])
+        announced = (
+            pending
+            if summary is not None
+            else processes_started_before(
+                pending,
+                public_entries,
+                turn_public_start(public_entries, public_anchor),
+            )
         )
-        entries = public_entries[:cut]
-        entries.append({
-            "type": "checkpoint",
-            "id": f"checkpoint-rewind-{entry_id}",
-            "sessionId": session_id,
-            "turnId": None,
-            "createdAt": now,
-            "updatedAt": now,
-            "generationStatus": "completed",
-            "relatedEntryId": None,
-            "inputEntryId": None,
-            "kind": "rewind",
-            "message": "Conversation rewound",
-            "details": {"entryId": entry_id, "restoreFiles": False, "inplace": True},
-        })
+        kept = _kept_by_cut(
+            public_entries,
+            public_anchor,
+            messages,
+            history,
+            anchor,
+            _CutMark(session_id=session_id, entry_id=entry_id, now=now),
+            summary,
+        )
         projection = public.model_copy(
             update={
                 "session": public.session.model_copy(
-                    update={"status": IdleSessionStatus(), "updated_at": now}
+                    update={"updated_at": now}
+                    | (
+                        {}
+                        if kept.keeps_latest_turn
+                        else {"status": IdleSessionStatus()}
+                    )
                 ),
-                "history": public.history.model_copy(update={"entries": entries}),
-                "latest_turn": None,
+                "history": public.history.model_copy(update={"entries": kept.entries}),
+                "latest_turn": public.latest_turn if kept.keeps_latest_turn else None,
             }
         )
         checkpoint = _kept_checkpoint(
-            checkpoint_messages(stored.checkpoint)[:anchor], runtime.config
+            kept.messages, runtime.config
         ) or _create_checkpoint(
             session_id,
-            rewound_history,
+            kept.history,
             runtime.config,
             attachments_root=self._attachments_root(session_id),
             keep_interop_metadata=True,
         )
+        # Core's input still waiting for a Turn goes with the replaced context.
+        held = (
+            []
+            if summary is None
+            else _pending_notifications(await runtime.committed_checkpoint(), pending)
+        )
         await session.drop_workspace_move()
+        # A turn reserved during the awaits above would land in what a summary
+        # replaces: refuse, with nothing awaited before the replacement.
+        if summary is not None and session._has_pending_turns():
+            raise HarnessSummaryConflictError()
         await runtime.replace_quiescent_context(
             checkpoint=checkpoint, projection=projection
         )
-        await runtime.announce_rewind_stops(stopped_before_cut)
-        return session
+        for notification in held:
+            # Delivered again, not anew: it starts no Turn of its own.
+            await runtime.deliver_notification(notification, caused_by_own_stop=True)
+        await runtime.announce_rewind_stops(announced)
 
     async def _fork_unsaved_live_session(
         self,
@@ -2393,12 +2679,17 @@ class UnifiedHarnessSessionBackendHost:  # noqa: PLR0904 - implements the app-se
                 snapshot=_snapshot(held.session.projection_state, params.history_limit),
                 cwd=metadata.cwd,
                 started_by_session_id=metadata.started_by_session_id,
+                child_records=await asyncio.to_thread(
+                    known_child_records,
+                    held.session.runtime_state.subagents,
+                    ClosedSubagentLog(self._session_root(params.session_id)),
+                ),
             )
         store = self._read_store(params.session_id)
         if not store.exists:
             self._retire_read_stores((params.session_id,))
             raise HarnessSessionNotFoundError(params.session_id)
-        retirements = self._read_store_retirements
+        retirements = self._read_stores.retirements
         tail = await asyncio.to_thread(store.read_projection_tail, params.history_limit)
         # A session without a stored preview derives it from its first message,
         # which only the whole history holds.
@@ -2408,17 +2699,18 @@ class UnifiedHarnessSessionBackendHost:  # noqa: PLR0904 - implements the app-se
             projection = tail.projection_state
             metadata = tail.session_metadata
             is_log = tail.is_log
+            subagents = tail.subagents
         else:
             stored = await asyncio.to_thread(store.load)
             projection = stored.projection_state
             metadata = stored.runtime_state.session_metadata
             is_log = stored.is_log
+            subagents = stored.runtime_state.subagents
         # From the history returned, not a separate read of the pointer.
         read_only_reason: ReadOnlyReason | None = (
             STORE_REQUIRES_NEWER_WRITER if is_log else None
         )
-        if self._read_store_retirements == retirements:
-            self._admit_read_store(store)
+        self._admit_read_store(store, since=retirements)
         # No live runtime here, and if no process holds the lease the session is
         # not executing anywhere: preserve as running only while its left turn
         # is being carried on, else settle its stalled projection.
@@ -2446,6 +2738,11 @@ class UnifiedHarnessSessionBackendHost:  # noqa: PLR0904 - implements the app-se
             cwd=metadata.cwd,
             started_by_session_id=metadata.started_by_session_id,
             read_only_reason=read_only_reason,
+            child_records=await asyncio.to_thread(
+                known_child_records,
+                subagents,
+                ClosedSubagentLog(self._session_root(params.session_id)),
+            ),
         )
 
     def _is_resuming_left_turn(
@@ -2676,29 +2973,25 @@ class UnifiedHarnessSessionBackendHost:  # noqa: PLR0904 - implements the app-se
                 exc_info=True,
             )
 
+    @property
+    def _read_stores(self) -> SharedReadStores:
+        return self._catalog_cache.read_stores
+
     def _read_store(self, session_id: str) -> UnifiedSessionStore:
         store = self._read_stores.get(session_id)
         if store is not None and store.root == self._storage_root:
             return store
         return self._store(session_id)
 
-    def _admit_read_store(self, store: UnifiedSessionStore) -> None:
+    def _admit_read_store(
+        self, store: UnifiedSessionStore, *, since: int | None = None
+    ) -> None:
         if self._closed or self._live_session(store.session_id) is not None:
             return
-        self._read_stores[store.session_id] = store
-        self._read_stores.move_to_end(store.session_id)
-        retained = sum(cached.last_load_bytes for cached in self._read_stores.values())
-        while len(self._read_stores) > 1 and (
-            len(self._read_stores) > _READ_STORE_CACHE_SIZE
-            or retained > _READ_STORE_CACHE_BYTES
-        ):
-            _, evicted = self._read_stores.popitem(last=False)
-            retained -= evicted.last_load_bytes
+        self._read_stores.admit(self._read_store_owner, store, since=since)
 
     def _retire_read_stores(self, session_ids: Iterable[str]) -> None:
-        self._read_store_retirements += 1
-        for session_id in session_ids:
-            self._read_stores.pop(session_id, None)
+        self._read_stores.retire(session_ids)
 
     @_changes_stored_sessions("session_id")
     async def rename(
@@ -2737,6 +3030,16 @@ class UnifiedHarnessSessionBackendHost:  # noqa: PLR0904 - implements the app-se
                 stored.projection_state.watermark + 1,
                 compute_projection_delta(prior, state),
             )
+            # The title is journalled; folding it keeps the next open from
+            # replaying a journal for a session nobody is running.
+            try:
+                await asyncio.to_thread(store.fold_journal)
+            except Exception:
+                logger.warning(
+                    "Could not fold the journal of a renamed session",
+                    extra={"session_id": session_id},
+                    exc_info=True,
+                )
             refreshed = await asyncio.to_thread(store.load)
             return _snapshot(refreshed.projection_state, 0)
         finally:
@@ -2882,8 +3185,9 @@ class UnifiedHarnessSessionBackendHost:  # noqa: PLR0904 - implements the app-se
             raise HarnessSessionNotFoundError(session_id)
         lease = await self._acquire_session_lease(session_id)
         try:
+            retirements = self._read_stores.retirements
             process = _stored_process(await asyncio.to_thread(store.load), process_id)
-            self._admit_read_store(store)
+            self._admit_read_store(store, since=retirements)
             if process.status == "running":
                 self._retire_read_stores((session_id,))
                 process = await asyncio.to_thread(
@@ -3088,7 +3392,7 @@ class UnifiedHarnessSessionBackendHost:  # noqa: PLR0904 - implements the app-se
 
         ``instructions``, a generic child's own, replace its binding's.
         """
-        self._guard_open()
+        self._guard_open(ChildHostClosedError)
         core_config, adapter_config = child_config(binding, identity.session_id)
         if instructions is not None:
             core_config = core_config.model_copy(
@@ -3116,7 +3420,7 @@ class UnifiedHarnessSessionBackendHost:  # noqa: PLR0904 - implements the app-se
                 # A rebind or read just before may have loaded it; the bound
                 # Session holds it from here on.
                 store = self._read_store(identity.session_id)
-                self._read_stores.pop(identity.session_id, None)
+                self._retire_read_stores((identity.session_id,))
                 if store.exists:
                     stored = await asyncio.to_thread(store.load)
                     _validate_child_runtime_state(
@@ -3202,8 +3506,8 @@ class UnifiedHarnessSessionBackendHost:  # noqa: PLR0904 - implements the app-se
                     )
                 await self._register(session)
                 # A read that finished while it opened may have cached it again;
-                # live, it admits no more. Other sessions' reads keep caching.
-                self._read_stores.pop(identity.session_id, None)
+                # live, it admits no more.
+                self._retire_read_stores((identity.session_id,))
                 await session._restore_child_execution(
                     start_new_actions=start_new_actions,
                     once_idle=(
@@ -3419,7 +3723,7 @@ class UnifiedHarnessSessionBackendHost:  # noqa: PLR0904 - implements the app-se
             await session.adopt_child_binding(adapter_config, binding)
             return True
         store = self._read_store(child.session_id)
-        retirements = self._read_store_retirements
+        retirements = self._read_stores.retirements
         if not store.exists:
             return False
         metadata_update: dict[str, object] = {
@@ -3440,8 +3744,8 @@ class UnifiedHarnessSessionBackendHost:  # noqa: PLR0904 - implements the app-se
             listed is not None
             and listed.metadata.model_copy(update=metadata_update) == listed.metadata
         ):
-            if store.last_load_bytes and self._read_store_retirements == retirements:
-                self._admit_read_store(store)
+            if store.last_load_bytes:
+                self._admit_read_store(store, since=retirements)
             return True
         lease = await self._acquire_session_lease(child.session_id)
         # Written through a store holding the lease, so the summary follows;
@@ -3459,8 +3763,8 @@ class UnifiedHarnessSessionBackendHost:  # noqa: PLR0904 - implements the app-se
                 await asyncio.to_thread(leased.update_session_metadata, metadata)
         finally:
             await asyncio.to_thread(lease.release)
-        if self._read_store_retirements == retirements:
-            self._admit_read_store(leased)
+        if leased.last_load_bytes:
+            self._admit_read_store(leased, since=retirements)
         return True
 
     async def child_turn_in_flight(self, child_session_id: str) -> bool:
@@ -3766,7 +4070,7 @@ class UnifiedHarnessSessionBackendHost:  # noqa: PLR0904 - implements the app-se
         if self._closed:
             return
         self._closed = True
-        self._read_stores.clear()
+        self._read_stores.release(self._read_store_owner)
         orphan_diagnostic_tasks = tuple(self._orphan_diagnostic_tasks.values())
         self._orphan_diagnostic_tasks.clear()
         for task in orphan_diagnostic_tasks:
@@ -5883,18 +6187,18 @@ class UnifiedHarnessSessionBackendHost:  # noqa: PLR0904 - implements the app-se
 
     async def _catalog_entry(self, session_id: str) -> SessionCatalogEntryV1 | None:
         store = self._read_store(session_id)
-        retirements = self._read_store_retirements
+        retirements = self._read_stores.retirements
         entry = await asyncio.to_thread(
             self._session_catalog().entry, session_id, store
         )
-        if store.last_load_bytes and self._read_store_retirements == retirements:
-            self._admit_read_store(store)
+        if store.last_load_bytes:
+            self._admit_read_store(store, since=retirements)
         return entry
 
     @staticmethod
     def _importable_history(
         stored: StoredSession,
-        operation: Literal["rewind", "fork"],
+        operation: Literal["rewind", "fork", "summarize"],
         *,
         besides_running_processes: bool = False,
     ) -> list[InteropHistoryMessageV1]:
@@ -6472,9 +6776,9 @@ class UnifiedHarnessSessionBackendHost:  # noqa: PLR0904 - implements the app-se
     def _discard(self, session_id: str) -> None:
         self._store(session_id).delete()
 
-    def _guard_open(self) -> None:
+    def _guard_open(self, error_type: type[RuntimeError] = RuntimeError) -> None:
         if self._closed:
-            raise RuntimeError("The Unified Harness session backend host is closed")
+            raise error_type("The Unified Harness session backend host is closed")
 
 
 def create_harness_host(
@@ -6708,6 +7012,21 @@ def _public_state(
     for index, message in enumerate(history):
         if isinstance(message, InteropToolMessageV1):
             continue
+        summary = _summary_details(message)
+        if summary is not None:
+            entries.append({
+                **_checkpoint_base(session_id, created_at),
+                "id": f"checkpoint-summary-{imported_entry_id(index)}",
+                "kind": SUMMARY_CHECKPOINT_KIND,
+                "message": "Conversation summarized",
+                "details": summary,
+            })
+            continue
+        # Host-injected input stays model-visible but was never shown.
+        if isinstance(message, InteropUserMessageV1) and content_is_injected(
+            message.content
+        ):
+            continue
         user_display_content: JsonValue = None
         if isinstance(message, InteropAssistantMessageV1):
             content = [
@@ -6777,6 +7096,240 @@ def _rehome_public_history(
     history: Sequence[JsonObject], session_id: str
 ) -> list[JsonObject]:
     return [cast(JsonObject, {**entry, "sessionId": session_id}) for entry in history]
+
+
+@dataclass(frozen=True, slots=True)
+class _Summary:
+    """A summary of part of a conversation, and the history it was written from.
+
+    ``details`` is what the summary checkpoint shows, ``message`` the text the
+    model reads in place of the summarized part, and ``expected_last_entry_id``
+    the last public history entry when the summary was written.
+    """
+
+    details: SummaryCheckpointDetails
+    message: str
+    expected_last_entry_id: str | None
+
+
+def _last_entry_id(public: PublicSessionState) -> str | None:
+    entries = public.history.entries
+    entry_id = entries[-1].get("id") if entries else None
+    return entry_id if isinstance(entry_id, str) else None
+
+
+def _refuse_empty_summary(
+    messages: Sequence[JsonValue], anchor: int, scope: SummaryScope
+) -> None:
+    """Refuse a summary of a part of the Core context that holds no message.
+
+    A message a pre_agent hook blocked never reached the model: from the last
+    one, as before the first, there is nothing to summarize.
+    """
+    summarized = messages[anchor:] if scope == "from_here" else messages[:anchor]
+    if not summarized:
+        raise ValueError(
+            "There is nothing before this message to summarize."
+            if scope == "up_to_here"
+            else "There is nothing from this message on to summarize."
+        )
+
+
+def _rewind_checkpoint_entry(session_id: str, entry_id: str, now: int) -> JsonObject:
+    """The checkpoint ending a history rewound before the user entry ``entry_id``."""
+    return {
+        **_checkpoint_base(session_id, now),
+        "id": f"checkpoint-rewind-{entry_id}",
+        "kind": "rewind",
+        "message": "Conversation rewound",
+        "details": {"entryId": entry_id, "restoreFiles": False, "inplace": True},
+    }
+
+
+def _summary_checkpoint_entry(
+    session_id: str, at: int, details: SummaryCheckpointDetails, cut_at: int
+) -> JsonObject:
+    """The checkpoint holding a summary, in place of the part it summarizes.
+
+    Its id names the cut, so summarizing again around the same entry adds a
+    new checkpoint rather than one a client already has. It is dated ``at``,
+    where it stands in the history, and updated at ``cut_at``, when the cut
+    happened: a reader tells a reply from before the cut by that time.
+    """
+    return {
+        **_checkpoint_base(session_id, at),
+        "updatedAt": cut_at,
+        "id": f"checkpoint-summary-{details.entry_id}-{cut_at}",
+        "kind": SUMMARY_CHECKPOINT_KIND,
+        "message": "Conversation summarized",
+        "details": details.model_dump(mode="json"),
+    }
+
+
+def _checkpoint_base(session_id: str, at: int) -> JsonObject:
+    return {
+        "type": "checkpoint",
+        "sessionId": session_id,
+        "turnId": None,
+        "createdAt": at,
+        "updatedAt": at,
+        "generationStatus": "completed",
+        "relatedEntryId": None,
+        "inputEntryId": None,
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class _CutMark:
+    """Where and when a cut happens: the Session, its user entry, the time."""
+
+    session_id: str
+    entry_id: str
+    now: int
+
+
+@dataclass(frozen=True, slots=True)
+class _Kept:
+    """What a Session keeps after a cut, in public history and Core context."""
+
+    entries: list[JsonObject]
+    messages: list[JsonValue]
+    history: list[InteropHistoryMessageV1]
+    keeps_latest_turn: bool
+
+
+def _kept_by_cut(
+    entries: Sequence[JsonObject],
+    public_anchor: int,
+    messages: list[JsonValue],
+    history: list[InteropHistoryMessageV1],
+    anchor: int,
+    mark: _CutMark,
+    summary: _Summary | None,
+) -> _Kept:
+    """What a rewind, or a summary of either side of the user entry, keeps.
+
+    ``public_anchor`` and ``anchor`` index the entry in the public history and
+    in the Core context. A rewind or a ``from_here`` summary keeps what comes
+    before the entry's turn; an ``up_to_here`` summary keeps the turn and what
+    follows, under a checkpoint dated just before the entry.
+    """
+    turn_start = turn_public_start(entries, public_anchor)
+    if summary is not None and summary.details.scope == "up_to_here":
+        created_at = entries[public_anchor].get("createdAt")
+        at = created_at - 1 if isinstance(created_at, int) else mark.now
+        message = _marked_summary(summary)
+        return _Kept(
+            entries=[
+                _summary_checkpoint_entry(
+                    mark.session_id, at, summary.details, mark.now
+                ),
+                *entries[turn_start:],
+            ],
+            messages=[_injected(message), *messages[anchor:]],
+            history=[_interop_user(message), *history[anchor:]],
+            keeps_latest_turn=True,
+        )
+    if summary is None:
+        checkpoint = _rewind_checkpoint_entry(mark.session_id, mark.entry_id, mark.now)
+        return _Kept(
+            entries=[*entries[:turn_start], checkpoint],
+            messages=messages[:anchor],
+            history=history[:anchor],
+            keeps_latest_turn=False,
+        )
+    message = _marked_summary(summary)
+    return _Kept(
+        entries=[
+            *entries[:turn_start],
+            _summary_checkpoint_entry(
+                mark.session_id, mark.now, summary.details, mark.now
+            ),
+        ],
+        messages=[*messages[:anchor], _injected(message)],
+        history=[*history[:anchor], _interop_user(message)],
+        keeps_latest_turn=False,
+    )
+
+
+SUMMARY_META_KEY = "vibe_summary"
+
+
+def _marked_summary(summary: _Summary) -> JsonObject:
+    """The Core user message holding ``summary``, marked so a fork shows it as a summary."""
+    return {
+        "role": "user",
+        "content": [
+            {
+                "type": "text",
+                "text": summary.message,
+                "_meta": {
+                    SUMMARY_META_KEY: cast(
+                        JsonValue, summary.details.model_dump(mode="json")
+                    )
+                },
+            }
+        ],
+    }
+
+
+def _summary_details(message: InteropHistoryMessageV1) -> JsonObject | None:
+    """The summary checkpoint details a summary message carries, if it is one."""
+    if message.role != "user" or not message.content:
+        return None
+    meta = message.content[0].meta
+    details = None if meta is None else meta.get(SUMMARY_META_KEY)
+    try:
+        parsed = SummaryCheckpointDetails.model_validate(details)
+    except ValidationError:
+        return None
+    return cast(JsonObject, parsed.model_dump(mode="json"))
+
+
+def _unpublished_context(messages: Sequence[JsonValue]) -> Iterator[str]:
+    """The text of the user messages the Runtime or Core injected into ``messages``.
+
+    The public history shows what the user and the model said, not what was
+    added to the model context besides, such as a compaction's handoff. Notes
+    of standing instructions are left out, and so is an earlier summary, which
+    its checkpoint shows.
+    """
+    for item in messages:
+        if not isinstance(item, dict) or item.get("source") != "injection":
+            continue
+        if item.get("instructions") is not None:
+            continue
+        message = item.get("message")
+        if not isinstance(message, dict) or message.get("role") != "user":
+            continue
+        content = message.get("content")
+        blocks = (
+            [block for block in content if isinstance(block, dict)]
+            if isinstance(content, list)
+            else []
+        )
+        if any(
+            isinstance(meta := block.get("_meta"), dict) and SUMMARY_META_KEY in meta
+            for block in blocks
+        ):
+            continue
+        text = "\n\n".join(
+            text
+            for block in blocks
+            if block.get("type") == "text"
+            and isinstance(text := block.get("text"), str)
+        )
+        if text.strip():
+            yield text
+
+
+def _injected(message: JsonValue) -> JsonValue:
+    """A Core seed message the Runtime added, rather than the conversation."""
+    return {"message": message, "source": "injection", "turn_index": None}
+
+
+def _interop_user(message: JsonObject) -> InteropUserMessageV1:
+    return InteropUserMessageV1.model_validate({"content": message["content"]})
 
 
 # The fields of Core's `ConversationMessage`; a message with others, such as an
@@ -6950,7 +7503,8 @@ def _core_content_block(
     projected = cast(dict[str, JsonValue], _without_interop_metadata(value))
     # The display annotation and a pre_agent hook's marks are presentation, not
     # Runtime identity: keeping them lets the copy show the message as the user
-    # sent it, and publish it so again when it is itself forked.
+    # sent it, and publish it so again when it is itself forked. The injected
+    # mark keeps what Vibe told the model alone hidden, and never a request.
     meta = getattr(block, "meta", None)
     kept: dict[str, JsonValue] = {}
     display = _user_display_content(meta)
@@ -6962,6 +7516,8 @@ def _core_content_block(
             HOOK_CONTEXT_META_KEY,
             LOOP_INSTRUCTIONS_META_KEY,
             OMIT_FROM_CUT_META_KEY,
+            INJECTED_META_KEY,
+            SUMMARY_META_KEY,
         ):
             if key in meta:
                 kept[key] = cast(JsonValue, meta[key])
@@ -7016,7 +7572,7 @@ def _journal_preserves_interop_history(journal: Sequence[JournalRecordV1]) -> bo
 
 
 def _unsettled_session_message(
-    operation: Literal["rewind", "fork"],
+    operation: Literal["rewind", "fork", "summarize"],
     unsettled: Sequence[str],
     *,
     advice: str = "Try again when it finishes.",
@@ -7038,12 +7594,89 @@ def _unsettled_session_message(
     return f"Cannot {operation} yet: {'; '.join(shown)}. {advice}"
 
 
+def _running_processes(runtime_state: RuntimeStateV3) -> list[ManagedProcessV1]:
+    """The session's background processes that still run."""
+    return [
+        process for process in runtime_state.processes if process.status == "running"
+    ]
+
+
+def _refuse_unsettled_besides_processes(
+    runtime_state: RuntimeStateV3, operation: Literal["rewind", "fork", "summarize"]
+) -> None:
+    """Refuse ``operation`` for unfinished work that stopping processes would not end.
+
+    The refusal lists all unfinished work, running processes included.
+    """
+    if runtime_state.unsettled_work(besides_running_processes=True):
+        raise ValueError(
+            _unsettled_session_message(operation, runtime_state.unsettled_work())
+        )
+
+
+def _refuse_a_turn_on_its_way(
+    session: UnifiedHarnessSessionBackend, runtime: DurableSessionRuntime
+) -> None:
+    """Refuse a summary a Turn would land in: one being started, or input Core
+    holds that would start one.
+    """
+    if session._turn_start_under_way() or runtime.waits_with_input:
+        raise HarnessSummaryConflictError()
+
+
+def _pending_notifications(
+    checkpoint: Mapping[str, JsonValue], announced: Sequence[ManagedProcessV1]
+) -> list[RustHarnessNotification]:
+    """The notifications Core holds for its next Turn, but those about the
+    processes ``announced`` anew.
+    """
+    announced_ids = {process.process_id for process in announced}
+    pending = checkpoint.get("pending_input")
+    notifications: list[RustHarnessNotification] = []
+    for item in pending if isinstance(pending, list) else ():
+        if not isinstance(item, dict) or item.get("type") != "notification":
+            continue
+        notification = RustHarnessNotification.model_validate(item["notification"])
+        if (
+            isinstance(notification.source, RustBackgroundProcessNotificationSource)
+            and notification.source.process_id in announced_ids
+        ):
+            continue
+        notifications.append(notification)
+    return notifications
+
+
+def _refuse_what_stopping_would_not_lift(
+    runtime: DurableSessionRuntime,
+    operation: Literal["rewind", "fork", "summarize"],
+    entry_id: str | None,
+    *,
+    turn_id: str | None = None,
+    before_entry_id: str | None = None,
+) -> None:
+    """Refuse ``operation`` for what stopping the running processes would not
+    lift: other unfinished work, or an unknown ``entry_id``.
+    """
+    _refuse_unsettled_besides_processes(runtime.runtime_state, operation)
+    entries = runtime.projection.history.entries
+    if entry_id is not None and not (
+        injected_turn_public_cut(entries, turn_id, before_entry_id) is not None
+        if turn_id is not None
+        else holds_user_entry(entries, entry_id)
+    ):
+        if operation == "fork":
+            raise HarnessForkEntryNotFoundError(entry_id)
+        raise ValueError(f"Cannot {operation} from unknown user entry: {entry_id}")
+
+
 async def _stop_or_refuse_running_processes(
     session: UnifiedHarnessSessionBackend,
-    operation: Literal["rewind", "fork"],
+    operation: Literal["rewind", "fork", "summarize"],
     entry_id: str | None,
     *,
     stop: bool,
+    turn_id: str | None = None,
+    before_entry_id: str | None = None,
 ) -> list[ManagedProcessV1]:
     """Clear the session's running background processes out of the operation's way.
 
@@ -7054,21 +7687,12 @@ async def _stop_or_refuse_running_processes(
     """
     runtime = session._runtime_for_host()
     runtime_state = runtime.runtime_state
-    running = [
-        process for process in runtime_state.processes if process.status == "running"
-    ]
+    running = _running_processes(runtime_state)
     if not running:
         return []
-    if runtime_state.unsettled_work(besides_running_processes=True):
-        raise ValueError(
-            _unsettled_session_message(operation, runtime_state.unsettled_work())
-        )
-    if entry_id is not None and not holds_user_entry(
-        runtime.projection.history.entries, entry_id
-    ):
-        if operation == "fork":
-            raise HarnessForkEntryNotFoundError(entry_id)
-        raise ValueError(f"Cannot rewind from unknown user entry: {entry_id}")
+    _refuse_what_stopping_would_not_lift(
+        runtime, operation, entry_id, turn_id=turn_id, before_entry_id=before_entry_id
+    )
     if not stop:
         them = "it" if len(running) == 1 else "them"
         raise HarnessBackgroundProcessesRunningError(
@@ -7090,6 +7714,8 @@ async def _stop_or_refuse_before_fork(
     *,
     include_entry: bool,
     running_processes: Literal["keep", "refuse", "stop"],
+    turn_id: str | None = None,
+    before_entry_id: str | None = None,
 ) -> list[ManagedProcessV1]:
     """Clear the source's running processes out of the fork's way.
 
@@ -7102,12 +7728,23 @@ async def _stop_or_refuse_before_fork(
         []
         if running_processes == "keep"
         else await _stop_or_refuse_running_processes(
-            source, "fork", entry_id, stop=running_processes == "stop"
+            source,
+            "fork",
+            entry_id,
+            stop=running_processes == "stop",
+            turn_id=turn_id,
+            before_entry_id=before_entry_id,
         )
     )
     runtime = source._runtime_for_host()
     public_entries = runtime.projection.history.entries
-    cut = public_fork_cut(public_entries, entry_id, include_entry=include_entry)
+    cut = public_fork_cut(
+        public_entries,
+        entry_id,
+        include_entry=include_entry,
+        turn_id=turn_id,
+        before_entry_id=before_entry_id,
+    )
     return processes_started_before(
         _unique_processes([*stopped, *runtime.rewind_stops_awaiting_model()]),
         public_entries,

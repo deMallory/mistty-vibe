@@ -1,0 +1,16 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mistty-orchestration-guard",
+  "version": "0.1.0",
+  "description": "Enforces the orchestration rules K1-K9 a hook can decide: no pane-index steers, no OS /tmp writes, a nudge cap, no source edits by orchestrators, no secret reads, plus stale-handover, gh-fallback and model-roster warnings.",
+  "author": {
+    "name": "deMallory"
+  },
+  "extensions": {
+    "ai.mistral.vibe": {
+      "schemaVersion": 1,
+      "displayName": "MISTTy Orchestration Guard",
+      "toolNamespace": "mistty_orchestration_guard"
+    }
+  }
+}

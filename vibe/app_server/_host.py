@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from functools import lru_cache
@@ -13,7 +13,14 @@ from typing import Any
 from vibe.app_server._cached_layers import apply_cached_layers
 from vibe.app_server._config_changes import ConfigChanges
 from vibe.app_server._config_errors import USER_CONFIG_ERRORS, user_config_error
-from vibe.app_server._config_introspect import TELEMETRY_FIELD, telemetry_setting_view
+from vibe.app_server._config_introspect import (
+    PR_ARCHIVE_DEFAULT_FIELD,
+    PR_AUTO_FIX_DEFAULT_FIELD,
+    PR_AUTO_MERGE_DEFAULT_FIELD,
+    TELEMETRY_FIELD,
+    pr_automation_defaults_view,
+    telemetry_setting_view,
+)
 from vibe.app_server._connection_protocol import ClientInfo
 from vibe.app_server._dispatch import DispatchResult, RequestFailure, method_not_found
 from vibe.app_server._experiments_service import ExperimentsService
@@ -54,6 +61,7 @@ from vibe.app_server._session_config_cache import (
 )
 from vibe.app_server._session_model import active_model_is_pinned
 from vibe.app_server._setup import SetupRequestHandler, _launch_context
+from vibe.app_server._sign_in_endpoints import build_session_orchestrator
 from vibe.app_server._state import build_stored_public_state, history_page
 from vibe.app_server._storage_usage.files import touch_stale_marker
 from vibe.app_server._trusted_folders import (
@@ -76,6 +84,10 @@ from vibe.app_server.protocol import (
     ConfigSchemaReadParams,
     ConfigSchemaReadResponse,
     EmptyResponse,
+    PrAutomationDefaultsReadParams,
+    PrAutomationDefaultsReadResponse,
+    PrAutomationDefaultsUpdateParams,
+    PrAutomationDefaultsUpdateResponse,
     ProtocolErrorCode,
     SessionDeleteParams,
     SessionHistoryGetParams,
@@ -115,7 +127,7 @@ from vibe.app_server.protocol import (
     WorktreeRemoveOutcome,
 )
 from vibe.core.agents.manager import AgentManager
-from vibe.core.config import VibeConfigSchema, build_default_orchestrator
+from vibe.core.config import VibeConfigSchema
 from vibe.core.config._self_hosted import (
     crash_reports_allowed,
     log_self_hosted_services,
@@ -126,6 +138,7 @@ from vibe.core.config.harness_files import HarnessFilesManager
 from vibe.core.config.layers.admin import AdminConfigLayer, enforced_keys
 from vibe.core.config.layers.environment import EnvironmentLayer
 from vibe.core.config.orchestrator import ConfigOrchestrator
+from vibe.core.config.patch import AddOperationPatch
 from vibe.core.config.vibe_schema import DEFAULT_PROVIDERS, VIBE_BOT_KEYS
 from vibe.core.git.errors import (
     GitError,
@@ -157,13 +170,19 @@ from vibe.core.trusted_folders import TrustedFoldersManager
 from vibe.core.types import LLMMessage, SessionMetadata
 from vibe.observability.logging import logger
 from vibe.setup.auth._auth_mechanism import AuthMechanism
+from vibe.utils.session_environment import fallback_cwd
 
+_SETTING_METHODS = frozenset({
+    "config/pr_automations/read",
+    "config/pr_automations/update",
+    "config/telemetry/read",
+    "config/telemetry/update",
+})
 _HOST_METHODS = frozenset({
     "agents/list",
     "config/read",
     "config/schema",
-    "config/telemetry/read",
-    "config/telemetry/update",
+    *_SETTING_METHODS,
     *PROJECT_LINK_METHODS,
     *LOCAL_PROJECT_METHODS,
     "session/delete",
@@ -261,6 +280,24 @@ class HostRequestHandler:
         """The trust a worktree removal asked for no session judges with."""
         return self._harness_files.trust_store
 
+    async def logout(
+        self,
+        raw_params: dict[str, Any],
+        *,
+        client_info: ClientInfo,
+        clear_oidc: Callable[[], Awaitable[bool]] | None = None,
+        desktop_credentials: bool = False,
+    ) -> DispatchResult:
+        return DispatchResult(
+            await self._setup.dispatch(
+                "setup/logout",
+                raw_params,
+                client_info=client_info,
+                clear_oidc=clear_oidc,
+                desktop_credentials=desktop_credentials,
+            )
+        )
+
     async def dispatch(
         self,
         method: str,
@@ -272,6 +309,7 @@ class HostRequestHandler:
         supported_plugin_parts: frozenset[UnsupportedPart] = frozenset(),
         on_auth_mechanism_selected: Callable[[AuthMechanism], AuthMechanism | None]
         | None = None,
+        desktop_credentials: bool = False,
     ) -> DispatchResult:
         try:
             response = await self._dispatch(
@@ -282,6 +320,7 @@ class HostRequestHandler:
                 worktree_trust_store=worktree_trust_store,
                 supported_plugin_parts=supported_plugin_parts,
                 on_auth_mechanism_selected=on_auth_mechanism_selected,
+                desktop_credentials=desktop_credentials,
             )
         except USER_CONFIG_ERRORS as exc:
             # The picker reads load the same config a session start does, so they
@@ -304,7 +343,7 @@ class HostRequestHandler:
             raise RequestFailure(ProtocolErrorCode.NOT_FOUND, str(exc)) from exc
         return DispatchResult(response)
 
-    async def _dispatch(  # noqa: PLR0912 - one branch per host method family
+    async def _dispatch(
         self,
         method: str,
         raw_params: dict[str, Any],
@@ -315,22 +354,14 @@ class HostRequestHandler:
         supported_plugin_parts: frozenset[UnsupportedPart] = frozenset(),
         on_auth_mechanism_selected: Callable[[AuthMechanism], AuthMechanism | None]
         | None = None,
+        desktop_credentials: bool = False,
     ) -> ProtocolModel:
         match method:
             case "config/schema":
                 validate_wire(ConfigSchemaReadParams, raw_params)
                 response: ProtocolModel = config_schema_response()
-            case "config/telemetry/read":
-                validate_wire(TelemetrySettingReadParams, raw_params)
-                response = TelemetrySettingReadResponse(
-                    setting=telemetry_setting_view(
-                        await self._load_orchestrator(self._user_config_files())
-                    )
-                )
-            case "config/telemetry/update":
-                response = await self._update_telemetry(
-                    validate_wire(TelemetrySettingUpdateParams, raw_params)
-                )
+            case _ if method in _SETTING_METHODS:
+                response = await self._dispatch_setting(method, raw_params)
             case "config/read":
                 response = await self._read_config(
                     validate_wire(ConfigReadParams, raw_params),
@@ -374,6 +405,7 @@ class HostRequestHandler:
                     raw_params,
                     client_info=client_info,
                     on_auth_mechanism_selected=on_auth_mechanism_selected,
+                    desktop_credentials=desktop_credentials,
                 )
             case _ if method.startswith("session/"):
                 response = await self._dispatch_session(method, raw_params)
@@ -792,6 +824,10 @@ class HostRequestHandler:
         """The user's own config, with no project's, as a host read applies it."""
         return await self._load_orchestrator(self._user_config_files())
 
+    def user_config_files(self) -> HarnessFilesManager:
+        """The user's own files (config, plugins), with no project's."""
+        return self._user_config_files()
+
     async def _load_config(self, cwd: str | None) -> VibeConfigSchema:
         files = self._session_files(cwd)
 
@@ -856,6 +892,77 @@ class HostRequestHandler:
             failures=[str(failure) for failure in failures],
         )
 
+    async def _dispatch_setting(
+        self, method: str, raw_params: dict[str, Any]
+    ) -> ProtocolModel:
+        match method:
+            case "config/telemetry/read":
+                validate_wire(TelemetrySettingReadParams, raw_params)
+                return TelemetrySettingReadResponse(
+                    setting=telemetry_setting_view(
+                        await self._load_orchestrator(self._user_config_files())
+                    )
+                )
+            case "config/telemetry/update":
+                return await self._update_telemetry(
+                    validate_wire(TelemetrySettingUpdateParams, raw_params)
+                )
+            case "config/pr_automations/read":
+                validate_wire(PrAutomationDefaultsReadParams, raw_params)
+                return PrAutomationDefaultsReadResponse(
+                    settings=pr_automation_defaults_view(
+                        await self._load_orchestrator(self._user_config_files())
+                    )
+                )
+            case _:
+                return await self._update_pr_automation_defaults(
+                    validate_wire(PrAutomationDefaultsUpdateParams, raw_params)
+                )
+
+    async def _update_pr_automation_defaults(
+        self, params: PrAutomationDefaultsUpdateParams
+    ) -> PrAutomationDefaultsUpdateResponse:
+        orchestrator = await self._load_orchestrator(self._user_config_files())
+        current = pr_automation_defaults_view(orchestrator)
+        writes = [
+            (field, value, setting)
+            for field, value, setting in (
+                (PR_AUTO_FIX_DEFAULT_FIELD, params.auto_fix, current.auto_fix),
+                (PR_AUTO_MERGE_DEFAULT_FIELD, params.auto_merge, current.auto_merge),
+                (
+                    PR_ARCHIVE_DEFAULT_FIELD,
+                    params.archive_on_merge,
+                    current.archive_on_merge,
+                ),
+            )
+            if value is not None
+        ]
+        locked = next((setting for _, _, setting in writes if setting.locked), None)
+        if locked is not None:
+            return PrAutomationDefaultsUpdateResponse(
+                settings=current,
+                rejected=True,
+                reason=_PR_DEFAULT_LOCKED_REASONS.get(
+                    locked.origin, _PR_DEFAULT_LOCKED_REASON_FALLBACK
+                ),
+            )
+        failures = await orchestrator.apply_patch(
+            [
+                AddOperationPatch(path=f"/{field}", value=value)
+                for field, value, _ in writes
+            ],
+            reason="pull request defaults setting",
+        )
+        if writes and not failures:
+            if self._open_sessions is not None:
+                await self._open_sessions.reload_config_files()
+            if self._config_changes is not None:
+                self._config_changes.publish()
+        return PrAutomationDefaultsUpdateResponse(
+            settings=pr_automation_defaults_view(orchestrator),
+            failures=[str(failure) for failure in failures],
+        )
+
     def _local_skill_files(self, project_root: Path | None) -> HarnessFilesManager:
         # The user's own skills follow the user's config, wherever this server runs.
         if project_root is None:
@@ -896,7 +1003,9 @@ class HostRequestHandler:
     async def _build_config(
         self, session_files: HarnessFilesManager, *, org_config: bool = True
     ) -> BuiltSessionConfig:
-        orchestrator = await build_default_orchestrator(harness_files=session_files)
+        orchestrator = await build_session_orchestrator(
+            harness_files=session_files, credentials=self._credentials
+        )
         pre_org_config = orchestrator.config
         org_service = self._org_config if org_config else None
         key, tried, failure = await apply_cached_layers(
@@ -918,7 +1027,7 @@ class HostRequestHandler:
         self, session_files: HarnessFilesManager, *, org_config: bool = True
     ) -> ConfigOrchestrator[VibeConfigSchema]:
         org_service = self._org_config if org_config else None
-        cwd = (session_files.cwd or Path.cwd()).expanduser().resolve()
+        cwd = (session_files.cwd or fallback_cwd()).expanduser().resolve()
         built = await self._session_configs.get(
             SessionConfigKey.of(
                 cwd,
@@ -956,7 +1065,7 @@ class HostRequestHandler:
 
     @staticmethod
     def _cwd(value: str | None) -> Path:
-        return Path(value or Path.cwd()).expanduser().resolve()
+        return Path(value or fallback_cwd()).expanduser().resolve()
 
 
 _LOCKED_REASONS = {
@@ -966,6 +1075,13 @@ _LOCKED_REASONS = {
     ),
 }
 _LOCKED_REASON_FALLBACK = "Usage telemetry is set where this setting cannot change it."
+_PR_DEFAULT_LOCKED_REASONS = {
+    AdminConfigLayer.NAME: "This default is enforced by your organization.",
+    EnvironmentLayer.NAME: "This default is set by an environment variable.",
+}
+_PR_DEFAULT_LOCKED_REASON_FALLBACK = (
+    "This default is set where this setting cannot change it."
+)
 
 
 @lru_cache(maxsize=1)

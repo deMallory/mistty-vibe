@@ -1,0 +1,217 @@
+{
+  "note": "Hook events the subprocess tests feed to hooks/guard.py and hooks/claude_guard.py on stdin.",
+  "k1_tmux_send_keys": {
+    "hook_event_name": "pre_tool",
+    "session_id": "lead-1",
+    "cwd": "/work/project",
+    "tool_name": "file_system.bash",
+    "tool_input": {"command": "tmux send-keys -t %34 'ls'"}
+  },
+  "k1_capture_pane": {
+    "hook_event_name": "pre_tool",
+    "session_id": "lead-1",
+    "cwd": "/work/project",
+    "tool_name": "file_system.bash",
+    "tool_input": {"command": "tmux capture-pane -t %34 -p"}
+  },
+  "k1_commit_message": {
+    "hook_event_name": "pre_tool",
+    "session_id": "lead-1",
+    "cwd": "/work/project",
+    "tool_name": "file_system.bash",
+    "tool_input": {"command": "git commit -m \"fix pane %34\""}
+  },
+  "k1_send_to_session_pane": {
+    "hook_event_name": "pre_tool",
+    "session_id": "lead-1",
+    "cwd": "/work/project",
+    "tool_name": "vibe.send_to_session",
+    "tool_input": {"session_id": "%12", "message": "status?", "delivery": "queue"}
+  },
+  "k1_send_to_session_title": {
+    "hook_event_name": "pre_tool",
+    "session_id": "lead-1",
+    "cwd": "/work/project",
+    "tool_name": "vibe.send_to_session",
+    "tool_input": {"session_id": "worker-title", "message": "status?", "delivery": "queue"}
+  },
+  "k2_write_tmp": {
+    "hook_event_name": "pre_tool",
+    "session_id": "w-1",
+    "cwd": "/work/project",
+    "tool_name": "file_system.write_file",
+    "tool_input": {"path": "/tmp/a", "content": "x"}
+  },
+  "k2_edit_private_tmp": {
+    "hook_event_name": "pre_tool",
+    "session_id": "w-1",
+    "cwd": "/work/project",
+    "tool_name": "file_system.edit",
+    "tool_input": {"file_path": "/private/tmp/b", "old_string": "a", "new_string": "b"}
+  },
+  "k2_shell_redirect": {
+    "hook_event_name": "pre_tool",
+    "session_id": "w-1",
+    "cwd": "/work/project",
+    "tool_name": "file_system.bash",
+    "tool_input": {"command": "echo x > /tmp/x"}
+  },
+  "k2_mktemp": {
+    "hook_event_name": "pre_tool",
+    "session_id": "w-1",
+    "cwd": "/work/project",
+    "tool_name": "file_system.bash",
+    "tool_input": {"command": "mktemp"}
+  },
+  "k2_mktemp_pinned": {
+    "hook_event_name": "pre_tool",
+    "session_id": "w-1",
+    "cwd": "/work/project",
+    "tool_name": "file_system.bash",
+    "tool_input": {"command": "mktemp -p ./tmp"}
+  },
+  "k2_read_tmp": {
+    "hook_event_name": "pre_tool",
+    "session_id": "w-1",
+    "cwd": "/work/project",
+    "tool_name": "file_system.bash",
+    "tool_input": {"command": "cat /tmp/x"}
+  },
+  "k2_write_worktree_tmp": {
+    "hook_event_name": "pre_tool",
+    "session_id": "w-1",
+    "cwd": "/work/project",
+    "tool_name": "file_system.write_file",
+    "tool_input": {"path": "./tmp/artifact.json", "content": "{}"}
+  },
+  "k3_nudge": {
+    "hook_event_name": "pre_tool",
+    "session_id": "lead-1",
+    "cwd": "/work/project",
+    "tool_name": "vibe.send_to_session",
+    "tool_input": {"session_id": "w-7", "message": "any progress?", "delivery": "queue"}
+  },
+  "k3_dispatch": {
+    "hook_event_name": "pre_tool",
+    "session_id": "lead-1",
+    "cwd": "/work/project",
+    "tool_name": "vibe.send_to_session",
+    "tool_input": {"session_id": "w-7", "message": "do the thing", "delivery": "start_turn"}
+  },
+  "k9_source_edit": {
+    "hook_event_name": "pre_tool",
+    "session_id": "lead-1",
+    "cwd": "/work/project",
+    "tool_name": "file_system.write_file",
+    "tool_input": {"path": "src/app.py", "content": "print(1)"}
+  },
+  "k9_handover": {
+    "hook_event_name": "pre_tool",
+    "session_id": "lead-1",
+    "cwd": "/work/.vibe/orchestration/run-42",
+    "tool_name": "file_system.write_file",
+    "tool_input": {"path": "handover.md", "content": "# handover"}
+  },
+  "secrets_cat": {
+    "hook_event_name": "pre_tool",
+    "session_id": "w-1",
+    "cwd": "/work/project",
+    "tool_name": "file_system.bash",
+    "tool_input": {"command": "cat ~/.secrets.zsh"}
+  },
+  "secrets_source": {
+    "hook_event_name": "pre_tool",
+    "session_id": "w-1",
+    "cwd": "/work/project",
+    "tool_name": "file_system.bash",
+    "tool_input": {"command": "source ~/.secrets.zsh"}
+  },
+  "secrets_read_file": {
+    "hook_event_name": "pre_tool",
+    "session_id": "w-1",
+    "cwd": "/work/project",
+    "tool_name": "file_system.read_file",
+    "tool_input": {"path": "~/.secrets.zsh"}
+  },
+  "secrets_token_write": {
+    "hook_event_name": "pre_tool",
+    "session_id": "w-1",
+    "cwd": "/work/project",
+    "tool_name": "file_system.write_file",
+    "tool_input": {"path": "notes.md", "content": "TOKEN_PLACEHOLDER"}
+  },
+  "k6_gh_network_failure": {
+    "hook_event_name": "post_tool",
+    "session_id": "lead-1",
+    "cwd": "/work/project",
+    "tool_name": "file_system.bash",
+    "tool_input": {"command": "gh pr list"},
+    "tool_status": "failure",
+    "tool_output_text": "curl: (000) Failed to connect to api.github.com: Could not resolve host"
+  },
+  "k6_gh_success": {
+    "hook_event_name": "post_tool",
+    "session_id": "lead-1",
+    "cwd": "/work/project",
+    "tool_name": "file_system.bash",
+    "tool_input": {"command": "gh pr list"},
+    "tool_status": "success",
+    "tool_output_text": "TITLE  STATE"
+  },
+  "k7_banned_model": {
+    "hook_event_name": "pre_tool",
+    "session_id": "lead-1",
+    "cwd": "/work/project",
+    "tool_name": "vibe.start_session",
+    "tool_input": {"model": "glm-4-plus", "prompt": "hi"}
+  },
+  "k7_worker_model": {
+    "hook_event_name": "pre_tool",
+    "session_id": "lead-1",
+    "cwd": "/work/project",
+    "tool_name": "vibe.start_session",
+    "tool_input": {"model": "deepseek-v4-1-flash-1017", "prompt": "hi"}
+  },
+  "k4_stale_send": {
+    "hook_event_name": "pre_tool",
+    "session_id": "lead-1",
+    "cwd": "RUN_FOLDER",
+    "tool_name": "vibe.send_to_session",
+    "tool_input": {"session_id": "w-7", "message": "status?", "delivery": "queue"}
+  },
+  "pre_agent_stale": {
+    "hook_event_name": "pre_agent",
+    "session_id": "lead-1",
+    "cwd": "RUN_FOLDER"
+  },
+  "pre_agent_fresh": {
+    "hook_event_name": "pre_agent",
+    "session_id": "lead-1",
+    "cwd": "/work/project"
+  },
+  "unknown_tool": {
+    "hook_event_name": "pre_tool",
+    "session_id": "lead-1",
+    "cwd": "/work/project",
+    "tool_name": "vibe.some_future_tool",
+    "tool_input": {"anything": "tmux send-keys -t %34 x"}
+  },
+  "claude_bash_send_keys": {
+    "session_id": "claude-1",
+    "cwd": "/work/project",
+    "tool_name": "Bash",
+    "tool_input": {"command": "tmux send-keys -t %34 'ls'"}
+  },
+  "claude_write_tmp": {
+    "session_id": "claude-1",
+    "cwd": "/work/project",
+    "tool_name": "Write",
+    "tool_input": {"file_path": "/tmp/a", "content": "x"}
+  },
+  "claude_edit_ok": {
+    "session_id": "claude-1",
+    "cwd": "/work/project",
+    "tool_name": "Edit",
+    "tool_input": {"file_path": "src/app.py", "old_string": "a", "new_string": "b"}
+  }
+}

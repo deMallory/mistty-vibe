@@ -33,6 +33,8 @@ mod contract;
 pub(crate) mod testing;
 pub(crate) use checkpoint::Checkpoint;
 #[allow(unused_imports)]
+pub(crate) use checkpoint::checkpoint_requires_newer_reader;
+#[allow(unused_imports)]
 pub(crate) use checkpoint::decode_checkpoint;
 pub(crate) use config::HarnessConfig;
 pub(crate) use conversation::{ConversationCut, ConversationSeed, SpawnContext};
@@ -42,6 +44,7 @@ pub(crate) use features::file_system::{BashTimeout, BashTimeoutSettings, restore
 #[cfg(test)]
 pub(crate) use features::large_output::Policy as LargeOutputPolicy;
 pub(crate) use features::permissions::{PermissionPolicy, UnmatchedToolPattern};
+pub(crate) use features::usage::CommittedTokenUsage;
 #[cfg(feature = "python-binding")]
 pub(crate) use helpers::{NormalizedImage, normalize_image_bytes};
 pub(crate) use session::HarnessSession;
@@ -137,6 +140,14 @@ pub(crate) fn validate_permission_pattern(pattern: &str, arguments: bool) -> Res
     features::permissions::validate_permission_pattern(pattern, field)
 }
 
+/// The namespace that a `tools` pattern names, as
+/// [`unmatched_permission_tool_patterns`] reads it, so a Runtime can tell a
+/// pattern that a tool catalog can disprove from one it never can. `None` when
+/// the pattern names no one namespace.
+pub(crate) fn permission_tool_pattern_namespace(pattern: &str) -> Result<Option<String>, String> {
+    features::permissions::permission_tool_pattern_namespace(pattern)
+}
+
 /// The `tools` patterns of `policy` that name a namespace of `tool_ids` but
 /// match none of its tools, read with the glob syntax that policy evaluation
 /// uses, so a Runtime can reject a rule that never applies.
@@ -146,6 +157,17 @@ pub(crate) fn unmatched_permission_tool_patterns(
     open_namespaces: &[String],
 ) -> Vec<UnmatchedToolPattern> {
     policy.unmatched_tool_patterns(tool_ids, open_namespaces)
+}
+
+/// The decision of `policy` for one call of the provided tool `tool_id` with
+/// `arguments`, as Core reaches it for the same call in a Turn, so a Runtime
+/// applies it to a call it runs outside the Turns.
+pub(crate) fn provided_tool_permission_decision(
+    policy: &PermissionPolicy,
+    tool_id: &str,
+    arguments: &serde_json::Value,
+) -> features::permissions::PermissionDecision {
+    policy.evaluate_provided_tool(tool_id, arguments)
 }
 
 pub(crate) fn initial_state(config: HarnessConfig) -> Result<HarnessState, CoreError> {

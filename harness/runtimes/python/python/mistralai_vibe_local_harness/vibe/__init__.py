@@ -71,6 +71,7 @@ from mistralai_vibe_local_harness.vibe._errors import (
     HarnessSessionBusyError,
     HarnessSessionDeleteError,
     HarnessSessionError,
+    HarnessSessionExistsError,
     HarnessSessionNotFoundError,
     HarnessStaleTurnError,
     HarnessTurnConflictError,
@@ -214,6 +215,12 @@ from mistralai_vibe_local_harness.vibe._storage import (
     HistoryLoadPolicy,
     store_read_caller,
 )
+from mistralai_vibe_local_harness.vibe._summary_checkpoint import (
+    SummaryCheck,
+    SummaryCheckpointDetails,
+    SummaryScope,
+    summary_checkpoint_details,
+)
 from mistralai_vibe_local_harness.vibe._system_instructions import (
     build_vibe_code_system_instructions,
     with_shell_guidance,
@@ -292,6 +299,7 @@ __all__ = [
     "HarnessSessionDeleteError",
     "HarnessSessionDeleteResult",
     "HarnessSessionError",
+    "HarnessSessionExistsError",
     "HarnessSessionForkResult",
     "HarnessSessionListItem",
     "HarnessSessionListResult",
@@ -381,6 +389,9 @@ __all__ = [
     "SessionWorkspace",
     "SharedCompletionBudget",
     "StaticProviderCredentials",
+    "SummaryCheck",
+    "SummaryCheckpointDetails",
+    "SummaryScope",
     "ToolApprovalMode",
     "ToolPolicy",
     "ToolPolicyAllow",
@@ -421,6 +432,7 @@ __all__ = [
     "sandbox_path",
     "sent_reasoning",
     "store_read_caller",
+    "summary_checkpoint_details",
     "tool_catalog_for_config",
     "with_shell_guidance",
     "writes_protected_file",

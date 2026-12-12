@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, fields, replace
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol
 
@@ -10,6 +11,7 @@ from mistralai_vibe_local_harness.protocol import (
     RustEnabledBackgroundProcesses,
     RustEnabledRuntimeToolFeature,
     RustHarnessConfig,
+    RustHarnessSettings,
     RustMessage,
     RustRuntimeBuiltinToolName,
     RustToolDefinition,
@@ -371,6 +373,13 @@ class LocalRuntimeAdapterPorts:
     )
 
 
+def this_process_environment() -> Mapping[str, str]:
+    """What a command on the host starts from when its Host gives no
+    environment of its own (``LocalRuntimeAdapterConfig.base_env``).
+    """
+    return os.environ
+
+
 @dataclass(frozen=True, slots=True)
 class LocalRuntimeAdapterConfig:
     provider: str = "mistral"
@@ -466,9 +475,17 @@ class LocalRuntimeAdapterConfig:
     # Presented to a provider that asks for a client certificate (mTLS).
     client_certificate: ClientCertificate | None = None
     workspace: SessionWorkspace = field(default_factory=SessionWorkspace)
-    # The environment of commands run on the host. Commands in a Sandbox
+    # What commands run on the host add to ``base_env``. Commands in a Sandbox
     # Environment run with the sandbox's own environment and never see it.
     env: dict[str, str] = field(default_factory=dict)
+    # The environment commands run on the host start from: the bash tool, the
+    # login shell it reads, background processes and hooks. It is called at
+    # each start, so a Host that changes what children see (a credential
+    # removed, a session's own variables) reaches the next command of a
+    # running Session. By default, this process's whole environment
+    # (``this_process_environment``), credentials included: a Host whose
+    # commands must not see some of it passes its own.
+    base_env: Callable[[], Mapping[str, str]] = this_process_environment
     command_environment: CommandEnvironment = "unix"
     shell: str | None = None
     process_authority: ProcessAuthority = "disabled"
@@ -734,6 +751,7 @@ _LOCAL_RUNTIME_ADAPTER_BEHAVIOR_FIELDS = frozenset({
     "enable_system_trust_store",
     "client_certificate",
     "env",
+    "base_env",
     "command_environment",
     "shell",
     "process_authority",
@@ -828,6 +846,47 @@ def _updated_child_result_wakes(
     return agents.model_copy(update={"children_wake_idle_parent": wakes})
 
 
+def keeping_creation_agent_tools(
+    live: RustHarnessSettings, settings: RustHarnessSettings
+) -> RustHarnessSettings:
+    """``settings`` with ``live``'s agent tools, except the two idle-wake fields Core lets change after creation."""
+    current = live.tools.subagents
+    wanted = settings.tools.subagents
+    if not isinstance(current, RustEnabledAgentTools) or not isinstance(
+        wanted, RustEnabledAgentTools
+    ):
+        return settings
+    kept = current.model_copy(
+        update={
+            "idle_message_starts": wanted.idle_message_starts,
+            "children_wake_idle_parent": wanted.children_wake_idle_parent,
+        }
+    )
+    if kept == wanted:
+        return settings
+    return settings.model_copy(
+        update={"tools": settings.tools.model_copy(update={"subagents": kept})}
+    )
+
+
+def with_agent_operations_of(
+    template: RustHarnessSettings, settings: RustHarnessSettings
+) -> RustHarnessSettings:
+    """``settings`` with ``template``'s agent operations, which a new Session picks."""
+    current = settings.tools.subagents
+    wanted = template.tools.subagents
+    if (
+        not isinstance(current, RustEnabledAgentTools)
+        or not isinstance(wanted, RustEnabledAgentTools)
+        or current.operations == wanted.operations
+    ):
+        return settings
+    agents = current.model_copy(update={"operations": list(wanted.operations)})
+    return settings.model_copy(
+        update={"tools": settings.tools.model_copy(update={"subagents": agents})}
+    )
+
+
 def _with_tools_update(
     config: RustHarnessConfig, update: dict[str, object]
 ) -> RustHarnessConfig:
@@ -868,4 +927,5 @@ __all__ = [
     "SessionWorkspace",
     "ThinkingLevel",
     "ToolApprovalMode",
+    "this_process_environment",
 ]

@@ -99,9 +99,10 @@ const COMMANDS: &[Command] = &[
     cmd(&["/reload"], "Reload configuration, agent instructions, and skills from disk", false),
     cmd(&["/clear", "/new"], "Start a new conversation. Optionally pass a prompt to seed it.", false).args("[prompt]").drops_queue(),
     cmd(&["/copy"], "Copy the last agent message to the clipboard", true),
+    cmd(&["/find"], "Search messages and tool output in the conversation", true).args("[query]"),
     cmd(&["/raw"], "Show agent messages as raw Markdown for easier copying", true).args("[on|off]"),
     cmd(&["/log"], "Show path to current interaction log file", true),
-    cmd(&["/log-level"], "Change the log level for this session or persist it to config.toml.", true).after_jobs(),
+    cmd(&["/log-level"], "Change the log level for this terminal, or save it in config.toml for new terminals.", true).after_jobs(),
     cmd(&["/debug"], "Toggle debug console", true),
     cmd(
         &["/stress"],
@@ -111,6 +112,7 @@ const COMMANDS: &[Command] = &[
     .args("[entries]"),
     cmd(&["/compact"], "Compact conversation history by summarizing. Optionally pass instructions to guide the summary", false).args("[instructions]").drops_queue(),
     cmd(&["/exit", ":q", ":quit", "exit", "quit"], "Exit the application", true),
+    cmd(&["/logout"], "Sign out of Mistral Vibe and clear stored credentials", false).drops_queue(),
     cmd(&["/status"], "Display agent statistics and model and provider details", true),
     cmd(&["/usage"], "Show session usage: tokens, model calls and cost", true),
     cmd(&["/context"], "Show what fills the context window (system prompt, skills, conversation)", true),
@@ -127,7 +129,7 @@ const COMMANDS: &[Command] = &[
         .requires(Feature::PrMonitoring),
     cmd(&["/mcp", "/connectors"], "Display available MCP servers and connectors. Pass a name to list tools; subcommands: add <url> [--transport http|streamable-http], status, login <alias>, logout <alias>", false)
         .args("[name] | add <url> | status | login <alias> | logout <alias>"),
-    cmd(&["/plugins"], "Display the plugins this session is running", false),
+    cmd(&["/plugins"], "Display the plugins this session is running; manage turns installed plugins on or off", false).args("[manage]"),
     cmd(&["/reload-plugins"], "Re-pin this session's plugins and report what changed", false),
     cmd(&["/skills"], "Browse and manage skills", true).after_jobs(),
     cmd(&["/trusted-folders"], "Browse trusted and untrusted folders, toggle or forget one", true),

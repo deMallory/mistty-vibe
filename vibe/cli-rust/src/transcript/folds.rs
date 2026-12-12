@@ -11,6 +11,9 @@ use crate::utils::clean::clean_output;
 impl Transcript {
     /// Fold `id` open or shut in `expanded`; `None` when it does not fold, else whether it opened.
     pub fn toggle_fold(&self, expanded: &mut HashSet<String>, id: &str) -> Option<bool> {
+        if super::is_paste_key(id) {
+            return self.toggle_paste(expanded, id);
+        }
         if !self.is_expandable(id) {
             return None;
         }
@@ -40,6 +43,15 @@ impl Transcript {
         id: &str,
         peek_cut: bool,
     ) -> Option<Disclosure> {
+        // A paste placeholder toggles open/shut with no preview, like `toggle_fold`.
+        if super::is_paste_key(id) {
+            let opened = self.toggle_paste(expanded, id)?;
+            return Some(if opened {
+                Disclosure::Expanded
+            } else {
+                Disclosure::Collapsed
+            });
+        }
         if !self.is_expandable(id) {
             return None;
         }
@@ -86,5 +98,10 @@ impl Transcript {
             .attached_output
             .as_deref()
             .is_some_and(|output| clean_output(output).lines().count() > fold::PREVIEW_MAX)
+    }
+
+    /// Whether navigation mode can fold `id`: an expandable entry, or a prompt holding a collapsed paste.
+    pub fn folds(&self, id: &str) -> bool {
+        self.is_expandable(id) || self.holds_paste(id)
     }
 }

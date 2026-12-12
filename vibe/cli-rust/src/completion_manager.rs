@@ -261,7 +261,12 @@ fn accept_with(app: &mut App, descend: bool) -> bool {
             app.chat_input.add_mention(start, mention_end);
         }
         Some(ActiveCompletion::Dir { start, end }) => {
-            dir_completion::insert(app, start, end, &replacement)
+            dir_completion::insert(app, start, end, &replacement);
+            if descend {
+                app.chat_input.anchor = None;
+                input_changed(app);
+                return true;
+            }
         }
         None => return false,
     }
@@ -288,6 +293,12 @@ pub fn accept_on_enter(app: &mut App) -> bool {
         Some(ActiveCompletion::CommandArg { .. }) => true,
         Some(ActiveCompletion::Dir { start, end }) => {
             !app.completion.picked && dir_completion::names_a_folder(app, start, end)
+        }
+        // A shell argument like `@types/node` runs as typed unless the arrows picked or it names the highlighted path.
+        Some(ActiveCompletion::File { start, end }) => {
+            app.chat_input.mode == InputMode::Bash
+                && !app.completion.picked
+                && !file_entries::names_selected(app, start, end)
         }
         _ => false,
     };
@@ -400,16 +411,13 @@ fn command_arg_entries(app: &App) -> Vec<CompletionEntry> {
 
 /// True when the active completion is an inline `@file`, `@kind:`, or `/skill`
 /// mention, which accepts on Enter without submitting, unlike a slash completion
-/// which runs the command.
+/// which runs the command. A shell command has no `@file` mentions.
 pub fn active_is_mention(app: &App) -> bool {
-    matches!(
-        active(app),
-        Some(
-            ActiveCompletion::File { .. }
-                | ActiveCompletion::Skill { .. }
-                | ActiveCompletion::AtResource { .. }
-        )
-    )
+    match active(app) {
+        Some(ActiveCompletion::File { .. }) => app.chat_input.mode != InputMode::Bash,
+        Some(ActiveCompletion::Skill { .. } | ActiveCompletion::AtResource { .. }) => true,
+        _ => false,
+    }
 }
 
 fn active(app: &App) -> Option<ActiveCompletion> {

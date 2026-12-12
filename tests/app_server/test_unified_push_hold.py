@@ -20,7 +20,7 @@ from vibe.core.tools.permissions import PermissionStore
 
 pytest.importorskip("mistralai_vibe_local_harness.vibe")
 
-from vibe.app_server._git_push_hold import push_hold
+from vibe.app_server._git_hold import git_hold
 from vibe.app_server._unified_permissions import UnifiedPermissionResolver
 
 
@@ -50,9 +50,9 @@ async def test_a_force_push_wrapped_in_a_shell_is_held(tmp_path: Path) -> None:
         "file_system.bash", {"command": "bash -c 'git push -f origin main'"}
     )
 
-    assert outcome.push_hold is not None
-    assert outcome.push_hold.can_remember is False
-    assert "cannot be read" in outcome.push_hold.reason
+    assert outcome.git_hold is not None
+    assert outcome.git_hold.can_remember is False
+    assert "cannot be read" in outcome.git_hold.reason
 
 
 @pytest.mark.asyncio
@@ -71,9 +71,9 @@ async def test_a_lease_push_to_a_feature_branch_is_held_and_never_memorable(
         {"command": "git push --force-with-lease origin feature:feature"},
     )
 
-    assert outcome.push_hold is not None
-    assert outcome.push_hold.can_remember is False
-    assert "feature" in outcome.push_hold.reason
+    assert outcome.git_hold is not None
+    assert outcome.git_hold.can_remember is False
+    assert "feature" in outcome.git_hold.reason
 
 
 @pytest.mark.asyncio
@@ -88,7 +88,7 @@ async def test_a_force_push_typed_into_a_live_shell_is_held(tmp_path: Path) -> N
         },
     )
 
-    assert outcome.push_hold is not None
+    assert outcome.git_hold is not None
 
 
 @pytest.mark.asyncio
@@ -99,7 +99,7 @@ async def test_a_plain_feature_branch_push_is_not_held(tmp_path: Path) -> None:
         "file_system.bash", {"command": "git push origin feature"}
     )
 
-    assert outcome.push_hold is None
+    assert outcome.git_hold is None
 
 
 @pytest.mark.asyncio
@@ -117,8 +117,8 @@ async def test_an_allowlisted_push_is_still_held_when_it_forces_main(
     )
 
     assert outcome.decision == "allow"
-    assert outcome.push_hold is not None
-    assert outcome.push_hold.can_remember is False
+    assert outcome.git_hold is not None
+    assert outcome.git_hold.can_remember is False
 
 
 @pytest.mark.asyncio
@@ -133,9 +133,9 @@ async def test_an_amended_commit_is_held(tmp_path: Path) -> None:
         "file_system.bash", {"command": "git commit --amend"}
     )
 
-    assert outcome.push_hold is not None
-    assert outcome.push_hold.can_remember is False
-    assert outcome.push_hold.reason == "Amending the last commit is always asked about."
+    assert outcome.git_hold is not None
+    assert outcome.git_hold.can_remember is False
+    assert outcome.git_hold.reason == "Amending the last commit is always asked about."
 
 
 @pytest.mark.asyncio
@@ -159,9 +159,9 @@ async def test_a_merge_is_held(tmp_path: Path, command: str, reason: str) -> Non
 
     outcome = await resolver.resolve("file_system.bash", {"command": command})
 
-    assert outcome.push_hold is not None
-    assert outcome.push_hold.can_remember is False
-    assert outcome.push_hold.reason == reason
+    assert outcome.git_hold is not None
+    assert outcome.git_hold.can_remember is False
+    assert outcome.git_hold.reason == reason
 
 
 @pytest.mark.asyncio
@@ -177,8 +177,8 @@ async def test_an_allowlisted_amend_is_still_held(tmp_path: Path) -> None:
     )
 
     assert outcome.decision == "allow"
-    assert outcome.push_hold is not None
-    assert outcome.push_hold.can_remember is False
+    assert outcome.git_hold is not None
+    assert outcome.git_hold.can_remember is False
 
 
 @pytest.mark.parametrize(
@@ -201,7 +201,7 @@ async def test_an_allowlisted_amend_is_still_held(tmp_path: Path) -> None:
     ],
 )
 def test_the_reason_names_the_case(command: str, reason: str) -> None:
-    hold = push_hold(command)
+    hold = git_hold(command)
 
     assert hold is not None
     assert hold.reason == reason
@@ -305,7 +305,7 @@ def test_the_reason_names_the_case(command: str, reason: str) -> None:
 def test_a_push_that_rewrites_or_targets_a_protected_branch_is_held(
     command: str,
 ) -> None:
-    assert push_hold(command) is not None
+    assert git_hold(command) is not None
 
 
 @pytest.mark.parametrize(
@@ -321,7 +321,7 @@ def test_a_push_spelled_in_another_case_is_held(command: str) -> None:
     """On a case-insensitive file system ``Git`` and ``git-PUSH`` find git and its
     push, so the hold reads names the way such a system finds them.
     """
-    hold = push_hold(command)
+    hold = git_hold(command)
 
     assert hold is not None
     assert hold.can_remember is False
@@ -331,7 +331,7 @@ def test_a_push_spelled_in_another_case_is_held(command: str) -> None:
 def test_a_line_mentioning_a_push_in_another_case_is_held_as_unreadable(
     command: str,
 ) -> None:
-    hold = push_hold(command)
+    hold = git_hold(command)
 
     assert hold is not None
     assert "cannot be read" in hold.reason
@@ -357,7 +357,7 @@ def test_a_line_mentioning_a_push_in_another_case_is_held_as_unreadable(
     ],
 )
 def test_an_ordinary_feature_branch_push_is_not_held(command: str) -> None:
-    assert push_hold(command) is None
+    assert git_hold(command) is None
 
 
 @pytest.mark.parametrize(
@@ -367,7 +367,8 @@ def test_an_ordinary_feature_branch_push_is_not_held(command: str) -> None:
         "echo 'remember to git push'",
         "bash -c 'git push origin feat'",
         "timeout 60 git push origin feat",
-        "git log --grep push",
+        # Not "git log --grep push": upstream v3.2.2 reads a git call that
+        # neither pushes nor runs commands, mentions of push included.
         "printf '%s\\n' git push",
     ],
 )
@@ -375,7 +376,7 @@ def test_a_line_that_only_mentions_a_push_is_held_as_unreadable(command: str) ->
     """Only a command that is itself ``git push`` is read; reading every wrapper
     and runner left a way around the hold each time, so a harmless mention asks.
     """
-    hold = push_hold(command)
+    hold = git_hold(command)
 
     assert hold is not None
     assert hold.can_remember is False
@@ -391,12 +392,15 @@ def test_a_line_that_only_mentions_a_push_is_held_as_unreadable(command: str) ->
         'git push --force-with-lease origin "$BRANCH"',
         "git push --force-with-lease origin HEAD:heads/main",
         "git push --force-with-lease origin feat",
-        "git push --force-with-lease origin feature:feature",
+        # Not "git push --force-with-lease origin feature:feature": upstream
+        # git_hold marks a both-sides-named lease memorable, and MTY-1466
+        # strips that in _unified_permissions._call_hold (covered by the
+        # resolver tests in this file and test_unified_git_hold.py).
         "git push --force-w origin feat",
     ],
 )
 def test_a_lease_push_is_never_remembered(command: str) -> None:
-    hold = push_hold(command)
+    hold = git_hold(command)
 
     assert hold is not None
     assert hold.can_remember is False
@@ -415,7 +419,7 @@ def test_a_push_to_a_protected_branch_through_heads_is_held(command: str) -> Non
     """Git finds a short destination under ``refs/``, so ``heads/main`` is
     ``main``.
     """
-    hold = push_hold(command)
+    hold = git_hold(command)
 
     assert hold is not None
     assert "main" in hold.reason
@@ -436,14 +440,14 @@ def test_a_push_to_a_protected_branch_through_heads_is_held(command: str) -> Non
 )
 def test_a_push_option_shortened_to_a_unique_prefix_is_held(command: str) -> None:
     """Git takes any unambiguous prefix of a long option."""
-    hold = push_hold(command)
+    hold = git_hold(command)
 
     assert hold is not None
     assert hold.can_remember is False
 
 
 def test_a_shortened_harmless_push_option_is_not_held() -> None:
-    assert push_hold("git push --verb --set-up origin feat") is None
+    assert git_hold("git push --verb --set-up origin feat") is None
 
 
 @pytest.mark.parametrize(
@@ -458,7 +462,7 @@ def test_a_shortened_harmless_push_option_is_not_held() -> None:
     ],
 )
 def test_a_push_naming_an_option_or_branch_at_run_time_is_held(command: str) -> None:
-    hold = push_hold(command)
+    hold = git_hold(command)
 
     assert hold is not None
     assert hold.can_remember is False
@@ -468,7 +472,7 @@ def test_a_push_naming_an_option_or_branch_at_run_time_is_held(command: str) -> 
     "command", ['git push origin "$BRANCH"', 'git push -u origin "${BRANCH}"']
 )
 def test_a_push_to_a_quoted_variable_branch_is_held_but_memorable(command: str) -> None:
-    hold = push_hold(command)
+    hold = git_hold(command)
 
     assert hold is not None
     assert hold.can_remember is True
@@ -477,14 +481,15 @@ def test_a_push_to_a_quoted_variable_branch_is_held_but_memorable(command: str) 
 @pytest.mark.parametrize(
     "command",
     [
-        "git push origin $'main'",
+        # Not the ANSI-C spellings $'main' / $'HEAD:heads/main': upstream
+        # v3.2.2 holds them as unreadable without naming the branch (see
+        # test_an_ansi_c_quoted_protected_branch_is_held there).
         "git push origin {main,x}",
         "git push origin {x,release/{1,2}}",
-        "git push origin $'HEAD:heads/main'",
     ],
 )
 def test_a_quoted_or_brace_spelled_protected_branch_is_named(command: str) -> None:
-    hold = push_hold(command)
+    hold = git_hold(command)
 
     assert hold is not None
     assert "main" in hold.reason or "release/" in hold.reason
@@ -509,7 +514,7 @@ def test_a_git_config_write_that_changes_later_pushes_is_held(command: str) -> N
     """An alias, include, push default or remote refspec set now changes what a
     later, plainly worded push sends.
     """
-    hold = push_hold(command)
+    hold = git_hold(command)
 
     assert hold is not None
     assert hold.can_remember is False
@@ -526,14 +531,14 @@ def test_a_git_config_write_that_changes_later_pushes_is_held(command: str) -> N
     ],
 )
 def test_a_git_config_read_or_unrelated_write_is_not_held(command: str) -> None:
-    assert push_hold(command) is None
+    assert git_hold(command) is None
 
 
 @pytest.mark.parametrize(
     "command", ["bash -c 'git pu''sh origin feat'", "eval 'git pu''sh -f'"]
 )
 def test_a_push_spelled_across_quotes_is_held_as_unreadable(command: str) -> None:
-    hold = push_hold(command)
+    hold = git_hold(command)
 
     assert hold is not None
     assert "cannot be read" in hold.reason
@@ -543,7 +548,7 @@ def test_a_push_spelled_across_quotes_is_held_as_unreadable(command: str) -> Non
     "command", ["git pu`sh -f origin main", "git ('pu'+'sh') -f origin main"]
 )
 def test_a_powershell_push_spelled_with_escapes_is_held(command: str) -> None:
-    hold = push_hold(command, powershell=True)
+    hold = git_hold(command, powershell=True)
 
     assert hold is not None
     assert hold.can_remember is False
@@ -564,7 +569,7 @@ def test_a_powershell_push_spelled_with_escapes_is_held(command: str) -> None:
 )
 def test_a_git_subcommand_named_at_run_time_is_held_as_unreadable(command: str) -> None:
     """Each of these force-pushes main with real git."""
-    hold = push_hold(command)
+    hold = git_hold(command)
 
     assert hold is not None
     assert "cannot be read" in hold.reason
@@ -577,7 +582,7 @@ def test_a_git_subcommand_named_at_run_time_is_held_as_unreadable(command: str) 
 def test_a_program_named_at_run_time_with_a_push_word_is_held_as_unreadable(
     command: str,
 ) -> None:
-    hold = push_hold(command)
+    hold = git_hold(command)
 
     assert hold is not None
     assert "cannot be read" in hold.reason
@@ -588,7 +593,7 @@ def test_a_program_named_at_run_time_with_a_push_word_is_held_as_unreadable(
 def test_a_program_named_at_run_time_without_a_push_word_is_not_held(
     command: str,
 ) -> None:
-    assert push_hold(command) is None
+    assert git_hold(command) is None
 
 
 @pytest.mark.parametrize(
@@ -602,7 +607,7 @@ def test_a_program_named_at_run_time_without_a_push_word_is_not_held(
     ],
 )
 def test_a_powershell_git_line_with_a_variable_or_splat_is_held(command: str) -> None:
-    hold = push_hold(command, powershell=True)
+    hold = git_hold(command, powershell=True)
 
     assert hold is not None
     assert hold.can_remember is False
@@ -614,7 +619,7 @@ def test_a_powershell_git_line_with_a_variable_or_splat_is_held(command: str) ->
 def test_a_powershell_git_line_whose_subcommand_is_fixed_is_not_held(
     command: str,
 ) -> None:
-    assert push_hold(command, powershell=True) is None
+    assert git_hold(command, powershell=True) is None
 
 
 @pytest.mark.parametrize(
@@ -633,7 +638,7 @@ def test_a_push_that_runs_another_program_on_the_remote_side_is_held(
     command: str,
 ) -> None:
     """With real git, --receive-pack, --exec and --ex run the program given."""
-    hold = push_hold(command)
+    hold = git_hold(command)
 
     assert hold is not None
     assert hold.can_remember is False
@@ -654,7 +659,7 @@ def test_a_git_config_write_that_runs_a_program_or_moves_a_remote_is_held(
     """With real git, a receivepack or uploadpack setting runs on the next push
     or fetch.
     """
-    hold = push_hold(command)
+    hold = git_hold(command)
 
     assert hold is not None
     assert hold.can_remember is False
@@ -758,7 +763,7 @@ def test_a_git_config_write_that_runs_a_program_or_moves_a_remote_is_held(
 def test_a_push_with_a_glob_character_in_a_refspec_or_option_is_held(
     command: str, powershell: bool
 ) -> None:
-    hold = push_hold(command, powershell=powershell)
+    hold = git_hold(command, powershell=powershell)
 
     assert hold is not None
     assert hold.can_remember is False
@@ -795,7 +800,7 @@ def test_a_push_with_a_glob_character_in_a_refspec_or_option_is_held(
     ],
 )
 def test_a_quoted_push_option_with_glob_characters_is_not_held(command: str) -> None:
-    assert push_hold(command) is None
+    assert git_hold(command) is None
 
 
 @pytest.mark.asyncio
@@ -819,5 +824,5 @@ async def test_the_resolver_reads_a_powershell_push_as_powershell(
         "file_system.bash", {"command": "git pu`sh -f origin main"}
     )
 
-    assert outcome.push_hold is not None
-    assert outcome.push_hold.can_remember is False
+    assert outcome.git_hold is not None
+    assert outcome.git_hold.can_remember is False

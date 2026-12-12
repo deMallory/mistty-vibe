@@ -178,10 +178,13 @@ working or waits for the user is not marked; a marked session turns unread \
 again when it next finishes a turn. {SESSION_REFERENCE}"""
 
 RENAME_SESSION_TOOL_DESCRIPTION = f"""\
-Rename a session in this project, including busy or archived sessions. Leave \
-`session_id` out to rename this session itself. Choose a short, descriptive \
-title. Sets a manual title that automatic naming will not overwrite. Returns \
-the authoritative session id and title. {SESSION_REFERENCE}"""
+Rename a session in this project, including busy or archived sessions. Call \
+this only when the user, a skill, or the task asks to rename a session: \
+sessions are named automatically or may already have a title chosen on \
+purpose. Leave `session_id` out to rename this session itself. Sets a manual \
+title that automatic naming will not overwrite; use a short, descriptive \
+title unless one was given. Returns the authoritative session id and title. \
+{SESSION_REFERENCE}"""
 
 PIN_SESSIONS_TOOL_DESCRIPTION = f"""\
 Pin or unpin sessions of this project, all in one call, this one included: a \
@@ -447,6 +450,7 @@ class SessionPeerError(Exception):
         *,
         reason: SessionLimitRefusal | PeerToolRefusal | PeerAnswerRefusal | None = None,
         final: bool = False,
+        hold: bool = False,
         timeout: PeerRequestTimeout | None = None,
         process_id: int | None = None,
         outcome_unknown: bool = False,
@@ -461,6 +465,9 @@ class SessionPeerError(Exception):
         # The host carrying the message refused it for good: sending it again
         # cannot land.
         self.final = final
+        # The host cannot take it from this client now, and will not until a
+        # later open: it stays owed and is not sent again meanwhile.
+        self.hold = hold
         self.timeout = timeout
 
 

@@ -139,7 +139,8 @@ async def test_unknown_method_in_the_family_is_not_found() -> None:
 
 @pytest.mark.asyncio
 async def test_the_read_requires_the_attached_session(fixture_store: Path) -> None:
-    for kwargs in ({"session_id": _SESSION_ID}, {}):
+    kwargs_options: list[dict[str, Any]] = [{"session_id": _SESSION_ID}, {}]
+    for kwargs in kwargs_options:
         with pytest.raises(RequestFailure, match="Session not found") as caught:
             await _handler().dispatch(
                 "internal_tools/read", {"sessionId": "someone-else"}, **kwargs

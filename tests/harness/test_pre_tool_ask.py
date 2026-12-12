@@ -80,6 +80,10 @@ foreign_hooks = _load(
     "mistralai_vibe_local_harness.vibe._foreign_hooks",
     PKG_DIR / "vibe" / "_foreign_hooks.py",
 )
+hook_runner = _load(
+    "mistralai_vibe_local_harness.vibe._hook_runner",
+    PKG_DIR / "vibe" / "_hook_runner.py",
+)
 local_actions = _load(
     "mistralai_vibe_local_harness.vibe._local_actions",
     PKG_DIR / "vibe" / "_local_actions.py",
@@ -87,17 +91,32 @@ local_actions = _load(
 _restore_package(_saved_package)
 
 
-def test_foreign_hooks_parses_decision_ask() -> None:
-    result, notice = foreign_hooks._interpret_stdout(
+def test_hook_runner_parses_decision_ask() -> None:
+    # v3.2.2 moved the stdout parse from _foreign_hooks._interpret_stdout to
+    # _hook_runner._interpret_pre_tool; the ask arm maps to RustPreToolCallAsk
+    # in _foreign_hooks.build_pre_tool_call_handler (decision.kind == "ask").
+    decision, notice = hook_runner._interpret_pre_tool(
         '{"decision":"ask","reason":"needs a person"}',
+        {"command": "ls"},
+        strict=False,
+        qualified_name="file_system.bash",
+        display_name="bash",
+    )
+    assert decision.kind == "ask"
+    assert decision.reason == "needs a person"
+    assert notice is not None
+
+
+def test_hook_runner_ask_default_reason() -> None:
+    decision, notice = hook_runner._interpret_pre_tool(
+        '{"decision":"ask"}',
         {},
         strict=False,
-        tool_name="bash",
-        call=None,  # type: ignore[arg-type]  # the ask branch never reads the call
+        qualified_name="file_system.bash",
+        display_name="bash",
     )
-    output = result.output
-    assert isinstance(output, protocol.RustPreToolCallAsk)
-    assert output.reason == [protocol.RustTextContentBlock(text="needs a person")]
+    assert decision.kind == "ask"
+    assert decision.reason == hook_runner._DEFAULT_ASK_REASON
     assert notice is not None
 
 

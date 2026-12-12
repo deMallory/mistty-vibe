@@ -134,6 +134,7 @@ async fn start(
         reasoning_effort: options.thinking.clone(),
         session_only: options.model.is_some() || options.thinking.is_some(),
         kind: None,
+        session_id: None,
     };
     let started = client
         .request(method::SESSION_START, serde_json::to_value(&params)?)

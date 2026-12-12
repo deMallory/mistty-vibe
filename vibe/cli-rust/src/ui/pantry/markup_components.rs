@@ -94,7 +94,9 @@ fn paint_copy_wave(props: &Props, rect: Rect, buf: &mut Buffer) {
     let spans: Vec<RowSpan> = (rect.y..rect.bottom())
         .map(|y| (y, rect.x, rect.right().saturating_sub(1)))
         .collect();
-    let gradient = gradient::gradient();
+    let Some(gradient) = gradient::gradient() else {
+        return;
+    };
     wave::paint(buf, &spans, ms, FRAME.as_secs_f32() * 1000.0, gradient);
 }
 

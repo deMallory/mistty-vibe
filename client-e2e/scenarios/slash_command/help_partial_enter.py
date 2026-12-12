@@ -9,7 +9,7 @@ request_methods = {"telemetry/record"}
 # `/help` have scrolled away with the taller bottom bar, and `/leanstall` with
 # the extra `/usage` and `/tools` rows.
 screen_contains = (
-    "/log-level: Change the log level for this session or persist it to config.toml.",
+    "/log-level: Change the log level for this terminal, or save it in config.toml for new terminals.",
     "/whoami: Display the Mistral signed-in user",
 )
 

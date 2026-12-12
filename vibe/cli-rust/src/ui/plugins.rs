@@ -11,7 +11,7 @@ use crate::app::App;
 use crate::mouse::MouseTarget;
 use crate::plugins::rows::{self, Row};
 use crate::plugins::text::{entry_facts, DetailLine, LABEL_WIDTH};
-use crate::server::PluginCatalogEntry;
+use crate::server::{LocalPlugin, PluginCatalogEntry};
 
 /// Draw the whole screen with the browser replacing the input box.
 pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
@@ -35,11 +35,15 @@ fn search_shown(app: &App) -> bool {
 fn lay_out(app: &App, width: usize) -> Vec<VisualLine> {
     let state = &app.plugins;
     let plugins = &state.catalog.plugins;
+    let local = state.manage.as_deref().unwrap_or_default();
+    let off = &state.catalog.off;
     let rows = rows::rows(state);
     let name_width = rows
         .iter()
         .filter_map(|row| match row {
             Row::Entry(index) => Some(plugins[*index].name.chars().count()),
+            Row::Local(index) => Some(local[*index].name.chars().count()),
+            Row::Off(index) => Some(off[*index].name.chars().count()),
             _ => None,
         })
         .max()
@@ -50,6 +54,18 @@ fn lay_out(app: &App, width: usize) -> Vec<VisualLine> {
         match row {
             Row::Entry(entry) => {
                 let mut chars = entry_chars(&plugins[*entry], name_width, base, dim);
+                chars.truncate(width);
+                vec![chars]
+            }
+            Row::Local(index) => {
+                let mut chars = local_chars(&local[*index], name_width, base, dim);
+                chars.truncate(width);
+                vec![chars]
+            }
+            Row::Off(index) => {
+                let plugin = &off[*index];
+                let mut chars = text(&format!("  {:<name_width$}", plugin.name), base);
+                chars.extend(text(&format!("  {}", plugin.description), dim));
                 chars.truncate(width);
                 vec![chars]
             }
@@ -85,6 +101,30 @@ fn entry_chars(entry: &PluginCatalogEntry, width: usize, base: Style, dim: Style
     }
     if entry.installed_root.is_none() {
         chars.extend(text(" · uninstalled since pin", dim));
+    }
+    chars
+}
+
+/// `  ● name  scope · why it is fixed`: ● on, ○ off, in the warning color when another layer decides it.
+fn local_chars(plugin: &LocalPlugin, width: usize, base: Style, dim: Style) -> Vec<Sc> {
+    let glyph = if plugin.enabled { "●" } else { "○" };
+    let glyph_style = match (plugin.locked || plugin.required, plugin.enabled) {
+        (true, _) => base.fg(theme::text_warning()),
+        (false, true) => base.fg(super::list_cursor::current_color()),
+        (false, false) => dim,
+    };
+    let mut chars = text("  ", base);
+    chars.extend(text(glyph, glyph_style));
+    chars.extend(text(&format!(" {:<width$}", plugin.name), base));
+    chars.extend(text(&format!("  {}", plugin.scope), dim));
+    if plugin.required {
+        chars.extend(text(" · required", dim));
+    } else if plugin.locked {
+        chars.extend(text(" · locked by config", dim));
+    }
+    if let Some(rival) = plugin.collides_with.first() {
+        let warning = super::list_cursor::accent(base, theme::text_warning());
+        chars.extend(text(&format!(" · ⚠ clashes with {rival}"), warning));
     }
     chars
 }

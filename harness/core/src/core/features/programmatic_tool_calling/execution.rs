@@ -72,10 +72,12 @@ pub(super) fn start_program_execution(
 enum ProgramToolResultDisposition {
     Commit {
         call: ExternalToolCall,
+        duration_ms: Option<u64>,
     },
     AwaitPostHook {
         call: ExternalToolCall,
         hook_binding_ids: Vec<String>,
+        duration_ms: Option<u64>,
     },
 }
 
@@ -86,9 +88,18 @@ struct ClassifiedProgramInput {
 }
 
 impl ClassifiedProgramInput {
-    fn resume_after_hook(action_id: String, call: &ExternalToolCall, result: ToolResult) -> Self {
+    fn resume_after_hook(
+        action_id: String,
+        call: &ExternalToolCall,
+        result: ToolResult,
+        duration_ms: Option<u64>,
+    ) -> Self {
         Self {
-            accepted_result: Some(accepted_program_result(call.clone(), result.clone())),
+            accepted_result: Some(accepted_program_result(
+                call.clone(),
+                result.clone(),
+                duration_ms,
+            )),
             transition: ProgramInputTransition::Resume { action_id, result },
             warning: None,
         }
@@ -105,6 +116,7 @@ enum ProgramInputTransition {
         action_id: String,
         hook_binding_ids: Vec<String>,
         result: ToolResult,
+        duration_ms: Option<u64>,
     },
     AwaitApprovalAfterPreHook {
         action_id: String,
@@ -127,6 +139,8 @@ pub(crate) enum ProgramInput {
     ToolResult {
         action_id: String,
         result: ToolResult,
+        /// How long the tool ran, when the Runtime measured it.
+        reported_duration_ms: Option<u64>,
     },
     ApprovalResult {
         action_id: String,
@@ -148,6 +162,7 @@ pub(crate) struct AcceptedProgramResult {
     pub(crate) operation_id: String,
     pub(crate) call: ExternalTool,
     pub(crate) result: ToolResult,
+    pub(crate) duration_ms: Option<u64>,
 }
 
 pub(crate) enum ProgramAdvance {
@@ -481,12 +496,12 @@ fn admit_pending_operations(
                         PendingProgramOperation::pending(&operation_call, call, now_unix_ms)
                     }
                     Err(result) => {
-                        unstarted.push(accepted_program_result(operation_call, *result));
+                        unstarted.push(accepted_program_result(operation_call, *result, None));
                         continue;
                     }
                 },
                 Admission::Deny(result) => {
-                    unstarted.push(accepted_program_result(operation_call, result));
+                    unstarted.push(accepted_program_result(operation_call, result, None));
                     continue;
                 }
                 Admission::Ask(grant_key) => {
@@ -551,7 +566,11 @@ fn unstarted_program_results(
                 origin: ToolOrigin::Programmatic,
                 call: resolved.tool,
             };
-            Some(accepted_program_result(call, unstarted_tool_result(error)))
+            Some(accepted_program_result(
+                call,
+                unstarted_tool_result(error),
+                None,
+            ))
         })
         .collect()
 }
@@ -1067,15 +1086,20 @@ impl ProgramExecution {
         &self,
         context: ProgramContext<'_>,
         action_id: &str,
+        reported_duration_ms: Option<u64>,
+        now_unix_ms: u64,
     ) -> Option<ProgramToolResultDisposition> {
-        let call = self.pending_operation(action_id)?.clone();
+        let pending = self.pending_operation(action_id)?;
+        let call = pending.call.clone();
+        let duration_ms = pending.result_duration_ms(reported_duration_ms, now_unix_ms);
         let hook_binding_ids = context.post_hook_binding_ids(&call);
         Some(if hook_binding_ids.is_empty() {
-            ProgramToolResultDisposition::Commit { call }
+            ProgramToolResultDisposition::Commit { call, duration_ms }
         } else {
             ProgramToolResultDisposition::AwaitPostHook {
                 call,
                 hook_binding_ids,
+                duration_ms,
             }
         })
     }
@@ -1087,14 +1111,18 @@ impl ProgramExecution {
         now_unix_ms: u64,
     ) -> Result<ClassifiedProgramInput, CoreError> {
         match input {
-            ProgramInput::ToolResult { action_id, result } => {
+            ProgramInput::ToolResult {
+                action_id,
+                result,
+                reported_duration_ms,
+            } => {
                 let disposition = self
-                    .tool_result_disposition(context, &action_id)
+                    .tool_result_disposition(context, &action_id, reported_duration_ms, now_unix_ms)
                     .ok_or_else(|| {
                         CoreError::invariant("pending program tool operation was not found")
                     })?;
                 let result = match &disposition {
-                    ProgramToolResultDisposition::Commit { call } => {
+                    ProgramToolResultDisposition::Commit { call, .. } => {
                         self.within_result_limits(call, result, false)
                     }
                     ProgramToolResultDisposition::AwaitPostHook { call, .. } => {
@@ -1102,19 +1130,28 @@ impl ProgramExecution {
                     }
                 };
                 Ok(match disposition {
-                    ProgramToolResultDisposition::Commit { call } => ClassifiedProgramInput {
-                        accepted_result: Some(accepted_program_result(call, result.clone())),
-                        transition: ProgramInputTransition::Resume { action_id, result },
-                        warning: None,
-                    },
+                    ProgramToolResultDisposition::Commit { call, duration_ms } => {
+                        ClassifiedProgramInput {
+                            accepted_result: Some(accepted_program_result(
+                                call,
+                                result.clone(),
+                                duration_ms,
+                            )),
+                            transition: ProgramInputTransition::Resume { action_id, result },
+                            warning: None,
+                        }
+                    }
                     ProgramToolResultDisposition::AwaitPostHook {
-                        hook_binding_ids, ..
+                        hook_binding_ids,
+                        duration_ms,
+                        ..
                     } => ClassifiedProgramInput {
                         accepted_result: None,
                         transition: ProgramInputTransition::AwaitPostHook {
                             action_id,
                             hook_binding_ids,
                             result,
+                            duration_ms,
                         },
                         warning: None,
                     },
@@ -1126,7 +1163,11 @@ impl ProgramExecution {
                 })?;
 
                 Ok(ClassifiedProgramInput {
-                    accepted_result: Some(accepted_program_result(call.clone(), result.clone())),
+                    accepted_result: Some(accepted_program_result(
+                        call.clone(),
+                        result.clone(),
+                        None,
+                    )),
                     transition: ProgramInputTransition::Resume { action_id, result },
                     warning: None,
                 })
@@ -1151,6 +1192,7 @@ impl ProgramExecution {
                                             action_id,
                                             &original.call,
                                             result,
+                                            None,
                                         )
                                     });
                                 }
@@ -1160,6 +1202,7 @@ impl ProgramExecution {
                                 action_id,
                                 &effective_call,
                                 result,
+                                None,
                             ),
                             Admission::Ask(grant_key) => ClassifiedProgramInput {
                                 accepted_result: None,
@@ -1191,6 +1234,7 @@ impl ProgramExecution {
                                     action_id,
                                     &effective_call,
                                     *result,
+                                    None,
                                 ),
                             },
                         })
@@ -1212,6 +1256,7 @@ impl ProgramExecution {
                                             action_id,
                                             &original.call,
                                             result,
+                                            None,
                                         )
                                     });
                                 }
@@ -1226,6 +1271,7 @@ impl ProgramExecution {
                                         action_id,
                                         &effective_call,
                                         result,
+                                        None,
                                     )
                                 }
                                 Admission::Ask(grant_key) => ClassifiedProgramInput {
@@ -1253,6 +1299,7 @@ impl ProgramExecution {
                             action_id,
                             &pending.call,
                             result,
+                            None,
                         ))
                     }
                     (Some((HookSide::Post, pending)), HookResult::PostToolCall { tool_result }) => {
@@ -1260,6 +1307,7 @@ impl ProgramExecution {
                             action_id,
                             &pending.call,
                             self.within_result_limits(&pending.call, tool_result, false),
+                            pending.run_duration_ms(now_unix_ms),
                         ))
                     }
                     (Some((HookSide::Pre, _)), _) => Err(CoreError::invalid_command(
@@ -1280,6 +1328,7 @@ impl ProgramExecution {
                     action_id,
                     &pending.call,
                     result,
+                    pending.run_duration_ms(now_unix_ms),
                 ))
             }
         }
@@ -1308,14 +1357,22 @@ impl ProgramExecution {
     ) -> Result<ProgramTransition, CoreError> {
         let now_unix_ms = determinism.time_unix_ms;
         let input = match input {
-            ProgramInput::ToolResult { action_id, result } => {
+            ProgramInput::ToolResult {
+                action_id,
+                result,
+                reported_duration_ms,
+            } => {
                 let result = self.settle_sleep_result(
                     &action_id,
                     result,
                     context.settings().max_elapsed_ms,
                     now_unix_ms,
                 );
-                ProgramInput::ToolResult { action_id, result }
+                ProgramInput::ToolResult {
+                    action_id,
+                    result,
+                    reported_duration_ms,
+                }
             }
             input => input,
         };
@@ -1358,12 +1415,13 @@ impl ProgramExecution {
                 action_id,
                 hook_binding_ids,
                 result,
+                duration_ms,
             } => {
                 let action = self.await_post_hook(
                     &action_id,
                     hook_binding_ids,
                     result,
-                    now_unix_ms,
+                    duration_ms,
                     context.turn_id(),
                 )?;
                 Ok(ProgramAdvance::Pending {
@@ -1415,12 +1473,17 @@ impl ProgramExecution {
     }
 }
 
-fn accepted_program_result(call: ExternalToolCall, result: ToolResult) -> AcceptedProgramResult {
+fn accepted_program_result(
+    call: ExternalToolCall,
+    result: ToolResult,
+    duration_ms: Option<u64>,
+) -> AcceptedProgramResult {
     AcceptedProgramResult {
         action_id: call.action_id,
         operation_id: call.call_id,
         call: call.call,
         result,
+        duration_ms,
     }
 }
 
@@ -1678,11 +1741,13 @@ Do not repeat done calls; continue with the rest."
                 action_id,
                 call_id,
                 result,
+                duration_ms: None,
             },
             result @ ToolResult::Failure { .. } => HarnessCommand::ToolFailed {
                 action_id,
                 call_id,
                 result,
+                duration_ms: None,
             },
         };
         advance(state, command).unwrap()
@@ -1984,6 +2049,7 @@ Do not repeat done calls; continue with the rest."
                 action_id,
                 call_id,
                 result: result.clone(),
+                duration_ms: None,
             },
         )
         .unwrap();

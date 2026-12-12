@@ -1,0 +1,104 @@
+{
+  "schema": 1,
+  "description": "The one rule source for the MISTTy orchestration guard. The MISTTy hooks and the Claude Code wrapper both load this file. Each rule: id, title, tools (normalized leaf tool names, empty means every tool), matcher (kind plus its parameters), roles (empty means every session role), severity (deny or warn), reason (shown to the agent, names the rule and the fix, never a matched secret). Thresholds live here so they can be tuned without a code change.",
+  "rules": [
+    {
+      "id": "K1",
+      "title": "Address sessions by id or title, never by tmux pane index",
+      "tools": ["bash", "git_bash", "experimental_bash", "process_start", "send_to_session"],
+      "matcher": {"kind": "pane_index_target"},
+      "roles": [],
+      "severity": "deny",
+      "reason": "K1: pane indexes rot at every resurrect, reorg and reboot, so a %NN target steers the wrong session. Address the session by its id or unique title instead. Read-only tmux calls (capture-pane, list-panes, display-message) may keep a %NN target."
+    },
+    {
+      "id": "K2",
+      "title": "No worker artifacts in OS /tmp",
+      "tools": ["write_file", "edit", "bash", "git_bash", "experimental_bash", "process_start"],
+      "matcher": {"kind": "tmp_write"},
+      "roles": [],
+      "severity": "deny",
+      "reason": "K2: OS /tmp does not survive a reboot. Write the artifact to the run folder or a git-ignored tmp/ in the worktree instead. Reads from /tmp stay allowed."
+    },
+    {
+      "id": "K3",
+      "title": "Cap consecutive nudges to a silent worker",
+      "tools": ["send_to_session"],
+      "matcher": {
+        "kind": "nudge",
+        "delivery": "queue",
+        "cap": 3,
+        "window_ms": 3600000
+      },
+      "roles": [],
+      "severity": "deny",
+      "reason": "K3: this is the third consecutive steer to a worker that has produced nothing new. Interrupt it and re-dispatch the work to a fresh worker instead of nudging again."
+    },
+    {
+      "id": "K9",
+      "title": "The orchestrator never edits source",
+      "tools": ["write_file", "edit"],
+      "matcher": {
+        "kind": "orchestrator_source_edit",
+        "orchestration_names": ["handover.md", "STATUS.md", "panes.md", "events.jsonl"],
+        "orchestration_name_patterns": ["*brief*.md", "*inbox*"],
+        "orchestration_dirs": ["<home>/orchestration", "<home>/mistty-hub"]
+      },
+      "roles": ["orchestrator"],
+      "severity": "deny",
+      "reason": "K9: an orchestrator session does not edit source. Orchestration files (handover.md, STATUS.md, briefs, inboxes, run folders under the vibe home) stay writable; everything else belongs to a worker. Dispatch the edit instead."
+    },
+    {
+      "id": "SECRETS",
+      "title": "No reading or sourcing the secrets file, no token literals in tool input",
+      "tools": [],
+      "matcher": {
+        "kind": "secret",
+        "secrets_file": "~/.secrets.zsh",
+        "token_prefixes": ["sk-", "ghp_", "github_pat_", "mstrl_", "tvly-"],
+        "token_body_min": 16
+      },
+      "roles": [],
+      "severity": "deny",
+      "reason": "A secrets read or a token literal in a tool call is refused. Name only the pattern kind, never the value: load secrets from the environment in your own shell, and keep token values out of tool input, logs and audit lines."
+    },
+    {
+      "id": "K4",
+      "title": "Stale handover in a run folder",
+      "tools": ["send_to_session", "pre_agent"],
+      "matcher": {
+        "kind": "stale_handover",
+        "handover_name": "handover.md",
+        "newer_names": ["STATUS.md", "events.jsonl"],
+        "newer_globs": ["*.md", "inbox/*"]
+      },
+      "roles": [],
+      "severity": "warn",
+      "reason": "K4: handover.md in this run folder is older than its newest STATUS.md, brief or inbox event. Refresh the handover before dispatching, or the worker reads a stale picture."
+    },
+    {
+      "id": "K6",
+      "title": "gh failed on a network error: verify with git",
+      "tools": ["bash", "git_bash", "experimental_bash", "process_start"],
+      "matcher": {
+        "kind": "gh_network_failure",
+        "network_patterns": ["curl: (000)", "ENOTFOUND", "ECONNREFUSED", "Could not resolve", "Temporary failure in name resolution", "Network is unreachable"]
+      },
+      "roles": [],
+      "severity": "warn",
+      "reason": "K6: gh died on a DNS or network error, so its answer proves nothing. Verify the landing locally: git fetch origin && git log origin/main."
+    },
+    {
+      "id": "K7",
+      "title": "Model roster: no GLM, no local models",
+      "tools": [],
+      "matcher": {
+        "kind": "banned_model",
+        "banned_patterns": ["glm", "ollama", "lmstudio", "local"]
+      },
+      "roles": [],
+      "severity": "warn",
+      "reason": "K7: that spawn or dispatch names a banned model. Roster since 2026-12-11: mistral-large-4 with high thinking for orchestrators, admins and standing reviewers; deepseek-v4-1-flash-1017 for workers. No GLM models, no local models."
+    }
+  ]
+}
