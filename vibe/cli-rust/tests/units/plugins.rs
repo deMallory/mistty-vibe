@@ -181,7 +181,7 @@ fn reload_that_removes_the_viewed_plugin_returns_to_the_list() {
 }
 
 #[test]
-fn clicking_a_plugin_while_filtering_leaves_the_filter_for_the_detail() {
+fn a_second_click_on_a_plugin_while_filtering_leaves_the_filter_for_the_detail() {
     let mut app = App::default();
     let state = catalog(json!({"plugins": [entry("alpha", "1"), entry("beta", "2")]}));
     plugins::apply_event(&mut app, Event::Read(Ok(Some(state))));
@@ -192,7 +192,7 @@ fn clicking_a_plugin_while_filtering_leaves_the_filter_for_the_detail() {
         MouseEventKind::Up(MouseButton::Left),
     ] {
         let event = mouse(kind, 4, 1);
-        plugins::mouse(&mut app, event);
+        plugins::mouse(&mut app, &stub(), event);
     }
     assert_eq!(app.plugins.viewing.as_deref(), Some("beta"));
     assert!(!app.plugins.filter.focused);
@@ -211,7 +211,7 @@ async fn a_second_reload_waits_for_the_first_to_answer() {
     assert!(wired.app.plugins.reloading);
     plugins::reload(&mut wired.app, &wired.client);
     let mut methods = Vec::new();
-    for _ in 0..3 {
+    for _ in 0..4 {
         methods.push(wired.next_method().await);
     }
     assert_eq!(
@@ -219,7 +219,8 @@ async fn a_second_reload_waits_for_the_first_to_answer() {
         [
             "plugin_catalog/read",
             "plugin/reload",
-            "plugin_catalog/read"
+            "plugin_catalog/read",
+            "plugins/local/list"
         ]
     );
     tokio::task::yield_now().await;
@@ -287,4 +288,29 @@ async fn shortcuts_ignore_a_held_modifier() {
         app.plugins.filter.focused,
         "Shift is how some layouts type `/`"
     );
+}
+
+fn local(name: &str, enabled: bool, locked: bool) -> vibe_rs::server::LocalPlugin {
+    serde_json::from_value(json!({"name": name, "enabled": enabled, "locked": locked}))
+        .expect("local plugin")
+}
+
+#[test]
+fn manage_lists_every_installed_plugin_and_takes_the_switch_back() {
+    let mut app = App::default();
+    let listed = vec![local("alpha", true, false), local("beta", false, false)];
+    plugins::apply_event(&mut app, Event::Listed(Ok(listed)));
+    assert_eq!(rows::rows(&app.plugins), [Row::Local(0), Row::Local(1)]);
+    assert_eq!(rows::title(&app.plugins), "Manage plugins · 1 of 2 on");
+    plugins::apply_event(
+        &mut app,
+        Event::Toggled(Ok(local("beta", true, false)), None),
+    );
+    assert_eq!(rows::title(&app.plugins), "Manage plugins · 2 of 2 on");
+}
+
+#[test]
+fn a_locked_plugin_is_refused_before_any_request() {
+    assert!(plugins::manage::refusal(&local("team", false, true)).is_some());
+    assert!(plugins::manage::refusal(&local("alpha", true, false)).is_none());
 }

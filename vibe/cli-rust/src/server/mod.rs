@@ -26,6 +26,7 @@ pub mod proto_entry;
 pub mod proto_fork;
 pub mod proto_git;
 pub mod proto_goal;
+pub mod proto_holder;
 pub mod proto_hooks;
 pub mod proto_mcp;
 pub mod proto_plugins;
@@ -47,10 +48,10 @@ pub mod stderr;
 pub mod types;
 pub mod web_output;
 #[cfg(windows)]
-mod windows_job;
+pub(crate) mod windows_job;
 
 pub use child::{ChildHandle, SESSION_STOP_GRACE, SHUTDOWN_GRACE};
-pub use connect::{Connect, Connected, Connection};
+pub use connect::{Connect, Connected, Connection, ServerHandle};
 pub use effect::*;
 pub use effect_output::*;
 pub use images::*;

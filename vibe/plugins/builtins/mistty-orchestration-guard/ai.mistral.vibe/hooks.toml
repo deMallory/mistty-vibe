@@ -1,0 +1,32 @@
+# The guard runs on every tool call, in root sessions and subagents alike:
+# a worker meets the same /tmp, pane-index and secret rules as the lead.
+# pre_tool is strict: this host (vibe/core/hooks/models.py, harness
+# _hook_runner.py) reads `strict` on pre_tool so a crashed or timed-out hook
+# denies the call instead of letting it through. The hook itself fails open
+# on a malformed event (empty stdin, wrong shape): it exits 0 with no output,
+# so strict only bites on a real crash, which is the fail-closed a guard wants.
+[[hooks]]
+name = "orchestration-guard"
+type = "pre_tool"
+strict = true
+timeout = 10
+description = "Denies pane-index steers, /tmp writes, extra nudges, orchestrator source edits and secret reads"
+command = "python3 \"${PLUGIN_ROOT}/hooks/guard.py\""
+
+# post_tool only ever warns (K6 gh network fallback); a crash there must
+# not clear the tool result, so strict stays off.
+[[hooks]]
+name = "orchestration-guard-after"
+type = "post_tool"
+timeout = 10
+description = "Appends the git-log fallback when a gh call died on a network error"
+command = "python3 \"${PLUGIN_ROOT}/hooks/guard.py\""
+
+# pre_agent injects STALE-HANDOVER as additional_context on the main agent.
+[[hooks]]
+name = "orchestration-guard-start"
+type = "pre_agent"
+match = "main"
+timeout = 10
+description = "Injects STALE-HANDOVER when handover.md is older than the run folder's newest event"
+command = "python3 \"${PLUGIN_ROOT}/hooks/guard.py\""

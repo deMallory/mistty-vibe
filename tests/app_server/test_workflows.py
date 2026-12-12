@@ -16,6 +16,7 @@ from vibe.app_server._workflows import (
 )
 from vibe.app_server.protocol import (
     WORKFLOWS_RUNS_UPDATED,
+    ProtocolModel,
     WorkflowControlParams,
     WorkflowRunsWatchResponse,
 )
@@ -154,8 +155,9 @@ class _Updates:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.changed = asyncio.Event()
 
-    async def __call__(self, method: str, params: Any) -> None:
-        self.calls.append((method, params))
+    async def __call__(self, method: str, params: ProtocolModel) -> None:
+        # Serialized as the server's `_send_notification` does.
+        self.calls.append((method, params.model_dump(mode="json", by_alias=True)))
         self.changed.set()
 
     async def wait_for_count(self, count: int) -> None:

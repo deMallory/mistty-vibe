@@ -27,6 +27,7 @@ from keyring.errors import (
 from pydantic import SecretStr, ValidationError
 import pytest
 
+from tests.stubs.fake_keyring import FakeWindowsCredentialError, FakeWindowsKeyring
 from vibe.core.paths import GLOBAL_ENV_FILE, OIDC_TOKENS_FILE
 from vibe.setup.auth import _oidc_credentials
 from vibe.setup.auth._auth_mechanism import (
@@ -1065,6 +1066,14 @@ async def test_generation_bump_during_keyring_save_fences_refresh_commit(
     assert committed is None
 
 
+@pytest.mark.asyncio
+async def test_keyring_refresh_lock_stays_in_the_test_directory(
+    _fixture_dirs: Path,
+) -> None:
+    async with OidcCredentialStore().refresh_lock():
+        assert list(_fixture_dirs.glob(".vibe-oidc-slot-*.refresh.lock"))
+
+
 def test_cross_process_lock_path_prefers_private_xdg_runtime_dir(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1217,6 +1226,93 @@ async def test_forced_keyring_on_headless_host_fails_without_file_fallback(
 
     with pytest.raises(OidcStorageError, match="keyring"):
         await OidcCredentialStore().save(tokens)
+    assert not OIDC_TOKENS_FILE.path.exists()
+
+
+def _cap_secrets_like_windows_credential_manager(
+    monkeypatch: pytest.MonkeyPatch, backend: FakeKeyring
+) -> None:
+    def set_password(service: str, username: str, password: str) -> None:
+        if len(password) > FakeWindowsKeyring.MAX_SECRET_LENGTH:
+            raise FakeWindowsCredentialError(
+                1783, "CredWrite", "The stub received bad data."
+            )
+        backend.set_password(service, username, password)
+
+    monkeypatch.setattr(keyring, "set_password", set_password)
+
+
+def _with_rsa_4096_id_token(tokens: OidcTokens) -> OidcTokens:
+    return tokens.model_copy(update={"id_token": SecretStr("i" * 1473)})
+
+
+@pytest.mark.asyncio
+async def test_auto_mode_stores_bundle_too_large_for_credential_manager_in_file(
+    tokens: OidcTokens,
+    fake_keyring: FakeKeyring,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("VIBE_HOME", str(tmp_path))
+    _cap_secrets_like_windows_credential_manager(monkeypatch, fake_keyring)
+    large = _with_rsa_4096_id_token(tokens)
+    store = OidcCredentialStore()
+
+    await store.save(tokens)
+    assert (_SERVICE, _ENTRY) in fake_keyring.values
+
+    await store.save(large)
+    assert (_SERVICE, _ENTRY) not in fake_keyring.values
+    clear_oidc_token_cache()
+    assert await store.load() == large
+    assert store.has_any_stored_session()
+
+    await store.save(tokens)
+    assert (_SERVICE, _ENTRY) in fake_keyring.values
+    assert not OIDC_TOKENS_FILE.path.exists()
+
+    await store.save(large)
+    assert await store.take_all() == [large]
+    assert not OIDC_TOKENS_FILE.path.exists()
+    clear_oidc_token_cache()
+    assert await store.load() is None
+
+
+@pytest.mark.asyncio
+async def test_forced_keyring_mode_rejects_bundle_too_large_for_credential_manager(
+    tokens: OidcTokens,
+    fake_keyring: FakeKeyring,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("VIBE_HOME", str(tmp_path))
+    monkeypatch.setenv(TOKEN_STORE_ENV_VAR, "keyring")
+    _cap_secrets_like_windows_credential_manager(monkeypatch, fake_keyring)
+
+    with pytest.raises(OidcStorageError, match="too large"):
+        await OidcCredentialStore().save(_with_rsa_4096_id_token(tokens))
+    assert not OIDC_TOKENS_FILE.path.exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("forced_mode", ["file", "memory", "keyring"])
+async def test_sign_out_in_forced_mode_revokes_and_clears_overflow_bundle(
+    tokens: OidcTokens,
+    fake_keyring: FakeKeyring,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    forced_mode: str,
+) -> None:
+    monkeypatch.setenv("VIBE_HOME", str(tmp_path))
+    _cap_secrets_like_windows_credential_manager(monkeypatch, fake_keyring)
+    large = _with_rsa_4096_id_token(tokens)
+    store = OidcCredentialStore()
+    await store.save(large)
+
+    monkeypatch.setenv(TOKEN_STORE_ENV_VAR, forced_mode)
+    clear_oidc_token_cache()
+    assert store.has_any_stored_session()
+    assert await store.take_all() == [large]
     assert not OIDC_TOKENS_FILE.path.exists()
 
 
@@ -1479,7 +1575,7 @@ async def test_headless_file_store_preserves_oidc_auth_mechanism_across_flag_cha
     clear_oidc_token_cache()
 
     # Flag off with no persisted auth_mechanism.json: probe finds the file-stored session.
-    monkeypatch.delenv("VIBE_CLI_OIDC_ENABLED", raising=False)
+    monkeypatch.setenv("VIBE_CLI_OIDC_ENABLED", "0")
     assert _probe_stored_oidc_session() is True
     assert (
         effective_cli_auth_mechanism(path=tmp_path / "mech1.json") is AuthMechanism.OIDC
@@ -1986,3 +2082,120 @@ async def test_sign_out_in_forced_keyring_mode_also_clears_leftover_file(
         taken = await store.take_all()
         assert taken == [tokens]
         assert (_SERVICE, _ENTRY) not in fake_keyring.values
+
+
+@pytest.mark.asyncio
+async def test_clear_if_current_clears_matching_bundle_even_after_tenant_update(
+    tokens: OidcTokens, fake_keyring: FakeKeyring
+) -> None:
+    store = OidcCredentialStore()
+    await store.save(tokens)
+    loaded, slot_gen = await store.load_with_generation()
+    assert loaded == tokens
+
+    # A tenant saved during refresh must not prevent clearing the dead bundle.
+    store.save_tenant(
+        tokens, OidcTenant(selection="", organization_id="org-1", workspace_id="ws-1")
+    )
+
+    assert await store.clear_if_current(
+        expected=tokens,
+        expected_generation=slot_gen,  # gitleaks:allow
+    )
+    assert await store.load() is None
+    assert (_SERVICE, _ENTRY) not in fake_keyring.values
+
+
+@pytest.mark.asyncio
+async def test_clear_if_current_preserves_newer_signin_or_bumped_generation(
+    tokens: OidcTokens, fake_keyring: FakeKeyring
+) -> None:
+    store = OidcCredentialStore()
+    await store.save(tokens)
+    _loaded, slot_gen = await store.load_with_generation()
+
+    # Concurrent newer sign-in bumps slot generation and replaces the bundle.
+    newer = tokens.model_copy(
+        update={
+            "session_id": "newer-session",
+            "access_token": SecretStr("newer-access"),
+            "refresh_token": SecretStr("newer-refresh"),
+        }
+    )
+    await store.save(newer)
+
+    assert not await store.clear_if_current(
+        expected=tokens,
+        expected_generation=slot_gen,  # gitleaks:allow
+    )
+    assert await store.load() == newer
+
+    # Same-slot generation mismatch alone also prevents clearing.
+    _loaded2, newer_gen = await store.load_with_generation()
+    bump_oidc_slot_generation()
+    assert not await store.clear_if_current(
+        expected=newer, expected_generation=newer_gen
+    )
+    assert await store.load() == newer
+
+
+@pytest.mark.asyncio
+async def test_has_any_stored_session_distinguishes_empty_any_bundle_and_read_error(
+    tokens: OidcTokens,
+    fake_keyring: FakeKeyring,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("VIBE_HOME", str(tmp_path))
+    store = OidcCredentialStore()
+
+    # Cleanly empty keyring and no leftover file store -> False.
+    assert store.has_any_stored_session() is False
+
+    # Matching bundle -> True.
+    await store.save(tokens)
+    assert store.has_any_stored_session() is True
+
+    # Non-matching issuer/client/audience bundle -> still True.
+    other = tokens.model_copy(
+        update={
+            "issuer": "https://other-issuer.example",
+            "client_id": "other-client",
+            "audience": "https://other-audience.example",
+        }
+    )
+    await store.save(other)
+    assert store.has_any_stored_session() is True
+
+    # Cleared -> False again.
+    await store.clear()
+    assert store.has_any_stored_session() is False
+
+    # Corrupt leftover file store when keyring is empty -> raises OidcStorageError.
+    OIDC_TOKENS_FILE.path.parent.mkdir(parents=True, exist_ok=True)
+    OIDC_TOKENS_FILE.path.write_text("{corrupt", encoding="utf-8")
+    with pytest.raises(OidcStorageError, match="file store"):
+        store.has_any_stored_session()
+    OIDC_TOKENS_FILE.path.unlink()
+
+    # Keyring read error -> raises OidcStorageError (never silently False).
+    def _locked_get_password(service: str, username: str) -> str | None:
+        raise KeyringError("keychain locked")
+
+    monkeypatch.setattr(keyring, "get_password", _locked_get_password)
+    with pytest.raises(OidcStorageError, match="Could not read OIDC credentials"):
+        store.has_any_stored_session()
+
+    # Empty file store with locked leftover keyring -> raises OidcStorageError.
+    monkeypatch.setenv(TOKEN_STORE_ENV_VAR, "file")
+    reset_token_store_state()
+    with pytest.raises(
+        OidcStorageError, match="Could not read leftover OIDC credentials"
+    ):
+        store.has_any_stored_session()
+
+    # Unreadable/corrupt active file store -> raises OidcStorageError.
+    OIDC_TOKENS_FILE.path.parent.mkdir(parents=True, exist_ok=True)
+    OIDC_TOKENS_FILE.path.write_text("{corrupt", encoding="utf-8")
+    with pytest.raises(OidcStorageError, match="Stored OIDC credentials are invalid"):
+        store.has_any_stored_session()

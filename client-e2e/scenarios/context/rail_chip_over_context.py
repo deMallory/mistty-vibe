@@ -21,8 +21,8 @@ _WIDTH = 120
 _GAUGE = "ctx █▎     42.3k/200k"
 _CLICK_X = 2  # the bar's context row paints the gauge on the left
 _CLICK_CTX = f"\x1b[<0;{_CLICK_X};{_ROW}M\x1b[<0;{_CLICK_X};{_ROW}m"
-# With `/context` open the rail sits on row 21; the todo chip `≡ 0/1` ends a column before the edge.
-_CLICK_TODO = "\x1b[<0;118;21M\x1b[<0;118;21m"
+# With `/context` open the rail sits on row 21; `≡ 0/1` sits just left of ` · ⌕ search`.
+_CLICK_TODO = "\x1b[<0;107;21M\x1b[<0;107;21m"
 
 timeline: Timeline = [
     "hello\r",

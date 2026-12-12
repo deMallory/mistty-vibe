@@ -4,13 +4,17 @@ use super::text;
 use super::State;
 use crate::hints::{self, action, key, Hint};
 use crate::search_field;
-use crate::server::PluginCatalogEntry;
+use crate::server::{LocalPlugin, PluginCatalogEntry};
 
 /// One option of the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Row {
     /// A selectable plugin, by index into the catalogue.
     Entry(usize),
+    /// A selectable installed plugin, by index into the managed list.
+    Local(usize),
+    /// A selectable installed plugin that is off, by index into the catalogue's `off`.
+    Off(usize),
     /// A disabled plain line, such as the empty-list notice.
     Note(&'static str),
     Blank,
@@ -24,7 +28,7 @@ pub enum Row {
 
 impl Row {
     pub fn selectable(&self) -> bool {
-        matches!(self, Self::Entry(_))
+        matches!(self, Self::Entry(_) | Self::Local(_) | Self::Off(_))
     }
 }
 
@@ -36,12 +40,24 @@ pub fn rows(state: &State) -> Vec<Row> {
             .collect();
     }
     let query = state.query();
+    if let Some(plugins) = &state.manage {
+        let rows: Vec<Row> = plugins
+            .iter()
+            .enumerate()
+            .filter(|(_, plugin)| super::manage::matches(plugin, &query))
+            .map(|(index, _)| Row::Local(index))
+            .collect();
+        if rows.is_empty() {
+            return vec![Row::Note("No plugins match this filter")];
+        }
+        return rows;
+    }
     let mut rows: Vec<Row> = state
         .catalog
         .plugins
         .iter()
         .enumerate()
-        .filter(|(_, entry)| text::matches(entry, &query))
+        .filter(|(_, entry)| text::matches(&entry.name, &entry.description, &query))
         .map(|(index, _)| Row::Entry(index))
         .collect();
     if rows.is_empty() {
@@ -50,6 +66,21 @@ pub fn rows(state: &State) -> Vec<Row> {
         } else {
             "No plugins match this filter"
         }));
+    }
+    let off: Vec<Row> = state
+        .catalog
+        .off
+        .iter()
+        .enumerate()
+        .filter(|(_, plugin)| text::matches(&plugin.name, &plugin.description, &query))
+        .map(|(index, _)| Row::Off(index))
+        .collect();
+    let off_error = state.catalog.off_error.as_ref();
+    if !off.is_empty() || off_error.is_some() {
+        rows.push(Row::Blank);
+        rows.push(Row::Heading("Off"));
+        rows.extend(off);
+        rows.extend(off_error.map(|error| Row::Dim(format!("Failed to list them: {error}"))));
     }
     if !state.catalog.dropped.is_empty() {
         rows.push(Row::Blank);
@@ -65,6 +96,28 @@ pub fn rows(state: &State) -> Vec<Row> {
     rows
 }
 
+/// The plugin a row shows, on or off.
+pub fn row_name<'a>(state: &'a State, row: &Row) -> Option<&'a str> {
+    match row {
+        Row::Entry(index) => Some(&state.catalog.plugins[*index].name),
+        Row::Off(index) => Some(&state.catalog.off[*index].name),
+        _ => None,
+    }
+}
+
+/// The highlighted plugin's name.
+pub fn selected_name(state: &State) -> Option<String> {
+    let row = rows(state).get(state.list.selected())?.clone();
+    row_name(state, &row).map(str::to_owned)
+}
+
+/// The row of the plugin with this name, whether it is on or off.
+pub fn position(state: &State, name: &str) -> Option<usize> {
+    rows(state)
+        .iter()
+        .position(|row| row_name(state, row) == Some(name))
+}
+
 /// The plugin whose detail is shown; `None` in the list view or once a reload removed it.
 pub fn viewing_entry(state: &State) -> Option<&PluginCatalogEntry> {
     let name = state.viewing.as_deref()?;
@@ -75,7 +128,19 @@ pub fn viewing_entry(state: &State) -> Option<&PluginCatalogEntry> {
         .find(|entry| entry.name == name)
 }
 
+/// The highlighted installed plugin in the managed list.
+pub fn selected_local(state: &State) -> Option<&LocalPlugin> {
+    match rows(state).get(state.list.selected()) {
+        Some(Row::Local(index)) => state.manage.as_ref()?.get(*index),
+        _ => None,
+    }
+}
+
 pub fn title(state: &State) -> String {
+    if let Some(plugins) = &state.manage {
+        let on = plugins.iter().filter(|plugin| plugin.enabled).count();
+        return format!("Manage plugins · {on} of {} on", plugins.len());
+    }
     match viewing_entry(state) {
         Some(entry) => entry.name.clone(),
         None => format!("Plugins · {} in this session", state.catalog.plugins.len()),
@@ -88,15 +153,29 @@ pub fn help(state: &State) -> Vec<Hint> {
         return vec![("r", action::RELOAD), hints::BACK];
     }
     let filter = &state.filter;
-    search_field::hints(
-        filter.focused,
-        !filter.query.is_empty(),
-        &[
+    if state.manage.is_some() {
+        let keys = [
             hints::NAVIGATE,
-            (key::ENTER, action::VIEW),
+            (key::SPACE_ENTER, action::TOGGLE),
             hints::SEARCH,
-            ("r", action::RELOAD),
             hints::CLOSE,
-        ],
-    )
+        ];
+        return search_field::hints(filter.focused, !filter.query.is_empty(), &keys);
+    }
+    let mut row = match rows(state).get(state.list.selected()) {
+        Some(Row::Entry(_)) => vec![(key::ENTER, action::VIEW)],
+        _ => Vec::new(),
+    };
+    if super::toggle::target(state, true).is_some() {
+        row.push(("e", action::ENABLE));
+    }
+    if super::toggle::target(state, false).is_some() {
+        row.push(("d", action::DISABLE));
+    }
+    let list: Vec<Hint> = [hints::NAVIGATE]
+        .into_iter()
+        .chain(row)
+        .chain([hints::SEARCH, ("r", action::RELOAD), hints::CLOSE])
+        .collect();
+    search_field::hints(filter.focused, !filter.query.is_empty(), &list)
 }

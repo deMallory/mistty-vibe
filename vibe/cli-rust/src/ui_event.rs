@@ -46,6 +46,7 @@ ui_events! {
     McpOAuth(mcp_oauth::Event),
     ProviderKey(crate::provider_key::Event),
     ConnectorAuth(connector_auth::Event),
+    OidcMigration(crate::oidc_migration::Event),
     Queue(message_queue::QueueEvent),
     Approval(approval::Event),
     Question(question_app::Event),
@@ -64,6 +65,8 @@ ui_events! {
     Dirs(crate::dir_completion::Event),
     DirListing(crate::dir_complete::Listed),
     InputResources(input_resources::Event),
+    Resync(crate::resync::Event),
+    TranscriptSearch(crate::transcript_search::Event),
 }
 
 /// Run `task` off the main thread and hand its answer back, holding the app busy until it lands.
@@ -84,11 +87,19 @@ pub fn apply(app: &mut App, client: &Arc<Client>, event: UiEvent) {
         UiEvent::Thinking(event) => thinking_picker::apply_event(app, event),
         UiEvent::Mode(event) => crate::mode_picker::apply_event(app, event),
         UiEvent::Agents(event) => agents::apply_event(app, client, event),
-        UiEvent::Rewind(event) => rewind::apply_event(app, event),
+        UiEvent::Rewind(event) => {
+            if let rewind::Event::Done { old_session_id, .. } = &event {
+                if app.is_session(old_session_id) {
+                    message_queue::abandon_edit_hold(app, client);
+                }
+            }
+            rewind::apply_event(app, event);
+        }
         UiEvent::Mcp(event) => mcp::apply_event(app, client, event),
         UiEvent::McpOAuth(event) => mcp_oauth::apply_event(app, client, event),
         UiEvent::ProviderKey(event) => crate::provider_key::apply_event(app, client, event),
         UiEvent::ConnectorAuth(event) => connector_auth::apply_event(app, client, event),
+        UiEvent::OidcMigration(event) => crate::oidc_migration::apply_event(app, client, event),
         UiEvent::Feedback(event) => feedback::apply_event(app, event),
         UiEvent::Narrator(event) => turn_summary::apply_event(app, event),
         UiEvent::Sessions(event) => sessions_page::apply_event(app, client, event),
@@ -113,5 +124,7 @@ pub fn apply(app: &mut App, client: &Arc<Client>, event: UiEvent) {
         UiEvent::Cd(event) => crate::commands::cd::apply_event(app, event),
         UiEvent::Dirs(event) => crate::dir_completion::apply_event(app, event),
         UiEvent::DirListing(listed) => crate::dir_complete::apply_event(app, listed),
+        UiEvent::Resync(event) => crate::resync::apply_event(app, client, event),
+        UiEvent::TranscriptSearch(event) => crate::transcript_search::apply_event(app, event),
     }
 }

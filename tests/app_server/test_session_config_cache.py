@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 import tomllib
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import tomli_w
@@ -16,10 +16,12 @@ from vibe.app_server._session_config_cache import (
     BuiltSessionConfig,
     SessionConfigCache,
     SessionConfigKey,
+    api_key_principal_for_credentials,
 )
 from vibe.app_server.protocol import SessionOptions
 from vibe.core.config import build_default_orchestrator
 from vibe.core.config.harness_files import HarnessFilesManager
+from vibe.core.platform_auth import ApiKeyPlatformCredentialProvider
 from vibe.core.trusted_folders import trusted_folders_manager
 from vibe.utils.api_keys import session_credentials
 
@@ -27,13 +29,13 @@ from vibe.utils.api_keys import session_credentials
 class _CountedBuilds:
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.count = 0
-        build = runtime_module.build_default_orchestrator
+        build = runtime_module.build_session_orchestrator
 
         async def counted(*args: Any, **kwargs: Any) -> Any:
             self.count += 1
             return await build(*args, **kwargs)
 
-        monkeypatch.setattr(runtime_module, "build_default_orchestrator", counted)
+        monkeypatch.setattr(runtime_module, "build_session_orchestrator", counted)
 
 
 @pytest.fixture
@@ -51,6 +53,12 @@ def _write_user_config(config_dir: Path, **settings: Any) -> None:
     config = tomllib.loads(config_file.read_text(encoding="utf-8"))
     config.update(settings)
     config_file.write_text(tomli_w.dumps(config), encoding="utf-8")
+
+
+def _write_config_fragment(config_dir: Path, name: str, content: str) -> None:
+    fragment = config_dir / "config.d" / name
+    fragment.parent.mkdir(exist_ok=True)
+    fragment.write_text(content, encoding="utf-8")
 
 
 def _write_project_config(root: Path) -> Path:
@@ -110,6 +118,41 @@ async def test_a_read_sees_an_edit_to_the_user_config(
 
 
 @pytest.mark.asyncio
+async def test_a_new_config_fragment_rebuilds(
+    tmp_path: Path,
+    config_dir: Path,
+    process: runtime_module.HarnessProcess,
+    builds: _CountedBuilds,
+) -> None:
+    options = SessionOptions(cwd=str(tmp_path))
+    await process.build_unified_read_context(options)
+
+    _write_config_fragment(config_dir, "ui.toml", 'theme = "fragment"\n')
+    context = await process.build_unified_read_context(options)
+
+    assert builds.count == 2
+    assert context.config.theme == "fragment"
+
+
+@pytest.mark.asyncio
+async def test_an_edit_to_a_config_fragment_rebuilds(
+    tmp_path: Path,
+    config_dir: Path,
+    process: runtime_module.HarnessProcess,
+    builds: _CountedBuilds,
+) -> None:
+    options = SessionOptions(cwd=str(tmp_path))
+    _write_config_fragment(config_dir, "ui.toml", 'theme = "before"\n')
+    await process.build_unified_read_context(options)
+
+    _write_config_fragment(config_dir, "ui.toml", 'theme = "after-the-edit"\n')
+    context = await process.build_unified_read_context(options)
+
+    assert builds.count == 2
+    assert context.config.theme == "after-the-edit"
+
+
+@pytest.mark.asyncio
 async def test_a_project_config_created_above_the_cwd_rebuilds(
     tmp_path: Path, process: runtime_module.HarnessProcess, builds: _CountedBuilds
 ) -> None:
@@ -154,6 +197,71 @@ async def test_an_environment_change_rebuilds(
     context = await process.build_unified_read_context(options)
 
     assert context.config.theme == "from-the-environment"
+
+
+@pytest.mark.asyncio
+async def test_a_key_setup_saves_does_not_rebuild(
+    tmp_path: Path, builds: _CountedBuilds, process: runtime_module.HarnessProcess
+) -> None:
+    """*Prepare*: A private server (no client environment) that built a read.
+    *Do*: Setup saves a key: it holds it in the process and writes ``.env``.
+      Read again.
+    *Assert*: One build: the inputs are the process's variables, not the
+      children's base, which adds the held key and what ``.env`` holds now.
+    """
+    from vibe.core.paths import GLOBAL_ENV_FILE
+    from vibe.utils import api_keys
+
+    # Prepare
+    options = SessionOptions(cwd=str(tmp_path))
+    await process.build_unified_read_context(options)
+
+    # Do
+    api_keys.hold_process_api_key("QA_SAVED_API_KEY", "held")
+    try:
+        GLOBAL_ENV_FILE.path.parent.mkdir(parents=True, exist_ok=True)
+        GLOBAL_ENV_FILE.path.write_text("QA_SAVED_API_KEY=saved\n", encoding="utf-8")
+        await process.build_unified_read_context(options)
+    finally:
+        api_keys.release_process_api_key("QA_SAVED_API_KEY")
+
+    # Assert
+    assert builds.count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_process_wide_setting_change_rebuilds_a_client_read(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    builds: _CountedBuilds,
+    process: runtime_module.HarnessProcess,
+) -> None:
+    """*Prepare*: A shared server that built a read for a client.
+    *Do*: Change a process-wide setting in the process's environment (the
+      client's own value of it is never read), then read again for the client.
+    *Assert*: Two builds: the inputs hold the setting the build reads.
+    """
+    from vibe.utils.session_environment import (
+        SessionEnvironment,
+        using_session_environment,
+    )
+
+    # Prepare
+    monkeypatch.delenv("VIBE_ENABLE_SYSTEM_TRUST_STORE", raising=False)
+    options = SessionOptions(cwd=str(tmp_path))
+    client = SessionEnvironment.from_client({
+        "PATH": "/bin",
+        "VIBE_ENABLE_SYSTEM_TRUST_STORE": "false",
+    })
+    with using_session_environment(client):
+        await process.build_unified_read_context(options)
+
+        # Do
+        monkeypatch.setenv("VIBE_ENABLE_SYSTEM_TRUST_STORE", "true")
+        await process.build_unified_read_context(options)
+
+    # Assert
+    assert builds.count == 2
 
 
 @pytest.mark.asyncio
@@ -388,8 +496,8 @@ async def test_multiplexed_channels_and_host_handler_share_one_session_config_ca
     import vibe.app_server._host as host_module
 
     build_count = 0
-    runtime_build = runtime_module.build_default_orchestrator
-    host_build = host_module.build_default_orchestrator
+    runtime_build = runtime_module.build_session_orchestrator
+    host_build = host_module.build_session_orchestrator
 
     async def counted_runtime(*args: Any, **kwargs: Any) -> Any:
         nonlocal build_count
@@ -401,8 +509,8 @@ async def test_multiplexed_channels_and_host_handler_share_one_session_config_ca
         build_count += 1
         return await host_build(*args, **kwargs)
 
-    monkeypatch.setattr(runtime_module, "build_default_orchestrator", counted_runtime)
-    monkeypatch.setattr(host_module, "build_default_orchestrator", counted_host)
+    monkeypatch.setattr(runtime_module, "build_session_orchestrator", counted_runtime)
+    monkeypatch.setattr(host_module, "build_session_orchestrator", counted_host)
 
     channel_a = runtime_module.HarnessProcess(services=process_services)
     channel_b = runtime_module.HarnessProcess(services=process_services)
@@ -1616,3 +1724,84 @@ async def test_post_invalidation_waiter_retries_when_stale_flight_fails(
     result = await second
     assert result.config_orchestrator.config is not None
     assert attempts == 2
+
+
+@pytest.mark.asyncio
+async def test_clients_with_their_own_environments_keep_their_own_entries(
+    tmp_path: Path, process: runtime_module.HarnessProcess, builds: _CountedBuilds
+) -> None:
+    """*Prepare*: Two clients of a shared server, each with its own
+      environment, reading the same folder.
+    *Do*: Read the session config in turn, twice each.
+    *Assert*: One build per client: neither invalidates the other's entry,
+      and each reads its own settings.
+    """
+    from vibe.utils.session_environment import (
+        SessionEnvironment,
+        using_session_environment,
+    )
+
+    # Prepare
+    options = SessionOptions(cwd=str(tmp_path))
+    client_a = SessionEnvironment.from_client({"VIBE_THEME": "theme-a"})
+    client_b = SessionEnvironment.from_client({"VIBE_THEME": "theme-b"})
+
+    # Do
+    themes: list[str] = []
+    for client in (client_a, client_b, client_a, client_b):
+        with using_session_environment(client):
+            context = await process.build_unified_read_context(options)
+        themes.append(context.config.theme)
+
+    # Assert
+    assert builds.count == 2
+    assert themes == ["theme-a", "theme-b", "theme-a", "theme-b"]
+
+
+class _PrincipalCredential:
+    """An OIDC session as a ``CachedPrincipal`` that is not an API key, which
+    records whether its principal was read.
+    """
+
+    def __init__(self) -> None:
+        self.reads = 0
+
+    def has_credential(self) -> bool:
+        return True
+
+    def cached_principal(self) -> str | None:
+        self.reads += 1
+        return "user-1"
+
+
+def test_the_api_key_warm_up_never_reads_an_oidc_session() -> None:
+    """*Prepare*: A connection whose Mistral credential is an OIDC session.
+    *Do*: Run the warm-up a session config build awaits.
+    *Assert*: It reads nothing: an OIDC read stays on the loop, so reading it
+        here would block the loop once more before the config key reads it.
+    """
+    # Prepare
+    oidc = _PrincipalCredential()
+
+    # Do
+    principal = api_key_principal_for_credentials(lambda _env_var: cast(Any, oidc))
+
+    # Assert
+    assert principal is None
+    assert oidc.reads == 0
+
+
+def test_the_api_key_warm_up_reads_an_api_key_s_principal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Prepare
+    monkeypatch.setattr(
+        ApiKeyPlatformCredentialProvider, "cached_principal", lambda _self: "key-1"
+    )
+    api_key = ApiKeyPlatformCredentialProvider("MISTRAL_API_KEY")
+
+    # Do
+    principal = api_key_principal_for_credentials(lambda _env_var: api_key)
+
+    # Assert
+    assert principal == "key-1"

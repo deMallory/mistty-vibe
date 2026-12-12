@@ -1,9 +1,11 @@
 //! `/plugins` browser and `/reload-plugins`.
 
 mod filter;
+pub mod manage;
 mod request;
 pub mod rows;
 pub mod text;
+mod toggle;
 
 use std::sync::Arc;
 
@@ -12,10 +14,10 @@ use ratatui::layout::Rect;
 
 use crate::app::App;
 use crate::commands::submission::new_message_id;
-use crate::option_list::{OptionList, SingleAction};
+use crate::option_list::{MultiAction, OptionList};
 use crate::search_field::{self, Press, Search};
 use crate::selection::RegionId;
-use crate::server::{Client, PluginCatalogEntry, PluginCatalogState};
+use crate::server::{Client, LocalPlugin, PluginCatalogEntry, PluginCatalogState};
 use crate::transcript::local;
 use rows::Row;
 
@@ -35,14 +37,16 @@ pub struct State {
     /// While set the browser replaces the input box.
     pub open: bool,
     pub catalog: PluginCatalogState,
+    /// Set by `/plugins manage`: every installed plugin, listed in place of the catalogue.
+    pub manage: Option<Vec<LocalPlugin>>,
     /// Plugin whose detail is shown, or `None` in the list view.
     pub viewing: Option<String>,
     pub filter: Search,
     /// Highlighted row index (only plugin rows are selectable) and the viewport.
-    pub list: OptionList<SingleAction>,
+    pub list: OptionList<MultiAction>,
     /// Option-list viewport from the last render.
     pub list_area: Rect,
-    /// A reload is in flight; further ones are dropped so diffs never interleave.
+    /// A reload or toggle is in flight; further ones are dropped so diffs never interleave.
     pub reloading: bool,
     /// Reloads answered so far: the `@` popup reads the plugins again after one.
     pub reloads: u64,
@@ -59,14 +63,23 @@ impl State {
 pub enum Event {
     Read(Result<Option<PluginCatalogState>, String>),
     Reloaded(Result<Diff, String>),
-    /// A turn is running: the server reloads when it ends.
-    ReloadDeferred,
+    /// A turn is running: the server reloads when it ends; the status says so.
+    ReloadDeferred(String),
+    Listed(Result<Vec<LocalPlugin>, String>),
+    /// A switch's answer, then the reload that applied it.
+    Toggled(Result<LocalPlugin, String>, Option<Box<Event>>),
+    /// A toggle the server refused, as the transcript says it.
+    Failed(String),
 }
 
-/// `/plugins`: read the catalogue, then open the browser on it.
-pub fn show(app: &mut App, client: &Arc<Client>) {
+/// `/plugins`: read the catalogue, then open the browser on it; `/plugins manage` lists every installed plugin.
+pub fn show(app: &mut App, client: &Arc<Client>, args: &str) {
+    if args == "manage" {
+        return manage::show(app, client);
+    }
+    let folder = request::Folder::of(app);
     request::spawn(app, client, |client, session_id| async move {
-        Event::Read(request::read(&client, &session_id).await)
+        Event::Read(request::browse(&client, &session_id, &folder).await)
     });
 }
 
@@ -89,8 +102,9 @@ pub fn reload(app: &mut App, client: &Arc<Client>) {
     if app.plugins.reloading {
         return;
     }
+    let folder = request::Folder::of(app);
     app.plugins.reloading = request::spawn(app, client, |client, session_id| async move {
-        request::reload(&client, &session_id).await
+        request::reload(&client, &session_id, &folder).await
     });
 }
 
@@ -98,15 +112,35 @@ pub fn apply_event(app: &mut App, event: Event) {
     match event {
         Event::Read(Ok(None)) => add_status(app, NO_PLUGIN_BACKEND),
         Event::Read(Ok(Some(catalog)))
-            if catalog.plugins.is_empty() && catalog.dropped.is_empty() =>
+            if catalog.plugins.is_empty()
+                && catalog.dropped.is_empty()
+                && catalog.off.is_empty()
+                && catalog.off_error.is_none() =>
         {
             add_status(app, NONE_INSTALLED);
         }
-        Event::Read(Ok(Some(catalog))) => open(app, catalog),
-        Event::Read(Err(error)) => add_error(app, &format!("Failed to read plugins: {error}")),
-        Event::ReloadDeferred => {
+        Event::Read(Ok(Some(catalog))) => open(app, catalog, None),
+        Event::Listed(Ok(plugins)) if plugins.is_empty() => add_status(app, manage::NONE_INSTALLED),
+        Event::Listed(Ok(plugins)) => open(app, PluginCatalogState::default(), Some(plugins)),
+        Event::Listed(Err(error)) => add_error(app, &format!("Failed to list plugins: {error}")),
+        Event::Toggled(toggled, reload) => {
             app.plugins.reloading = false;
-            add_status(app, text::DEFERRED);
+            match toggled {
+                Ok(plugin) => manage::replace(app, plugin),
+                Err(error) => add_error(app, &format!("Failed to switch the plugin: {error}")),
+            }
+            if let Some(reload) = reload {
+                apply_event(app, *reload);
+            }
+        }
+        Event::Read(Err(error)) => add_error(app, &format!("Failed to read plugins: {error}")),
+        Event::Failed(error) => {
+            app.plugins.reloading = false;
+            add_error(app, &error);
+        }
+        Event::ReloadDeferred(status) => {
+            app.plugins.reloading = false;
+            add_status(app, &status);
         }
         Event::Reloaded(result) => {
             app.plugins.reloading = false;
@@ -115,9 +149,14 @@ pub fn apply_event(app: &mut App, event: Event) {
                 Ok(None) => add_status(app, NO_PLUGIN_BACKEND),
                 Ok(Some((changes, catalog))) => {
                     add_status(app, &text::reload_report(&changes, &catalog));
-                    if app.plugins.open {
+                    if app.plugins.open && app.plugins.manage.is_none() {
+                        let name = rows::selected_name(&app.plugins);
                         app.plugins.catalog = catalog;
                         reset_highlight(app);
+                        if let Some(row) = name.and_then(|name| rows::position(&app.plugins, &name))
+                        {
+                            app.plugins.list.select(row);
+                        }
                     }
                 }
                 Err(error) => add_error(app, &format!("Failed to reload plugins: {error}")),
@@ -126,13 +165,14 @@ pub fn apply_event(app: &mut App, event: Event) {
     }
 }
 
-fn open(app: &mut App, catalog: PluginCatalogState) {
+fn open(app: &mut App, catalog: PluginCatalogState, manage: Option<Vec<LocalPlugin>>) {
     if app.plugins.open {
         return;
     }
     app.plugins = State {
         open: true,
         catalog,
+        manage,
         ..fresh(app)
     };
     reset_highlight(app);
@@ -182,8 +222,13 @@ pub fn handle_key(app: &mut App, client: &Arc<Client>, key: KeyEvent) {
         KeyCode::PageDown => navigate(app, page(app), false),
         KeyCode::Home => navigate(app, -EDGE, false),
         KeyCode::End => navigate(app, EDGE, false),
+        KeyCode::Enter | KeyCode::Char(' ') if app.plugins.manage.is_some() => {
+            manage::toggle(app, client)
+        }
         KeyCode::Enter => select(app),
-        KeyCode::Char('r') => reload(app, client),
+        KeyCode::Char('r') if app.plugins.manage.is_none() => reload(app, client),
+        KeyCode::Char('e') => toggle::toggle(app, client, true),
+        KeyCode::Char('d') => toggle::toggle(app, client, false),
         _ => {}
     }
 }
@@ -246,8 +291,8 @@ pub fn wheel(app: &mut App, down: bool) {
     app.plugins.list.wheel(down, WHEEL_STEP);
 }
 
-/// A press on the search field focuses it; a click on a plugin opens it, like Enter.
-pub fn mouse(app: &mut App, event: MouseEvent) {
+/// A press on the search field focuses it; a click on a plugin does what Enter does.
+pub fn mouse(app: &mut App, client: &Arc<Client>, event: MouseEvent) {
     let at = (event.column, event.row);
     let click =
         crate::mouse::option_gesture(app, event, RegionId::BottomApp, |app| &mut app.plugins.list);
@@ -256,8 +301,10 @@ pub fn mouse(app: &mut App, event: MouseEvent) {
     if search_field::press(&mut app.plugins.filter, &event, shown, on_option) == Press::Field {
         return;
     }
-    if click.is_some() {
-        select(app);
+    match click {
+        Some(_) if app.plugins.manage.is_some() => manage::toggle(app, client),
+        Some(_) => select(app),
+        None => {}
     }
 }
 

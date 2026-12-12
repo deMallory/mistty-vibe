@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from e2e.app_server.config import COLUMNS, ROWS
 from e2e.app_server.scenario import Timeline
 
 env = {"SSH_TTY": "/dev/pts/0"}
@@ -9,16 +10,27 @@ env = {"SSH_TTY": "/dev/pts/0"}
 handshake = {
     "config/read": {"config": {"autocopyToClipboard": False}},
     "runtime/read": {"runtime": {"config": {"autocopyToClipboard": False}}},
+    "account/read": {
+        "account": {
+            "status": "ready",
+            "plan": {"kind": "chat", "name": "TEAM", "title": "Team"},
+            "planOffer": None,
+            "rateLimitAction": None,
+            "budget": {"usagePercentage": 40.0, "paygEnabled": False},
+        }
+    },
 }
 
-# Without a git feed the bar is 3 rows, so the session row is terminal row 39;
-# it reads "MISTTy · ← sessions · /test/workdir", so "workdir" spans columns 29-35.
-_ROW = 39
-_CLICK = f"\x1b[<0;31;{_ROW}M\x1b[<0;31;{_ROW}m"
+# The cwd is a copy button, so the word comes from the usage gauge, which ends the
+# bar's context row (the last terminal row) as "usage ██▍    40%"; the ctx gauge
+# sits on that row's left.
+_RIGHT = "usage ██▍    40%"
+_COLUMN = COLUMNS - len(_RIGHT) + 3
+_CLICK = f"\x1b[<0;{_COLUMN};{ROWS}M\x1b[<0;{_COLUMN};{ROWS}m"
 _DOUBLE_CLICK = _CLICK * 2
 _COMMAND_C = "\x1b[99;9u"
 
-clipboard_contains = ("workdir",)
-clipboard_excludes = ("/test",)
+clipboard_contains = ("usage",)
+clipboard_excludes = ("40%", "/test")
 
 timeline: Timeline = [_DOUBLE_CLICK, _COMMAND_C]

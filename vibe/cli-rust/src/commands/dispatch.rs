@@ -26,11 +26,15 @@ pub(super) fn run_command(
     crate::telemetry::slash_command_used(app, command, "builtin");
     match command {
         "/exit" => return true,
+        "/logout" => super::logout::run(app, client),
         "/config" => config::open(app, client, config_tx),
         "/release-notes" | "/whatsnew" => crate::release_notes::open(app),
         "/voice" => crate::voice_app::open(app),
         "/proxy-setup" => crate::proxy_setup::open(app, client),
-        "/theme" => theme_picker::open(app),
+        "/theme" => {
+            crate::terminal_events::refresh_palette();
+            theme_picker::open(app);
+        }
         "/tools" => crate::tools_hub::open(app, client),
         "/model" => model_picker::open(app, client),
         "/thinking" => super::thinking::command(app, client, command_args(value)),
@@ -47,7 +51,7 @@ pub(super) fn run_command(
         "/cd" => super::cd::run(app, client, command_args(value)),
         "/branch" | "/fork" => super::branch::branch_session(app, client),
         "/mcp" | "/connectors" => mcp::show(app, client, value),
-        "/plugins" => crate::plugins::show(app, client),
+        "/plugins" => crate::plugins::show(app, client, command_args(value)),
         "/trusted-folders" => crate::trusted_folders::show(app, client),
         "/hooks" => crate::hooks::show(app, client),
         "/context" => crate::context_app::open(app, client),
@@ -58,6 +62,7 @@ pub(super) fn run_command(
         "/clear" | "/new" | "/clean" => clear_history(app, client, value),
         "/compact" => super::compact::start_compact(app, client, value),
         "/copy" => copy_last_agent_message(app),
+        "/find" => crate::transcript_search::command(app, command_args(value)),
         "/raw" => super::raw::command(app, command_args(value)),
         "/paste-image" => paste_image::request(app, true, false),
         "/status" => super::provider_auth::status(app, client),

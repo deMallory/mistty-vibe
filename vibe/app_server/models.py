@@ -10,6 +10,7 @@ from pydantic import BeforeValidator, Field, JsonValue, TypeAdapter, model_valid
 from vibe.agents import AgentSafety, AgentType
 from vibe.app_server._effect_models import (
     MANUAL_SHELL_TOOL_NAME as MANUAL_SHELL_TOOL_NAME,
+    AnyMcpAppReference as AnyMcpAppReference,
     EffectDetail as EffectDetail,
     FileEditEffectBatchInput as FileEditEffectBatchInput,
     FileEditEffectChange as FileEditEffectChange,
@@ -137,6 +138,9 @@ class AccountView(ProtocolModel):
     rate_limit_action: AccountAction | None = None
     api_key: AccountApiKeyView | None = None
     budget: AccountBudgetView | None = None
+    offer_oidc_migration: bool = Field(
+        default=False, exclude_if=lambda value: not value
+    )
 
 
 class IdentityEntityView(ProtocolModel):
@@ -1116,6 +1120,18 @@ class GoalNoticeDetail(ProtocolModel):
     # notice entry itself stays without a turn, placed by its time; the user's
     # own changes name no turn.
     turn_id: str | None = None
+    # On the goal's first ``continued``: ``session/rewind`` can take the
+    # goal's ``set`` notice, to go back to before the goal.
+    starts_goal: bool | None = None
+
+
+class UnreadableEntryNoticeDetail(ProtocolModel):
+    """Stands in for a history entry the app server could not project, under
+    its ID, so the rest of the Session still reads.
+    """
+
+    kind: Literal["unreadable_entry"] = "unreadable_entry"
+    entry_type: str | None = None
 
 
 NoticeDetail = Annotated[
@@ -1124,7 +1140,8 @@ NoticeDetail = Annotated[
     | SessionTitleUpdatedNoticeDetail
     | WaitingForInputNoticeDetail
     | ScheduledLoopFiredNoticeDetail
-    | GoalNoticeDetail,
+    | GoalNoticeDetail
+    | UnreadableEntryNoticeDetail,
     Field(discriminator="kind"),
 ]
 

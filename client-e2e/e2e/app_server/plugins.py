@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 METHODS = frozenset({"plugin_catalog/read", "plugin/reload"})
+LOCAL_METHODS = METHODS | {"plugins/local/list", "plugins/local/setEnabled"}
 
 
 def entry(
@@ -93,3 +94,28 @@ def mentionable_plugins() -> dict[str, Any]:
         ),
         entry("clashing", "00112233445566778899aabbccddeeff", mentionable=False),
     ])
+
+
+MANAGE_METHODS = METHODS | {"plugins/local/list", "plugins/local/setEnabled"}
+
+
+def local(
+    name: str,
+    *,
+    enabled: bool = True,
+    description: str | None = None,
+    locked: bool = False,
+    required: bool = False,
+    scope: str = "global",
+) -> dict[str, Any]:
+    """One installed plugin of a `plugins/local/list` answer."""
+    return {
+        "name": name,
+        "displayName": None,
+        "description": description if description is not None else f"The {name} plugin.",
+        "scope": scope,
+        "enabled": enabled,
+        "locked": locked,
+        "required": required,
+        "collidesWith": [],
+    }

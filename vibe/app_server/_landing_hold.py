@@ -14,8 +14,8 @@ everything else returns ``None``.
 
 from __future__ import annotations
 
-from mistralai_vibe_local_harness.vibe._permissions import PushHold
-from vibe.app_server._git_push_hold import _name, _subcommand
+from mistralai_vibe_local_harness.vibe._permissions import GitHold
+from vibe.app_server._git_hold import _name, _subcommand
 from vibe.core.tools.builtins._shell_permission_analysis import (
     analyze_shell_command,
     shell_arguments,
@@ -33,7 +33,7 @@ _FORGE_MERGES = {
 }
 
 
-def landing_hold(command: str) -> PushHold | None:
+def landing_hold(command: str) -> GitHold | None:
     """The hold for the landing ``command`` runs, or ``None``."""
     for part in analyze_shell_command(command).command_parts:
         hold = _part_hold(shell_arguments(part))
@@ -42,13 +42,14 @@ def landing_hold(command: str) -> PushHold | None:
     return None
 
 
-def _part_hold(tokens: list[str]) -> PushHold | None:
+def _part_hold(tokens: list[str]) -> GitHold | None:
     if not tokens:
         return None
-    if _subcommand(tokens) == "commit" and "--amend" in tokens:
-        return PushHold(reason=_AMEND_REASON)
+    call = _subcommand(tokens)
+    if call is not None and call[0] == "commit" and "--amend" in tokens:
+        return GitHold(reason=_AMEND_REASON)
     merge = _merge(tokens)
-    return PushHold(reason=merge) if merge is not None else None
+    return GitHold(reason=merge) if merge is not None else None
 
 
 def _merge(tokens: list[str]) -> str | None:

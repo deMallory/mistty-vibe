@@ -26,6 +26,7 @@ from vibe.app_server.protocol import (
     InternalToolsReadResponse,
     ProtocolErrorCode,
 )
+from vibe.utils.session_environment import fallback_cwd
 
 __all__ = ["INTERNAL_TOOLS_METHODS", "InternalToolsController"]
 
@@ -38,7 +39,10 @@ class InternalToolsController:
     def __init__(
         self,
         *,
-        cwd: Callable[[], Path] = Path.cwd,
+        # The client-sent folder on a shared server, the process's own only
+        # on a private one: never a raw ``Path.cwd`` read (upstream invariant,
+        # tests/app_server/test_no_process_cwd.py).
+        cwd: Callable[[], Path] = fallback_cwd,
         vibe_home: Callable[[], Path] = default_vibe_home,
         read_modules: ReadModules = memory_read_response,
     ) -> None:

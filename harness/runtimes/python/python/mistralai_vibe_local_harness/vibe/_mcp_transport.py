@@ -17,6 +17,7 @@ from mcp.client.auth import OAuthFlowError
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.types import (
+    Implementation,
     PaginatedRequestParams,
     ReadResourceRequest,
     ReadResourceRequestParams,
@@ -29,6 +30,7 @@ from mistralai_vibe_local_harness.vibe._http_transport import (
     keepalive_socket_options,
     proxy_settings,
 )
+from mistralai_vibe_local_harness.vibe._mcp_before_call import BeforeCallStep
 from mistralai_vibe_local_harness.vibe._mcp_models import (
     JsonObject,
     JsonSchema,
@@ -61,16 +63,46 @@ _MAX_TOOLS_LIST_PAGES = 1_000
 _MAX_DISCOVERED_TOOLS = 1_000
 
 
-def _vibe_distribution_version() -> str:
-    try:
-        return importlib.metadata.version("mistral-vibe")
-    except importlib.metadata.PackageNotFoundError:
-        return importlib.metadata.version("mistralai-vibe-local-harness")
+def _vibe_distribution() -> tuple[str, str | None]:
+    """The name and version of the installed distribution that ships this Runtime.
 
+    The combined ``mistral-vibe`` package, else the standalone Harness. The
+    version is None when the distribution's metadata has none.
+    """
+    try:
+        return "mistral-vibe", importlib.metadata.version("mistral-vibe")
+    except importlib.metadata.PackageNotFoundError:
+        name = "mistralai-vibe-local-harness"
+        return name, importlib.metadata.version(name)
+
+
+def _vibe_client_info(name: str, version: str | None) -> Implementation | None:
+    """The `clientInfo` naming the distribution, or None for the MCP SDK default.
+
+    A distribution whose metadata has no usable version keeps the SDK default
+    rather than failing at import and taking every MCP transport down with it.
+    """
+    if not version:
+        logger.warning(
+            "Distribution %s has no usable version; MCP servers will see the MCP"
+            " SDK default clientInfo",
+            name,
+        )
+        return None
+    return Implementation(name=name, version=version)
+
+
+_VIBE_DISTRIBUTION_NAME, _VIBE_DISTRIBUTION_VERSION = _vibe_distribution()
 
 # Default User-Agent of MCP HTTP calls; the host overrides it per product
 # (``MCPHTTPTransportPolicy.user_agent``) for connectors-gateway attribution.
-_VIBE_CLI_USER_AGENT = f"MistralAI-VibeCLI/{_vibe_distribution_version()}"
+_VIBE_CLI_USER_AGENT = f"MistralAI-VibeCLI/{_VIBE_DISTRIBUTION_VERSION}"
+
+# The `clientInfo` of the MCP handshake, so a server, stdio ones included, can
+# tell which client calls it. Without it, the MCP SDK names itself ("mcp" 0.1.0).
+_VIBE_CLIENT_INFO = _vibe_client_info(
+    _VIBE_DISTRIBUTION_NAME, _VIBE_DISTRIBUTION_VERSION
+)
 
 # The request `_meta` key that tells a Mistral-hosted MCP server which Vibe session made a
 # tool call, so its analytics join the session's own events and traces.
@@ -139,6 +171,7 @@ async def call_http(
         raise MCPRuntimeFailure(
             "mcp_invalid_configuration", "MCP HTTP server has no URL"
         )
+    step: BeforeCallStep | None = "initialize"
     try:
         async with _http_session(
             server,
@@ -146,6 +179,9 @@ async def call_http(
             http_transport_policy,
             sampling_callback=sampling_callback,
         ) as session:
+            step = "tools/list"
+            await _list_tools_through(session, tool_name)
+            step = None
             result = await session.call_tool(
                 tool_name,
                 cast(dict[str, Any], arguments),
@@ -156,7 +192,36 @@ async def call_http(
     except asyncio.CancelledError:
         raise
     except BaseException as exc:
-        raise _translate_failure(exc, operation="call") from exc
+        failure = _translate_failure(
+            exc, operation="call" if step is None else f"{step} before the call"
+        )
+        # Before `tools/call` was sent, the tool has not run.
+        failure.before_call_step = step
+        raise failure from exc
+
+
+async def _list_tools_through(session: ClientSession, tool_name: str) -> None:
+    """List the server's tools up to the page that names *tool_name*.
+
+    The MCP SDK checks a call's result against its tool's output schema, and lists
+    the tools to learn that schema when the session has not, after the call. There,
+    a failed listing reports a tool that ran as failed, and its side effects repeat
+    when the call is tried again. Listed before the call, a failed listing means the
+    tool has not run. When no page names the tool, or the server repeats a cursor,
+    the call still runs, and the SDK lists after it as it did before.
+    """
+    cursor: str | None = None
+    seen_cursors: set[str] = set()
+    for _ in range(_MAX_TOOLS_LIST_PAGES):
+        page = await session.list_tools(
+            params=None if cursor is None else PaginatedRequestParams(cursor=cursor)
+        )
+        if any(tool.name == tool_name for tool in page.tools):
+            return
+        cursor = page.next_cursor
+        if cursor is None or cursor in seen_cursors:
+            return
+        seen_cursors.add(cursor)
 
 
 async def read_resource_http(
@@ -240,8 +305,13 @@ class _HttpSessionContext:
                         policy=self._http_transport_policy,
                     )
                 )
+            # A tool result, such as a long file or an image, often arrives as one
+            # server-sent event over the SDK's default 1 MiB cap. Lift the cap here:
+            # results are bounded where they reach the model, not at the transport.
             read, write = await self._stack.enter_async_context(
-                streamable_http_client(cast(str, server.url), http_client=client)
+                streamable_http_client(
+                    cast(str, server.url), http_client=client, max_sse_event_size=None
+                )
             )
             session = await self._stack.enter_async_context(
                 ClientSession(
@@ -249,6 +319,7 @@ class _HttpSessionContext:
                     write,
                     read_timeout_seconds=server.startup_timeout_s,
                     sampling_callback=cast(Any, self._sampling_callback),
+                    client_info=_VIBE_CLIENT_INFO,
                 )
             )
             await session.initialize()
@@ -359,6 +430,7 @@ class _StdioConnection(MCPClientConnection):
                     write,
                     read_timeout_seconds=server.startup_timeout_s,
                     sampling_callback=cast(Any, sampling_callback),
+                    client_info=_VIBE_CLIENT_INFO,
                 )
             )
             await session.initialize()

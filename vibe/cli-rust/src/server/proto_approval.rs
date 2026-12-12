@@ -27,6 +27,8 @@ pub struct ApprovalDetail {
     pub grant_ttl_hours: Option<f64>,
     #[serde(default)]
     pub choices: Vec<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
     /// Keyed by the remembering answer's wire name.
     #[serde(default)]
     pub grant_scopes: HashMap<String, Vec<GrantScope>>,

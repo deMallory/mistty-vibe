@@ -10,7 +10,8 @@ use serde_json::json;
 use crate::server::{method, Client, RpcError};
 
 /// The onboarding surface of a resolved provider (`SetupProviderView`): the
-/// six fields the wizard reads and mutates, sent back on completion. The
+/// six editable fields the wizard reads and mutates, sent back on completion,
+/// plus the read-only server-computed `allow_mistral_api_key_setup` flag. The
 /// wire is camelCase (`serialize_by_alias`, `to_camel`) — the Rust names
 /// stay snake.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -26,6 +27,10 @@ pub struct ProviderView {
     pub browser_auth_api_base_url: Option<String>,
     #[serde(default)]
     pub browser_auth_allow_origin_rewrite: bool,
+    /// Server-computed per-provider flag from `setup/status`: omitted on
+    /// `setup/submit-choices` so older servers never reject an unknown field.
+    #[serde(default, skip_serializing)]
+    pub allow_mistral_api_key_setup: Option<bool>,
 }
 
 /// `setup/status`'s params: the wizard names the provider the failed
@@ -35,6 +40,16 @@ pub struct ProviderView {
 pub struct StatusParams<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider: Option<&'a str>,
+}
+
+/// Server-resolved OIDC flow (`SetupStatus.oidcFlow`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OidcFlow {
+    Browser,
+    Device,
+    #[serde(other)]
+    Unknown,
 }
 
 /// The wizard seed (`SetupStatusResponse`): the server's fully-resolved view.
@@ -51,6 +66,10 @@ pub struct SetupStatus {
     pub has_api_key: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub oidc_enabled: bool,
+    /// Server-resolved OIDC flow (`"browser"` or `"device"`) when OIDC is
+    /// enabled; absent when OIDC is disabled or on older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oidc_flow: Option<OidcFlow>,
     /// Whether storing a Mistral API key via `setup/store-credential` is
     /// permitted under the server's auth mechanism and rollout flag: absent
     /// when the rollout flag is off or on older servers (where `oidc_enabled`
@@ -96,6 +115,10 @@ pub enum StoreOutcome {
     Completed {
         #[serde(default, rename = "cliAuthMechanism")]
         cli_auth_mechanism: Option<String>,
+        /// The shell exports this very key, so its copy shadows nothing.
+        /// Absent from an older server, which leaves the warning on.
+        #[serde(default, rename = "sameAsProcessEnv")]
+        same_as_process_env: bool,
     },
     /// The derived env var name is empty or invalid; nothing was saved
     /// (`env_var_error` — exit 1). `detail` carries the env var name.
@@ -104,7 +127,7 @@ pub enum StoreOutcome {
         detail: String,
     },
     /// Neither the keyring nor the `.env` fallback could store it, so the
-    /// key lives only in the server process env for this run
+    /// key lives only in the server process's memory for this run
     /// (`save_error` — warning, then continue). `detail` carries the error.
     SaveError {
         #[serde(default)]

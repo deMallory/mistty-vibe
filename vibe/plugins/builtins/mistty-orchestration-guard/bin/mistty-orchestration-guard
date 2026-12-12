@@ -1,0 +1,126 @@
+"""Tag session roles, read the audit log and print the loaded rules. Stdlib only.
+
+    python3 bin/mistty-orchestration-guard role set <session-id> orchestrator|worker
+    python3 bin/mistty-orchestration-guard role unset <session-id>
+    python3 bin/mistty-orchestration-guard role list
+    python3 bin/mistty-orchestration-guard audit [--since ISO8601] [--rule ID] [--json]
+    python3 bin/mistty-orchestration-guard rules
+
+`role set` writes roles.json under the state dir, which K9 reads to decide
+whether a session may edit source; MISTTY_ROLE=orchestrator in the hook
+process overrides it for that one session. `audit` summarizes audit.jsonl as
+counts per rule, harness and severity, so the daily insights routine gets one
+table. `rules` prints the rule source the hooks load.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+
+# Vibe digests the installed folder; a __pycache__ written into it breaks the pin.
+sys.dont_write_bytecode = True
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+
+import rules as rules_mod  # noqa: E402
+import state  # noqa: E402
+from paths import rules_path  # noqa: E402
+
+ROLES = ("orchestrator", "worker")
+
+
+def parser() -> argparse.ArgumentParser:
+    root = argparse.ArgumentParser(prog="mistty-orchestration-guard")
+    commands = root.add_subparsers(dest="command", required=True)
+    role = commands.add_parser("role", help="set, unset or list session roles")
+    role_commands = role.add_subparsers(dest="role_command", required=True)
+    role_set = role_commands.add_parser("set", help="tag one session")
+    role_set.add_argument("session_id")
+    role_set.add_argument("role", choices=ROLES)
+    role_unset = role_commands.add_parser("unset", help="remove one session's tag")
+    role_unset.add_argument("session_id")
+    role_commands.add_parser("list", help="list every tagged session")
+    audit = commands.add_parser("audit", help="summarize the audit log")
+    audit.add_argument("--since", help="only lines at or after this ISO 8601 ts")
+    audit.add_argument("--rule", help="only lines for this rule id")
+    audit.add_argument("--json", action="store_true")
+    commands.add_parser("rules", help="print the loaded rules")
+    return root
+
+
+def do_role(args: argparse.Namespace) -> int:
+    match args.role_command:
+        case "set":
+            state.set_role(args.session_id, args.role)
+            print(f"{args.session_id} -> {args.role}")
+        case "unset":
+            removed = state.unset_role(args.session_id)
+            print(f"removed {args.session_id}" if removed else f"no role for {args.session_id}")
+        case "list":
+            roles = state.load_roles()
+            if not roles:
+                print("no roles tagged")
+            for session_id in sorted(roles):
+                print(f"{session_id} {roles[session_id]}")
+        case _:
+            return 2
+    return 0
+
+
+def do_audit(args: argparse.Namespace) -> int:
+    lines = state.read_audit()
+    if args.since:
+        lines = [line for line in lines if str(line.get("ts", "")) >= args.since]
+    if args.rule:
+        lines = [line for line in lines if line.get("rule_id") == args.rule]
+    counts: dict[str, dict[str, dict[str, int]]] = {}
+    for line in lines:
+        rule_id = str(line.get("rule_id"))
+        harness = str(line.get("harness"))
+        severity = str(line.get("severity"))
+        per_rule = counts.setdefault(rule_id, {})
+        per_harness = per_rule.setdefault(harness, {})
+        per_harness[severity] = per_harness.get(severity, 0) + 1
+    if args.json:
+        print(json.dumps({"total": len(lines), "counts": counts}, indent=2))
+        return 0
+    print(f"{len(lines)} audit line(s)")
+    for rule_id in sorted(counts):
+        for harness in sorted(counts[rule_id]):
+            severities = counts[rule_id][harness]
+            summary = ", ".join(f"{key}={value}" for key, value in sorted(severities.items()))
+            print(f"{rule_id} {harness} {summary}")
+    return 0
+
+
+def do_rules() -> int:
+    rule_set = rules_mod.load(rules_path())
+    for rule in rule_set.rules:
+        tools = ", ".join(rule.tools) if rule.tools else "(every tool)"
+        roles = ", ".join(rule.roles) if rule.roles else "(every role)"
+        print(f"{rule.id} [{rule.severity}] {rule.title}")
+        print(f"  tools: {tools}")
+        print(f"  roles: {roles}")
+        print(f"  matcher: {json.dumps(rule.matcher, sort_keys=True)}")
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    args = parser().parse_args(argv)
+    match args.command:
+        case "role":
+            return do_role(args)
+        case "audit":
+            return do_audit(args)
+        case "rules":
+            return do_rules()
+        case _:
+            return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
