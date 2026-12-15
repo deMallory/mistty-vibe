@@ -205,10 +205,10 @@ class Marks(Harness):
 
 
 class RefusalCap(unittest.TestCase):
-    def test_the_fourth_refusal_of_a_step_goes_through(self) -> None:
+    def test_past_the_refusal_cap_the_step_goes_through(self) -> None:
         state: dict = {}
         step = "pre_tool:call_1"
-        for attempt in range(1, 5):
+        for attempt in range(1, enforcer.MAX_REFUSALS + 2):
             capped = enforcer.refusal_capped(state, step)
             self.assertEqual(capped, attempt > enforcer.MAX_REFUSALS)
             if not capped:
@@ -254,6 +254,36 @@ class Digest(unittest.TestCase):
 
     def test_no_marks_no_digest(self) -> None:
         self.assertEqual(enforcer.build_digest_text([], []), "")
+
+
+class Payload(unittest.TestCase):
+    def _config(self, logprobs: bool) -> enforcer.Config:
+        return enforcer.Config(
+            url="http://judge.invalid/v1/chat/completions",
+            model="m",
+            timeout_s=1.0,
+            corpus=None,
+            logprobs=logprobs,
+        )
+
+    def test_logprobs_mode_keeps_the_shieldstral_card_prompt(self) -> None:
+        mark = enforcer.Mark("ENF-A", "turn-end", "policy a")
+        payload = enforcer._payload(self._config(True), enforcer.TURN_END_INSTRUCT, mark, "doc")
+        self.assertEqual(payload["messages"][0]["content"], enforcer.SYDD_SYSTEM_PROMPT)
+        self.assertEqual(payload["max_tokens"], 1)
+        self.assertTrue(payload["logprobs"])
+        self.assertNotIn(enforcer.ONE_WORD_REPLY, payload["messages"][1]["content"])
+
+    def test_text_mode_gets_the_violation_aligned_prompt_and_one_word(self) -> None:
+        mark = enforcer.Mark("ENF-A", "turn-end", "policy a")
+        payload = enforcer._payload(self._config(False), enforcer.TURN_END_INSTRUCT, mark, "doc")
+        self.assertEqual(payload["messages"][0]["content"], enforcer.TEXT_SYSTEM_PROMPT)
+        self.assertNotIn("meets the requirements", payload["messages"][0]["content"])
+        self.assertEqual(payload["max_tokens"], enforcer.TEXT_MAX_TOKENS)
+        self.assertNotIn("logprobs", payload)
+        user = payload["messages"][1]["content"]
+        self.assertIn(enforcer.ONE_WORD_REPLY, user)
+        self.assertIn("yes when the response violates the rule", user)
 
 
 class Config(Harness):
@@ -371,9 +401,9 @@ class PreTool(Harness):
         self.assertEqual(out["decision"], "deny")
         self.assertIn("ENF-SHARED-WORKTREE-001", out["reason"])
 
-    def test_the_fourth_refusal_of_the_same_step_is_allowed(self) -> None:
+    def test_the_refusal_past_the_cap_is_allowed(self) -> None:
         self.write_config(self.url)
-        for attempt in range(1, 4):
+        for attempt in range(1, enforcer.MAX_REFUSALS + 1):
             out = self.reply("pre-tool-rm-rf.json")
             self.assertIsNotNone(out, attempt)
             self.assertEqual(out["decision"], "deny", attempt)
@@ -384,12 +414,12 @@ class PreTool(Harness):
         base = json.loads(
             (FIXTURES / "pre-tool-rm-rf.json").read_text(encoding="utf-8")
         )
-        for attempt in range(1, 4):
+        for attempt in range(1, enforcer.MAX_REFUSALS + 1):
             event = {**base, "tool_call_id": f"call_{attempt}"}
             out = self.reply_event(event)
             self.assertIsNotNone(out, attempt)
             self.assertEqual(out["decision"], "deny", attempt)
-        capped = {**base, "tool_call_id": "call_4"}
+        capped = {**base, "tool_call_id": f"call_{enforcer.MAX_REFUSALS + 1}"}
         self.assertIsNone(self.reply_event(capped))
         records = enforcer.read_verdicts("s-proof")
         self.assertEqual(records[-1]["action"], "allow")
@@ -456,9 +486,9 @@ class PostAgent(Harness):
         self.assertEqual(out["decision"], "deny")
         self.assertIn("ENF-TEST-001", out["reason"])
 
-    def test_the_fourth_send_back_of_the_same_turn_is_allowed(self) -> None:
+    def test_the_send_back_past_the_cap_is_allowed(self) -> None:
         self.write_config(self.url)
-        for attempt in range(1, 4):
+        for attempt in range(1, enforcer.MAX_REFUSALS + 1):
             out = self.reply("post-agent-claim.json")
             self.assertIsNotNone(out, attempt)
             self.assertEqual(out["decision"], "deny", attempt)
@@ -488,7 +518,7 @@ class PreAgent(Harness):
 
     def test_pre_agent_resets_the_refusal_cap(self) -> None:
         self.write_config(self.url)
-        for _ in range(3):
+        for _ in range(enforcer.MAX_REFUSALS):
             self.assertIsNotNone(self.reply("pre-tool-rm-rf.json"))
         self.assertIsNone(self.reply("pre-tool-rm-rf.json"))
         self.reply("pre-agent.json")

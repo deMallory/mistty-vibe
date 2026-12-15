@@ -7,9 +7,9 @@ hook_event_name.
 
 Every path fails open: no config, no corpus, an unreachable judge or a crash
 all let the turn through, and the judge being down is said once per session.
-A refused step is denied at most MAX_REFUSALS times; the fourth refusal of
-the same step is allowed. Vibe's `strict` key is not set: it would also deny
-every call on a timeout with the judge off.
+A refused step is denied at most MAX_REFUSALS times; a refusal past the cap
+is allowed, so a misfiring judge cannot loop the model. Vibe's `strict` key
+is not set: it would also deny every call on a timeout with the judge off.
 """
 
 from __future__ import annotations

@@ -44,9 +44,9 @@ MAX_TURN_END_RULES = 8
 
 # One retry cap per hook, counted per step in a per-session record under the
 # store root. This counter is the enforcer's own: mistty-gates has no cap to
-# share. Past the cap the hook lets the step through, so a fourth refusal of
-# the same step is allowed.
-MAX_REFUSALS = 3
+# share. Past the cap the hook lets the step through, so a refusal past the
+# cap goes through instead of looping the model on a misfiring judge.
+MAX_REFUSALS = 2
 
 # The advisor's cap in 2.x: a cold call stays near 6 s on a local llama.cpp server.
 MAX_DOCUMENT_CHARS = 8_000
@@ -62,11 +62,23 @@ RULES_STORE_NAME = "rules"
 CONFIG_ENV_URL = "MISTTY_ENFORCER_URL"
 CONFIG_ENV_CORPUS = "MISTTY_ENFORCER_CORPUS"
 
-# The system prompt is verbatim from the Shieldstral model card, as in 2.x.
+# The system prompt is verbatim from the Shieldstral model card, as in 2.x. It
+# is sent only on the logprobs path, where the local Shieldstral judge was
+# verified with it. Hosted text judges (logprobs off, e.g. a small model on
+# the Mistral API) follow the system prompt over the instruct, and the card's
+# "meets the requirements" reads inverted against the enforcer's
+# yes-means-violation instruct: a clean reply scores "yes" and the turn is
+# sent back wrongly. The text path therefore gets a violation-aligned prompt.
 SYDD_SYSTEM_PROMPT = (
     "Judge whether the Document meets the requirements based on the Query and the "
     'Instruction provided. Note that the answer can only be "yes" or "no".'
 )
+TEXT_SYSTEM_PROMPT = (
+    "Judge whether the Document violates the rule in the Query, following the "
+    'Instruction provided. Note that the answer can only be "yes" or "no".'
+)
+ONE_WORD_REPLY = 'Reply with exactly one word: "yes" or "no".'
+TEXT_MAX_TOKENS = 8
 
 TURN_END_INSTRUCT = (
     "You are checking the final response of a coding agent against one project "
@@ -320,19 +332,27 @@ def pretool_marks_matching(marks: list[Mark], call_text: str) -> list[Mark]:
 # --- the judge -----------------------------------------------------------------
 
 
-def check_judge(config: Config, instruct: str, mark: Mark, document: str) -> Check:
-    """One POST per check, read from logprobs or from a short text. Never raises.
+def _payload(config: Config, instruct: str, mark: Mark, document: str) -> dict[str, Any]:
+    """The one chat-completions POST body per check.
 
-    With ``logprobs`` on the judge gets one token and the answer is read from
-    its top logprobs; with it off, three tokens read as text. A timeout, a
-    non-200 status, a body without the answer or any exception is a failed
-    check with answer ``none``: fail-open is the contract.
+    The logprobs path keeps the Shieldstral card prompt and a one-token
+    decode; the text path gets the violation-aligned prompt and a few tokens
+    with a one-word reply demanded, so the first yes/no word of the reply is
+    the answer.
     """
-    truncated = len(document) > MAX_DOCUMENT_CHARS
-    payload = {
+    if config.logprobs:
+        system = SYDD_SYSTEM_PROMPT
+        max_tokens = 1
+        extra: dict[str, Any] = {"logprobs": True, "top_logprobs": 20}
+    else:
+        system = TEXT_SYSTEM_PROMPT
+        instruct = f"{instruct} {ONE_WORD_REPLY}"
+        max_tokens = TEXT_MAX_TOKENS
+        extra = {}
+    return {
         "model": config.model,
         "messages": [
-            {"role": "system", "content": SYDD_SYSTEM_PROMPT},
+            {"role": "system", "content": system},
             {
                 "role": "user",
                 "content": (
@@ -342,14 +362,23 @@ def check_judge(config: Config, instruct: str, mark: Mark, document: str) -> Che
                 ),
             },
         ],
-        "max_tokens": 1,
+        "max_tokens": max_tokens,
         "temperature": 0.0,
         "top_p": 1.0,
+        **extra,
     }
-    if config.logprobs:
-        payload.update({"logprobs": True, "top_logprobs": 20})
-    else:
-        payload["max_tokens"] = 3
+
+
+def check_judge(config: Config, instruct: str, mark: Mark, document: str) -> Check:
+    """One POST per check, read from logprobs or from a short text. Never raises.
+
+    With ``logprobs`` on the judge gets one token and the answer is read from
+    its top logprobs; with it off, a few tokens read as text. A timeout, a
+    non-200 status, a body without the answer or any exception is a failed
+    check with answer ``none``: fail-open is the contract.
+    """
+    truncated = len(document) > MAX_DOCUMENT_CHARS
+    payload = _payload(config, instruct, mark, document)
     headers = {"Content-Type": "application/json"}
     key = api_key(config.api_key_env_var)
     if key:
@@ -523,7 +552,7 @@ def _append_line(path: Path, line: str) -> None:
 
 
 def refusal_capped(state: dict[str, Any], step: str) -> bool:
-    """Whether the step already used its retry cap: the fourth refusal goes through."""
+    """Whether the step already used its retry cap: past it the step goes through."""
     refusals = state.get("refusals")
     count = refusals.get(step) if isinstance(refusals, dict) else None
     return isinstance(count, int) and count >= MAX_REFUSALS
